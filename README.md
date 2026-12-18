@@ -170,7 +170,10 @@ Then, in both cases:
 
 ## License
 
-MIT. Builds on `pyimouapi` (MIT, Imou team). The local protocol was documented
+MIT — see [LICENSE](LICENSE). Builds on `pyimouapi` (MIT, Imou team),
+installed as a requirement rather than bundled, so it keeps its own terms.
+Use, change and redistribute this freely; what you send back is taken under
+the same licence. The local protocol was documented
 through reverse engineering, informed by
 [neskvern/home-assistant-imou-vd1-local](https://github.com/neskvern/home-assistant-imou-vd1-local)
 (protocol facts only, code rewritten from scratch).
