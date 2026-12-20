@@ -157,6 +157,9 @@ class VD1Stream:
         self._cooldown_task: asyncio.Task | None = None
         self._prewarm: asyncio.Task | None = None
         self._prewarm_result: asyncio.Future[bool] | None = None
+        # When the warm-up may let go. Shared, so that asking again extends
+        # the hold instead of starting a second one beside the first.
+        self._hold_until = 0.0
         self._waking = False
         self._wake_started = 0.0
         self._streaming = False
@@ -298,20 +301,28 @@ class VD1Stream:
         bytes really flow, and holds the pipeline open for `grace` seconds so
         the consumer that connects next finds it hot. Returns False if the
         stream could not be brought up within `timeout`.
+
+        Asking again while a hold is running pushes its deadline out rather
+        than starting a second one, so a pointer resting on a dashboard card
+        keeps the peephole up for as long as it stays there, and no longer.
         """
-        if self._streaming:
-            return True
+        self._hold_until = max(self._hold_until, time.monotonic() + grace)
         task, result = self._prewarm, self._prewarm_result
-        # A settled result while nothing is streaming means the previous
-        # warm-up is spent: start a real one rather than hand back a stale
-        # success. (During the grace period `_streaming` is still True, so we
-        # already returned above.)
-        if task is None or task.done() or result is None or result.done():
-            if task is not None and not task.done():
-                task.cancel()
+        # Being live already is not a reason to skip the hold. A pipeline
+        # inside its cool-down is seconds away from stopping, and answering
+        # "ready" there was how preparing could leave a viewer worse off than
+        # not preparing at all: the press found it live, held nothing, the
+        # cool-down ran out two seconds later, and the click that followed
+        # paid the full cold start. The deadline above is what one more ask
+        # extends; a run already under way carries it.
+        if task is None or task.done():
             result = self._loop.create_future()
             self._prewarm_result = result
-            self._prewarm = self._loop.create_task(self._prewarm_run(result, grace))
+            self._prewarm = self._loop.create_task(self._prewarm_run(result))
+        if self._streaming:
+            return True
+        if result is None:
+            return False
         if timeout <= 0:
             # Caller cannot wait at all: the warm-up is launched, that is the
             # whole point. Used on the assistant path, where every second
@@ -325,7 +336,7 @@ class VD1Stream:
             _LOGGER.debug("VD1: warm-up still not ready after %.0f s", timeout)
             return False
 
-    async def _prewarm_run(self, result: asyncio.Future[bool], grace: float) -> None:
+    async def _prewarm_run(self, result: asyncio.Future[bool]) -> None:
         """Hold one internal subscription until data flows, then let go.
 
         Bounded on purpose. Waiting here forever would keep a viewer on a
@@ -346,9 +357,11 @@ class VD1Stream:
                     return
                 if not result.done():
                     result.set_result(True)
-                end = time.monotonic() + grace
                 async for _chunk in chunks:
-                    if time.monotonic() >= end:
+                    # Re-read each time: an ask that lands while this runs
+                    # pushes the deadline out rather than opening a run of
+                    # its own.
+                    if time.monotonic() >= self._hold_until:
                         break
         except asyncio.CancelledError:
             raise
