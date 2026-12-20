@@ -181,7 +181,11 @@ class ImouCloud:
         granted, events start arriving without another release.
         """
         last: Exception | None = None
-        for flags in ("alarm,deviceStatus", "capabilityEvent,deviceStatus"):
+        # The console offers exactly two tick-boxes, Device Capability
+        # Messages and Device Status Messages, and the pair below is what
+        # they spell. "alarm" is offered nowhere, so it is tried second and
+        # only in case an older account still answers to it.
+        for flags in ("capabilityEvent,deviceStatus", "alarm,deviceStatus"):
             try:
                 await self._client.async_request_api(
                     API_MESSAGE_CALLBACK_SET,
@@ -195,9 +199,12 @@ class ImouCloud:
         raise ImouApiError(
             f"{last} — and the cloud refuses to turn message push on whatever "
             f"address it is offered, a reserved one included, while turning it "
-            f"off is accepted. So this is not about the address: message push "
-            f"is not enabled for this application. Turn it on for it on the "
-            f"Imou developer console, then restart Home Assistant"
+            f"off is accepted. So this is not about the address: no message "
+            f"type is subscribed for this application. On the Imou developer "
+            f"console (open.imoulife.com for everywhere outside China), under "
+            f"Message Push Service, tick both Device Capability Messages and "
+            f"Device Status Messages and save — the page says changes take "
+            f"five minutes — then restart Home Assistant"
         )
 
     async def async_describe_message_callback(self) -> str:
