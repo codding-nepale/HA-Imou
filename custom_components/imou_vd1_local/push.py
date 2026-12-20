@@ -69,12 +69,29 @@ async def async_register_push(
         try:
             payload: dict[str, Any] = await request.json()
         except Exception:  # noqa: BLE001
-            return Response(status=204)
+            # Not an event. The Imou platform tries the address before it
+            # will accept it, and nothing is done with a request carrying no
+            # event, so answering plainly is both correct and the thing that
+            # gets the callback registered.
+            return Response(status=200)
         _dispatch(hass, coordinator, device_id, payload)
         return Response(status=200)
 
     webhook.async_register(
-        hass, DOMAIN, "Imou VD1", webhook_id, handler, local_only=False
+        hass,
+        DOMAIN,
+        "Imou VD1",
+        webhook_id,
+        handler,
+        local_only=False,
+        # The cloud tries this address and accepts only a 2xx answer. A
+        # webhook takes POST and PUT by default and replies 405 to anything
+        # else, so a check made any other way had the whole callback refused
+        # as an "invalid parameter" -- which is how a week went by without a
+        # single doorbell press reaching Home Assistant. Opening the other
+        # two methods costs nothing: a request with no event body is read as
+        # a check and does nothing at all.
+        allowed_methods=["GET", "HEAD", "POST", "PUT"],
     )
     entry.async_on_unload(lambda: webhook.async_unregister(hass, webhook_id))
 
