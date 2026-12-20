@@ -25,6 +25,11 @@
   const BASE_PATH = "/imou_vd1_recordings";
   const REMEMBER = "imou_vd1_local.entry";
   const POLL_MS = 3000;
+  // How long to wait for Home Assistant to define its lazily loaded elements
+  // before drawing with what there is.
+  const READY_MS = 5000;
+  // What the page builds with; waited for before the first drawing.
+  const NEEDS = ["hass-tabs-subpage", "ha-card", "ha-alert", "ha-button", "ha-camera-stream", "ha-select"];
   const DEFAULT_CLIP_SECONDS = 30;
   // mdiVideo
   const ICON_VIDEO =
@@ -54,6 +59,7 @@
       record: "Record {seconds} s",
       stop: "Stop recording",
       error: "Something went wrong: {message}",
+      last_error: "The last recording failed on {time}: {message}",
     },
     fr: {
       tab_live: "Direct",
@@ -71,6 +77,7 @@
       record: "Enregistrer {seconds} s",
       stop: "Arrêter l'enregistrement",
       error: "Une erreur est survenue : {message}",
+      last_error: "Le dernier enregistrement a échoué le {time} : {message}",
     },
   };
 
@@ -152,9 +159,18 @@
           : t("no_motion");
       }
 
-      const problem = panel.problem || (status && status.last_error);
-      r.alert.hidden = !problem;
-      r.alert.textContent = problem ? t("error", { message: problem }) : "";
+      // A problem just met is now; the recorder's last error is only the
+      // last one, and says when it was (it is cleared by the next good clip).
+      let message = "";
+      if (panel.problem) {
+        message = t("error", { message: panel.problem });
+      } else if (status && status.last_error) {
+        message = status.last_error_at
+          ? t("last_error", { time: panel.when(status.last_error_at), message: status.last_error })
+          : t("error", { message: status.last_error });
+      }
+      r.alert.hidden = !message;
+      r.alert.textContent = message;
 
       const seconds = panel.settings ? panel.settings.clip_seconds : DEFAULT_CLIP_SECONDS;
       r.prepare.textContent = t("prepare");
@@ -198,8 +214,10 @@
     constructor() {
       super();
       this._hass = null;
-      this.narrow = false;
-      this.route = null;
+      this._narrow = false;
+      this._route = null;
+      this._ready = false;
+      this._waiting = false;
       this.panel = null;
       this.entries = null;
       this.entry = null;
@@ -225,6 +243,36 @@
     }
     get hass() {
       return this._hass;
+    }
+
+    // Home Assistant sets these when the window or the address changes, with
+    // no state event to go with them: they must redraw by themselves.
+    set route(value) {
+      this._route = value;
+      this._draw();
+    }
+    get route() {
+      return this._route;
+    }
+
+    set narrow(value) {
+      if (value === this._narrow) return;
+      this._narrow = value;
+      this._draw();
+    }
+    get narrow() {
+      return this._narrow;
+    }
+
+    // For the tabs that only an administrator may use.
+    get isAdmin() {
+      return !!(this._hass && this._hass.user && this._hass.user.is_admin);
+    }
+
+    // A tab that saved the settings hands the answer back, to be shown at once.
+    setSettings(settings) {
+      this.settings = settings;
+      this._draw();
     }
 
     connectedCallback() {
@@ -358,8 +406,25 @@
       this._frame = frame;
     }
 
+    // Wait (not for ever) until Home Assistant has defined what the page
+    // builds with: a cold load of this address may not have loaded them yet.
+    _whenReady() {
+      if (this._waiting) return;
+      this._waiting = true;
+      const defined = Promise.all(NEEDS.map((name) => customElements.whenDefined(name)));
+      const late = new Promise((resolve) => window.setTimeout(resolve, READY_MS));
+      Promise.race([defined, late]).then(() => {
+        this._ready = true;
+        this._draw();
+      });
+    }
+
     _draw() {
       if (!this._hass) return;
+      if (!this._ready) {
+        this._whenReady();
+        return;
+      }
       if (!this._frame) this._build();
       const tab = this._currentTab();
       const frame = this._frame;

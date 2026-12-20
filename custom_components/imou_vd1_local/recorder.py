@@ -75,6 +75,7 @@ class VD1Recorder:
         self._since: str | None = None
         self._missed = 0
         self._last_error: str | None = None
+        self._last_error_at: str | None = None
 
     @property
     def store(self) -> VD1Store:
@@ -96,6 +97,7 @@ class VD1Recorder:
             "since": self._since,
             "missed": self._missed,
             "last_error": self._last_error,
+            "last_error_at": self._last_error_at,
         }
 
     # -- one clip -------------------------------------------------------------
@@ -162,6 +164,9 @@ class VD1Recorder:
             return None
         finally:
             self._since = None
+        # A clip that came out whole ends the trouble: the last problem is
+        # not what is happening now.
+        self._last_error = self._last_error_at = None
         # The file is closed: only now may the sweep look at the folder.
         await self._sweep(settings)
         return path
@@ -254,6 +259,7 @@ class VD1Recorder:
             reason = reason.replace(url, "<stream>")
         self._missed += 1
         self._last_error = reason
+        self._last_error_at = dt_util.now().isoformat()
         _LOGGER.warning("VD1: a recording was missed: %s", reason)
         self._hass.bus.async_fire(
             EVENT_RECORDING_FAILED,

@@ -208,8 +208,21 @@ async def test_a_write_failure_counts_a_miss_and_keeps_its_reason(
     status = rec.status()
     assert status["missed"] == 1
     assert "disk full" in status["last_error"]
+    assert status["last_error_at"]
     assert clips(made[1] / "imou_vd1_local" / "door_bell") == []
     assert status["recording"] is False
+
+
+async def test_a_good_clip_clears_the_last_error(rec, behaviour):
+    behaviour.write_error = "disk full"
+    assert await rec.async_record(5) is None
+    assert rec.status()["last_error"]
+    behaviour.write_error = None
+    assert await rec.async_record(5) is not None
+    status = rec.status()
+    assert status["last_error"] is None
+    assert status["last_error_at"] is None
+    assert status["missed"] == 1  # the count is history; the error is not
 
 
 async def test_a_clip_that_came_out_empty_is_a_miss(rec, behaviour, monkeypatch):

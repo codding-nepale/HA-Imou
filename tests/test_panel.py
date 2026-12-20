@@ -286,6 +286,7 @@ async def test_status_tells_what_the_recorder_tells_and_the_last_motion(
         "since": None,
         "missed": 0,
         "last_error": None,
+        "last_error_at": None,
         "last_motion": None,
     }
     assert "estimate" not in reply["result"]
