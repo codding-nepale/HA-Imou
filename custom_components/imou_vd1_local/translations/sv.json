@@ -56,6 +56,9 @@
       "status": {
         "name": "Status"
       },
+      "storage_used": {
+        "name": "Använt lagringsutrymme"
+      },
       "wakes_last_hour": {
         "name": "Väckningar (senaste timmen)"
       }
@@ -73,6 +76,28 @@
     "button": {
       "wake": {
         "name": "Väck nu"
+      }
+    },
+    "switch": {
+      "breathing_light": {
+        "name": "Statuslampa"
+      },
+      "close_camera": {
+        "name": "Kameran av"
+      },
+      "header_detect": {
+        "name": "Huvuddetektering"
+      },
+      "motion_detect": {
+        "name": "Rörelsedetektering"
+      },
+      "white_light": {
+        "name": "Vitt ljus"
+      }
+    },
+    "select": {
+      "wide_dynamic": {
+        "name": "Stort dynamiskt omfång"
       }
     }
   },

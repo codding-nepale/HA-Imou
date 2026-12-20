@@ -56,6 +56,9 @@
       "status": {
         "name": "Stav"
       },
+      "storage_used": {
+        "name": "Využité úložiště"
+      },
       "wakes_last_hour": {
         "name": "Probuzení (poslední hodina)"
       }
@@ -73,6 +76,28 @@
     "button": {
       "wake": {
         "name": "Probudit nyní"
+      }
+    },
+    "switch": {
+      "breathing_light": {
+        "name": "Stavová kontrolka"
+      },
+      "close_camera": {
+        "name": "Kamera vypnuta"
+      },
+      "header_detect": {
+        "name": "Detekce hlavy"
+      },
+      "motion_detect": {
+        "name": "Detekce pohybu"
+      },
+      "white_light": {
+        "name": "Bílé světlo"
+      }
+    },
+    "select": {
+      "wide_dynamic": {
+        "name": "Široký dynamický rozsah"
       }
     }
   },

@@ -65,6 +65,9 @@
       "status": {
         "name": "État"
       },
+      "storage_used": {
+        "name": "Stockage utilisé"
+      },
       "wakes_last_hour": {
         "name": "Réveils (dernière heure)"
       }
@@ -82,6 +85,28 @@
     "button": {
       "wake": {
         "name": "Réveiller maintenant"
+      }
+    },
+    "switch": {
+      "breathing_light": {
+        "name": "Voyant d'état"
+      },
+      "close_camera": {
+        "name": "Caméra coupée"
+      },
+      "header_detect": {
+        "name": "Détection de tête"
+      },
+      "motion_detect": {
+        "name": "Détection de mouvement"
+      },
+      "white_light": {
+        "name": "Lumière blanche"
+      }
+    },
+    "select": {
+      "wide_dynamic": {
+        "name": "Plage dynamique étendue"
       }
     }
   },

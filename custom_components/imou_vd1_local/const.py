@@ -215,3 +215,26 @@ TURN_TTL = 86400
 TURN_RENEW_BEFORE = 7200
 TURN_RETRY = 300
 TURN_TIMEOUT = 15
+
+
+# --- Noms des capacites -----------------------------------------------------
+# Imou annonce ses capacites par des cles brutes -- « headerDetect », rendu
+# « Header Detect », qui ne dit rien a personne et dit meme faux : chez eux
+# c'est la detection de tete, pas celle de mouvement. Les cles ci-dessous sont
+# celles dont on connait le sens ; elles sont traduites dans les quinze
+# langues et Home Assistant choisit selon la langue de l'utilisateur. Toute
+# autre cle garde l'ancien repli, lisible faute d'etre juste : la bibliotheque
+# cree les entites d'apres ce que l'appareil annonce, et cette liste ne peut
+# donc pas etre exhaustive.
+NAMED_CAPABILITIES = frozenset(
+    {
+        "header_detect",
+        "motion_detect",
+        "close_camera",
+        "white_light",
+        "breathing_light",
+        "wide_dynamic",
+        "storage_used",
+        "status",
+    }
+)

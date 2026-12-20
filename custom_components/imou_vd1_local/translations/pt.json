@@ -56,6 +56,9 @@
       "status": {
         "name": "Estado"
       },
+      "storage_used": {
+        "name": "Armazenamento usado"
+      },
       "wakes_last_hour": {
         "name": "Ativações (última hora)"
       }
@@ -73,6 +76,28 @@
     "button": {
       "wake": {
         "name": "Ativar agora"
+      }
+    },
+    "switch": {
+      "breathing_light": {
+        "name": "Luz de estado"
+      },
+      "close_camera": {
+        "name": "Câmara desligada"
+      },
+      "header_detect": {
+        "name": "Deteção de cabeça"
+      },
+      "motion_detect": {
+        "name": "Deteção de movimento"
+      },
+      "white_light": {
+        "name": "Luz branca"
+      }
+    },
+    "select": {
+      "wide_dynamic": {
+        "name": "Gama dinâmica alargada"
       }
     }
   },

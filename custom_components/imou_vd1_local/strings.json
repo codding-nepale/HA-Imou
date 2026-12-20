@@ -65,6 +65,9 @@
       "status": {
         "name": "Status"
       },
+      "storage_used": {
+        "name": "Storage used"
+      },
       "wakes_last_hour": {
         "name": "Wake-ups (last hour)"
       }
@@ -82,6 +85,28 @@
     "button": {
       "wake": {
         "name": "Wake now"
+      }
+    },
+    "switch": {
+      "breathing_light": {
+        "name": "Status light"
+      },
+      "close_camera": {
+        "name": "Camera off"
+      },
+      "header_detect": {
+        "name": "Head detection"
+      },
+      "motion_detect": {
+        "name": "Motion detection"
+      },
+      "white_light": {
+        "name": "White light"
+      }
+    },
+    "select": {
+      "wide_dynamic": {
+        "name": "Wide dynamic range"
       }
     }
   },

@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import VD1Runtime
-from .const import DOMAIN
+from .const import DOMAIN, NAMED_CAPABILITIES
 from .coordinator import STATE
 from .entity import VD1Entity
 
@@ -44,7 +44,10 @@ class VD1Select(VD1Entity, SelectEntity):
         self._key = key
         self._attr_unique_id = f"{runtime.coordinator.device_id}_{key}"
         self._attr_translation_key = key
-        self._attr_name = key.replace("_", " ").title()
+        # A name set here would win over the translation, so it is
+        # only the fallback for a capability we have no words for.
+        if key not in NAMED_CAPABILITIES:
+            self._attr_name = key.replace("_", " ").title()
 
     @property
     def options(self) -> list[str]:

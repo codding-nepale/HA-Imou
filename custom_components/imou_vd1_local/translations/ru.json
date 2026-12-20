@@ -56,6 +56,9 @@
       "status": {
         "name": "Состояние"
       },
+      "storage_used": {
+        "name": "Занято памяти"
+      },
       "wakes_last_hour": {
         "name": "Пробуждения (за последний час)"
       }
@@ -73,6 +76,28 @@
     "button": {
       "wake": {
         "name": "Разбудить сейчас"
+      }
+    },
+    "switch": {
+      "breathing_light": {
+        "name": "Индикатор состояния"
+      },
+      "close_camera": {
+        "name": "Камера выключена"
+      },
+      "header_detect": {
+        "name": "Обнаружение головы"
+      },
+      "motion_detect": {
+        "name": "Обнаружение движения"
+      },
+      "white_light": {
+        "name": "Белый свет"
+      }
+    },
+    "select": {
+      "wide_dynamic": {
+        "name": "Широкий динамический диапазон"
       }
     }
   },

@@ -16,7 +16,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import VD1Runtime
-from .const import DOMAIN
+from .const import DOMAIN, NAMED_CAPABILITIES
 from .coordinator import STATE, VD1Coordinator
 from .entity import VD1Entity
 
@@ -53,7 +53,10 @@ class VD1Sensor(VD1Entity, SensorEntity):
         self._key = key
         self._attr_unique_id = f"{coordinator.device_id}_{key}"
         self._attr_translation_key = key
-        self._attr_name = key.replace("_", " ").title()
+        # A name set here would win over the translation, so it is
+        # only the fallback for a capability we have no words for.
+        if key not in NAMED_CAPABILITIES:
+            self._attr_name = key.replace("_", " ").title()
         if key == "battery":
             self._attr_device_class = SensorDeviceClass.BATTERY
             self._attr_native_unit_of_measurement = PERCENTAGE

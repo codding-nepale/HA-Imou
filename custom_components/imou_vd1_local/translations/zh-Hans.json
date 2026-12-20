@@ -56,6 +56,9 @@
       "status": {
         "name": "状态"
       },
+      "storage_used": {
+        "name": "已用存储"
+      },
       "wakes_last_hour": {
         "name": "唤醒次数（最近一小时）"
       }
@@ -73,6 +76,28 @@
     "button": {
       "wake": {
         "name": "立即唤醒"
+      }
+    },
+    "switch": {
+      "breathing_light": {
+        "name": "状态指示灯"
+      },
+      "close_camera": {
+        "name": "关闭摄像头"
+      },
+      "header_detect": {
+        "name": "人头检测"
+      },
+      "motion_detect": {
+        "name": "移动侦测"
+      },
+      "white_light": {
+        "name": "白光灯"
+      }
+    },
+    "select": {
+      "wide_dynamic": {
+        "name": "宽动态范围"
       }
     }
   },

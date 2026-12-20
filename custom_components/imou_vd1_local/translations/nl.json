@@ -56,6 +56,9 @@
       "status": {
         "name": "Status"
       },
+      "storage_used": {
+        "name": "Gebruikte opslag"
+      },
       "wakes_last_hour": {
         "name": "Ontwaakmomenten (laatste uur)"
       }
@@ -73,6 +76,28 @@
     "button": {
       "wake": {
         "name": "Nu wekken"
+      }
+    },
+    "switch": {
+      "breathing_light": {
+        "name": "Statuslampje"
+      },
+      "close_camera": {
+        "name": "Camera uit"
+      },
+      "header_detect": {
+        "name": "Hoofddetectie"
+      },
+      "motion_detect": {
+        "name": "Bewegingsdetectie"
+      },
+      "white_light": {
+        "name": "Wit licht"
+      }
+    },
+    "select": {
+      "wide_dynamic": {
+        "name": "Groot dynamisch bereik"
       }
     }
   },

@@ -56,6 +56,9 @@
       "status": {
         "name": "Status"
       },
+      "storage_used": {
+        "name": "Brugt lagerplads"
+      },
       "wakes_last_hour": {
         "name": "Opvågninger (seneste time)"
       }
@@ -73,6 +76,28 @@
     "button": {
       "wake": {
         "name": "Væk nu"
+      }
+    },
+    "switch": {
+      "breathing_light": {
+        "name": "Statuslys"
+      },
+      "close_camera": {
+        "name": "Kamera slukket"
+      },
+      "header_detect": {
+        "name": "Hoveddetektion"
+      },
+      "motion_detect": {
+        "name": "Bevægelsesdetektion"
+      },
+      "white_light": {
+        "name": "Hvidt lys"
+      }
+    },
+    "select": {
+      "wide_dynamic": {
+        "name": "Bredt dynamisk område"
       }
     }
   },

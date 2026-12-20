@@ -56,6 +56,9 @@
       "status": {
         "name": "Status"
       },
+      "storage_used": {
+        "name": "Belegter Speicher"
+      },
       "wakes_last_hour": {
         "name": "Aufwachvorgänge (letzte Stunde)"
       }
@@ -73,6 +76,28 @@
     "button": {
       "wake": {
         "name": "Jetzt aufwecken"
+      }
+    },
+    "switch": {
+      "breathing_light": {
+        "name": "Statusleuchte"
+      },
+      "close_camera": {
+        "name": "Kamera aus"
+      },
+      "header_detect": {
+        "name": "Kopferkennung"
+      },
+      "motion_detect": {
+        "name": "Bewegungserkennung"
+      },
+      "white_light": {
+        "name": "Weißlicht"
+      }
+    },
+    "select": {
+      "wide_dynamic": {
+        "name": "Erweiterter Dynamikbereich"
       }
     }
   },
