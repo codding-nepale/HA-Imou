@@ -17,3 +17,4 @@ __pycache__/
 .env
 *_report.json
 *_report.txt
+.superpowers/
