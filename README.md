@@ -70,9 +70,10 @@ how far along it is. If nobody comes to watch, the peephole goes back to sleep
 on its own — nothing stays lit by accident.
 
 **On a dashboard, you do not have to press it.** The integration adds a small
-script to the interface which watches for the moment just before the click:
-put the *Prepare live view* entity in any card — a tile, a button, your own
-custom button — and
+script to the interface which watches for the moment just before the click.
+It acts on any card bound to the camera itself — the card you were going to
+click anyway, so there is nothing to set up — and on any card bound to the
+*Prepare live view* entity, if you would rather have a button of your own:
 
 - **with a mouse**, the pointer coming to rest on that card starts the warm-up;
 - **on a phone**, where nothing can hover, the finger landing on it does, and

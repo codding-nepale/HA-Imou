@@ -41,7 +41,7 @@ _LOGGER = logging.getLogger(__name__)
 FRONTEND_PATH = "/imou_vd1_local/prepare.js"
 # Bumped by hand whenever prepare.js changes, so browsers that cached the
 # previous one fetch it again instead of running yesterday's copy.
-FRONTEND_VERSION = "1"
+FRONTEND_VERSION = "2"
 FRONTEND_REGISTERED = f"{DOMAIN}_frontend"
 
 PLATFORMS: list[Platform] = [

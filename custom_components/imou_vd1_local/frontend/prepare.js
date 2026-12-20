@@ -22,6 +22,9 @@
   "use strict";
 
   const FLAG = "prepares_the_live_view";
+  // A camera names its own prepare button here, because the card a pointer
+  // rests on is almost always the camera's, not the button's.
+  const POINTER = "prepare_entity";
   // Pressing again while the stream is already coming up achieves nothing, so
   // one press per warm-up period is enough. Slightly under the thirty seconds
   // the integration holds it for, so a pointer that lingers keeps it alive.
@@ -89,12 +92,32 @@
     for (const element of path) {
       const entityId = entityOf(element);
       if (!entityId) continue;
-      const state = connection.states[entityId];
-      if (state && state.attributes && state.attributes[FLAG] === true) {
-        press(entityId);
+      const target = prepareFor(connection.states, entityId);
+      if (target) {
+        press(target);
         return;
       }
     }
+  };
+
+  /* The button to press for the entity this card shows, if any.
+   *
+   * Either the card is the button itself, or it is a camera that names one.
+   * The named one has to carry the flag too: that is what keeps this from
+   * being talked into pressing something else entirely.
+   */
+  const prepareFor = (states, entityId) => {
+    const state = states[entityId];
+    if (!state || !state.attributes) return null;
+    if (state.attributes[FLAG] === true) return entityId;
+
+    const named = state.attributes[POINTER];
+    if (typeof named !== "string" || !named.startsWith("button.")) return null;
+    const button = states[named];
+    if (button && button.attributes && button.attributes[FLAG] === true) {
+      return named;
+    }
+    return null;
   };
 
   // mouseover for a pointer that comes to rest on it, pointerdown for the

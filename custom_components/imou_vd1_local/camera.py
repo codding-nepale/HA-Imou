@@ -114,6 +114,25 @@ class VD1Camera(VD1Entity, Camera):
                 self._last_image = frame
 
     @property
+    def extra_state_attributes(self) -> dict[str, str]:
+        """Point at the button that warms this peephole up.
+
+        A dashboard card for a camera is usually bound to the camera, not to
+        some button beside it — which is exactly the card a pointer comes to
+        rest on before the click. Naming the button here lets the interface
+        follow that one step without anyone having to write an entity id into
+        a card. See frontend/prepare.js.
+        """
+        if self.hass is None:
+            return {}
+        from homeassistant.helpers import entity_registry as er
+
+        ident = er.async_get(self.hass).async_get_entity_id(
+            "button", DOMAIN, f"{self._runtime.coordinator.device_id}_prepare"
+        )
+        return {"prepare_entity": ident} if ident else {}
+
+    @property
     def is_streaming(self) -> bool:
         # Reflect the real pipeline so the state reads "streaming" while live
         # (instead of a static idle).
