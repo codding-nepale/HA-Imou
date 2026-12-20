@@ -70,7 +70,7 @@ class VD1ConfigFlow(ConfigFlow, domain=DOMAIN):
             cloud = ImouCloud(self._app_id, self._app_secret, host)
             try:
                 await cloud.async_validate()
-                self._devices = await cloud.async_list_vd1()
+                self._devices = await cloud.async_list_cameras()
             except ImouAuthError:
                 errors["base"] = "invalid_auth"
             except ImouQuotaError:
@@ -171,7 +171,7 @@ class VD1ConfigFlow(ConfigFlow, domain=DOMAIN):
             cloud = ImouCloud(app_id, app_secret, CLOUD_HOSTS[region])
             try:
                 await cloud.async_validate()
-                devices = await cloud.async_list_vd1()
+                devices = await cloud.async_list_cameras()
             except ImouAuthError:
                 errors["base"] = "invalid_auth"
             except ImouQuotaError:

@@ -32,7 +32,7 @@
       "invalid_auth": "Nieprawidłowy App ID lub App Secret.",
       "cannot_connect": "Nie można połączyć się z chmurą Imou.",
       "quota": "Wyczerpano limit API Imou. Sprawdź Moje zasoby w konsoli.",
-      "no_vd1": "Nie znaleziono VD1 na tym koncie.",
+      "no_vd1": "Nie znaleziono kamery na tym koncie.",
       "not_this_device": "Te klucze nie widzą tego wizjera."
     },
     "abort": {

@@ -73,17 +73,24 @@ class ImouCloud:
             _raise_for_code(exc)
             raise ImouAuthError(str(exc)) from exc
 
-    async def async_list_vd1(self) -> list[ImouHaDevice]:
-        """Return the account's VD1 devices as official HA device models."""
+    async def async_list_cameras(self) -> list[ImouHaDevice]:
+        """Every device on the account, as the official library models them.
+
+        Not filtered by model any more. What decides whether a camera can be
+        watched locally is whether it answers on its own video port, not what
+        it is called -- and the model strings vary by region and firmware, so
+        a filter on them turned perfectly good cameras away. The setup tries
+        the one you pick; a device that cannot serve locally says so then,
+        which is a better answer than never being offered.
+        """
         try:
-            devices = await self._ha.async_get_devices()
+            return await self._ha.async_get_devices()
         except Exception as exc:  # noqa: BLE001
             _raise_for_code(exc)
             raise ImouApiError(str(exc)) from exc
-        return [d for d in devices if "VD" in str(d.model or "").upper()]
 
     async def async_get_ha_device(self, device_id: str) -> ImouHaDevice:
-        """Build the official HA device model for one VD1 and refresh it."""
+        """Build the official HA device model for one camera and refresh it."""
         try:
             devices = await self._ha.async_get_devices(
                 configure_device_ids={device_id}

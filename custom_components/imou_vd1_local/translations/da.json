@@ -32,7 +32,7 @@
       "invalid_auth": "Ugyldigt app-ID eller app-hemmelighed.",
       "cannot_connect": "Kan ikke nå Imou-skyen.",
       "quota": "Imou API-kvote opbrugt. Tjek Mine ressourcer i konsollen.",
-      "no_vd1": "Ingen VD1 fundet på denne konto.",
+      "no_vd1": "Intet kamera fundet på denne konto.",
       "not_this_device": "Disse nøgler kan ikke se denne dørspion."
     },
     "abort": {

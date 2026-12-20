@@ -32,7 +32,7 @@
       "invalid_auth": "App ID 或 App Secret 无效。",
       "cannot_connect": "无法连接 Imou 云。",
       "quota": "Imou API 配额已用尽。请在控制台查看“我的资源”。",
-      "no_vd1": "此账户下未找到 VD1。",
+      "no_vd1": "此账户下未找到摄像机。",
       "not_this_device": "这些密钥看不到此猫眼。"
     },
     "abort": {

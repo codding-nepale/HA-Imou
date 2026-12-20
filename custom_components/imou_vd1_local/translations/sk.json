@@ -32,7 +32,7 @@
       "invalid_auth": "Neplatné App ID alebo App Secret.",
       "cannot_connect": "Nedá sa spojiť s cloudom Imou.",
       "quota": "Kvóta API Imou vyčerpaná. Skontrolujte Moje zdroje v konzole.",
-      "no_vd1": "Na tomto účte sa nenašlo žiadne VD1.",
+      "no_vd1": "Na tomto účte sa nenašla žiadna kamera.",
       "not_this_device": "Tieto kľúče toto kukátko nevidia."
     },
     "abort": {

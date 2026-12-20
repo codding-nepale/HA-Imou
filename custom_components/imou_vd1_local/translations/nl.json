@@ -32,7 +32,7 @@
       "invalid_auth": "Ongeldige app-ID of app-secret.",
       "cannot_connect": "Kan de Imou-cloud niet bereiken.",
       "quota": "Imou API-quota uitgeput. Controleer Mijn bronnen in de console.",
-      "no_vd1": "Geen VD1 gevonden op dit account.",
+      "no_vd1": "Geen camera gevonden op dit account.",
       "not_this_device": "Deze sleutels zien dit deurspionnetje niet."
     },
     "abort": {

@@ -32,7 +32,7 @@
       "invalid_auth": "App ID o App Secret non validi.",
       "cannot_connect": "Impossibile raggiungere il cloud Imou.",
       "quota": "Quota API Imou esaurita. Controlla Le mie risorse nella console.",
-      "no_vd1": "Nessun VD1 trovato su questo account.",
+      "no_vd1": "Nessuna telecamera trovata su questo account.",
       "not_this_device": "Queste chiavi non vedono questo spioncino."
     },
     "abort": {

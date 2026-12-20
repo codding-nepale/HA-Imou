@@ -1,13 +1,22 @@
 {
   "domain": "imou_vd1_local",
-  "name": "Imou VD1 (local)",
+  "name": "Imou (local)",
   "version": "0.1.0",
-  "codeowners": ["@codding-nepale"],
+  "codeowners": [
+    "@codding-nepale"
+  ],
   "config_flow": true,
-  "dependencies": ["ffmpeg", "frontend", "http", "stream"],
-  "documentation": "https://github.com/codding-nepale/HA-ImouVD1",
+  "dependencies": [
+    "ffmpeg",
+    "frontend",
+    "http",
+    "stream"
+  ],
+  "documentation": "https://github.com/codding-nepale/HA-Imou",
   "integration_type": "device",
   "iot_class": "local_push",
-  "issue_tracker": "https://github.com/codding-nepale/HA-ImouVD1/issues",
-  "requirements": ["pyimouapi==2.0.1"]
+  "issue_tracker": "https://github.com/codding-nepale/HA-Imou/issues",
+  "requirements": [
+    "pyimouapi==2.0.1"
+  ]
 }

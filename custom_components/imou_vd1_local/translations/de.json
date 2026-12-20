@@ -32,7 +32,7 @@
       "invalid_auth": "Ungültige App-ID oder App-Secret.",
       "cannot_connect": "Imou-Cloud nicht erreichbar.",
       "quota": "Imou-API-Kontingent erschöpft. Prüfen Sie „Meine Ressourcen“ in der Konsole.",
-      "no_vd1": "Kein VD1 in diesem Konto gefunden.",
+      "no_vd1": "Keine Kamera in diesem Konto gefunden.",
       "not_this_device": "Diese Schlüssel sehen diesen Türspion nicht."
     },
     "abort": {

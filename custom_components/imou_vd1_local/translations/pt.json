@@ -2,7 +2,7 @@
   "config": {
     "step": {
       "user": {
-        "title": "Imou VD1 (local)",
+        "title": "Imou (local)",
         "description": "Introduza as suas credenciais Imou Open Platform. A integração encontra o VD1, obtém a palavra-passe local e configura-o automaticamente.",
         "data": {
           "app_id": "App ID",
@@ -32,7 +32,7 @@
       "invalid_auth": "App ID ou App Secret inválidos.",
       "cannot_connect": "Não é possível contactar a nuvem Imou.",
       "quota": "Quota da API Imou esgotada. Verifique Os meus recursos na consola.",
-      "no_vd1": "Nenhum VD1 encontrado nesta conta.",
+      "no_vd1": "Nenhuma câmara encontrada nesta conta.",
       "not_this_device": "Estas chaves não veem este olho mágico."
     },
     "abort": {

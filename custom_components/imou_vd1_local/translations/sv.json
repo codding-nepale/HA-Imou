@@ -32,7 +32,7 @@
       "invalid_auth": "Ogiltigt app-ID eller app-hemlighet.",
       "cannot_connect": "Kan inte nå Imou-molnet.",
       "quota": "Imou API-kvot slut. Kontrollera Mina resurser i konsolen.",
-      "no_vd1": "Ingen VD1 hittades på detta konto.",
+      "no_vd1": "Ingen kamera hittades på det här kontot.",
       "not_this_device": "Dessa nycklar ser inte detta dörröga."
     },
     "abort": {

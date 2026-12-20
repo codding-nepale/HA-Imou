@@ -1,7 +1,13 @@
-# Imou VD1 (local) — Home Assistant integration
+# Imou (local) — Home Assistant integration
 
-**Local** live view for the **Imou VD1** door viewer, with **automatic
-wake-up and sleep**: the peephole sleeps, wakes when you open the camera, and
+**Local** live view for **Imou** cameras — written for and measured on the
+**VD1** door viewer, and no longer restricted to it: the setup lists every
+camera on your account, because what decides whether one can be watched
+locally is whether it answers on its own video port, not what the model is
+called. Only the VD1 has been tested; another model may well work, and the
+setup will tell you plainly if it does not.
+
+With **automatic wake-up and sleep**: the peephole sleeps, wakes when you open the camera, and
 goes back to sleep when nobody is watching — just like the app, without
 draining the battery.
 
@@ -255,7 +261,7 @@ the internet. Restarting Home Assistant issues a new token.
 
 ## Installation
 
-[![Open your Home Assistant instance and open this repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=codding-nepale&repository=HA-ImouVD1&category=integration)
+[![Open your Home Assistant instance and open this repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=codding-nepale&repository=HA-Imou&category=integration)
 
 The button opens this repository straight in HACS on your own instance — click
 it, then **Download**.
@@ -264,8 +270,8 @@ it, then **Download**.
 <summary>By hand, if the button does not work</summary>
 
 1. HACS → menu → *Custom repositories* → add
-   `https://github.com/codding-nepale/HA-ImouVD1`, category *Integration*.
-2. Download "Imou VD1 (local)".
+   `https://github.com/codding-nepale/HA-Imou`, category *Integration*.
+2. Download "Imou (local)".
 
 </details>
 

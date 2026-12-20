@@ -2,7 +2,7 @@
   "config": {
     "step": {
       "user": {
-        "title": "Imou VD1 (local)",
+        "title": "Imou (local)",
         "description": "Enter your Imou Open Platform credentials. The integration finds your VD1, retrieves its local password, and configures it automatically.",
         "data": {
           "app_id": "App ID",
@@ -32,7 +32,7 @@
       "invalid_auth": "Invalid App ID or App Secret.",
       "cannot_connect": "Cannot reach the Imou cloud.",
       "quota": "Imou API quota exhausted. Check My Resources in the console.",
-      "no_vd1": "No VD1 found on this account.",
+      "no_vd1": "No camera found on this account.",
       "not_this_device": "These keys cannot see this peephole."
     },
     "abort": {
