@@ -81,15 +81,18 @@
     return cachedRoot && cachedRoot.hass ? cachedRoot.hass : null;
   };
 
-  /* The entity a dashboard element stands for, whichever card drew it.
+  /* The entity an element stands for, wherever in the interface it is.
    *
-   * Cards differ in where they keep it: the built-in ones expose the state
-   * object they render, hand-rolled ones keep their configuration under one
-   * of two names. Reading all three covers the tile, button and picture
-   * cards as well as the custom button people build their dashboards with.
+   * There is no one place to read it: a card built into Home Assistant
+   * hands out the state object it renders, a hand-rolled one keeps its
+   * configuration under one of two names, and the rows on the device and
+   * entity pages carry either a registry entry or the id on its own. So
+   * read all of them, and the pointer works the same on a dashboard, on a
+   * device page, and in a list of entities.
    */
   const entityOf = (element) => {
     if (!element || typeof element !== "object") return null;
+
     const stateObj = element.stateObj;
     if (stateObj && typeof stateObj.entity_id === "string") {
       return stateObj.entity_id;
@@ -97,6 +100,15 @@
     for (const key of ["config", "_config"]) {
       const config = element[key];
       if (config && typeof config.entity === "string") return config.entity;
+    }
+    for (const key of ["entityId", "entity"]) {
+      if (typeof element[key] === "string" && element[key].includes(".")) {
+        return element[key];
+      }
+    }
+    for (const key of ["entry", "_entry"]) {
+      const entry = element[key];
+      if (entry && typeof entry.entity_id === "string") return entry.entity_id;
     }
     return null;
   };
