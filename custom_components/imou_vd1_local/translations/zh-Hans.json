@@ -17,16 +17,27 @@
           "device_id": "设备",
           "host": "本地 IP 地址"
         }
+      },
+      "reconfigure": {
+        "title": "更换密钥",
+        "description": "为同一个猫眼设置新的凭据。设备、其实体以及基于它们的一切都会保留。",
+        "data": {
+          "app_id": "App ID",
+          "app_secret": "App Secret",
+          "region": "数据中心"
+        }
       }
     },
     "error": {
       "invalid_auth": "App ID 或 App Secret 无效。",
       "cannot_connect": "无法连接 Imou 云。",
       "quota": "Imou API 配额已用尽。请在控制台查看“我的资源”。",
-      "no_vd1": "此账户下未找到 VD1。"
+      "no_vd1": "此账户下未找到 VD1。",
+      "not_this_device": "这些密钥看不到此猫眼。"
     },
     "abort": {
-      "already_configured": "此 VD1 已配置。"
+      "already_configured": "此 VD1 已配置。",
+      "reconfigure_successful": "密钥已更换。"
     }
   },
   "options": {

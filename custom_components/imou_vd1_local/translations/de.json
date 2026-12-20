@@ -17,16 +17,27 @@
           "device_id": "Gerät",
           "host": "Lokale IP-Adresse"
         }
+      },
+      "reconfigure": {
+        "title": "Schlüssel ändern",
+        "description": "Neue Zugangsdaten für denselben Türspion. Gerät, Entitäten und alles darauf Aufbauende bleiben erhalten.",
+        "data": {
+          "app_id": "App-ID",
+          "app_secret": "App-Secret",
+          "region": "Rechenzentrum"
+        }
       }
     },
     "error": {
       "invalid_auth": "Ungültige App-ID oder App-Secret.",
       "cannot_connect": "Imou-Cloud nicht erreichbar.",
       "quota": "Imou-API-Kontingent erschöpft. Prüfen Sie „Meine Ressourcen“ in der Konsole.",
-      "no_vd1": "Kein VD1 in diesem Konto gefunden."
+      "no_vd1": "Kein VD1 in diesem Konto gefunden.",
+      "not_this_device": "Diese Schlüssel sehen diesen Türspion nicht."
     },
     "abort": {
-      "already_configured": "Dieses VD1 ist bereits konfiguriert."
+      "already_configured": "Dieses VD1 ist bereits konfiguriert.",
+      "reconfigure_successful": "Schlüssel geändert."
     }
   },
   "options": {

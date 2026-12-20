@@ -17,16 +17,27 @@
           "device_id": "Apparaat",
           "host": "Lokaal IP-adres"
         }
+      },
+      "reconfigure": {
+        "title": "Sleutels wijzigen",
+        "description": "Nieuwe gegevens voor hetzelfde deurspionnetje. Het apparaat, de entiteiten en alles wat erop gebouwd is blijven behouden.",
+        "data": {
+          "app_id": "App-ID",
+          "app_secret": "App-secret",
+          "region": "Datacenter"
+        }
       }
     },
     "error": {
       "invalid_auth": "Ongeldige app-ID of app-secret.",
       "cannot_connect": "Kan de Imou-cloud niet bereiken.",
       "quota": "Imou API-quota uitgeput. Controleer Mijn bronnen in de console.",
-      "no_vd1": "Geen VD1 gevonden op dit account."
+      "no_vd1": "Geen VD1 gevonden op dit account.",
+      "not_this_device": "Deze sleutels zien dit deurspionnetje niet."
     },
     "abort": {
-      "already_configured": "Deze VD1 is al geconfigureerd."
+      "already_configured": "Deze VD1 is al geconfigureerd.",
+      "reconfigure_successful": "Sleutels gewijzigd."
     }
   },
   "options": {

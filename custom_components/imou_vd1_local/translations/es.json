@@ -17,16 +17,27 @@
           "device_id": "Dispositivo",
           "host": "Dirección IP local"
         }
+      },
+      "reconfigure": {
+        "title": "Cambiar las claves",
+        "description": "Nuevas credenciales para la misma mirilla. El dispositivo, sus entidades y todo lo construido sobre ellas se conservan.",
+        "data": {
+          "app_id": "ID de app",
+          "app_secret": "Secreto de app",
+          "region": "Centro de datos"
+        }
       }
     },
     "error": {
       "invalid_auth": "ID o secreto de app no válidos.",
       "cannot_connect": "No se puede contactar con la nube de Imou.",
       "quota": "Cuota de API de Imou agotada. Consulte Mis recursos en la consola.",
-      "no_vd1": "No se encontró ningún VD1 en esta cuenta."
+      "no_vd1": "No se encontró ningún VD1 en esta cuenta.",
+      "not_this_device": "Estas claves no ven esta mirilla."
     },
     "abort": {
-      "already_configured": "Este VD1 ya está configurado."
+      "already_configured": "Este VD1 ya está configurado.",
+      "reconfigure_successful": "Claves cambiadas."
     }
   },
   "options": {

@@ -17,16 +17,27 @@
           "device_id": "Enhet",
           "host": "Lokal IP-adresse"
         }
+      },
+      "reconfigure": {
+        "title": "Bytt nøkler",
+        "description": "Nye påloggingsdetaljer for samme dørkikkert. Enheten, entitetene og alt bygget på dem beholdes.",
+        "data": {
+          "app_id": "App-ID",
+          "app_secret": "App-hemmelighet",
+          "region": "Datasenter"
+        }
       }
     },
     "error": {
       "invalid_auth": "Ugyldig app-ID eller app-hemmelighet.",
       "cannot_connect": "Kan ikke nå Imou-skyen.",
       "quota": "Imou API-kvote oppbrukt. Sjekk Mine ressurser i konsollen.",
-      "no_vd1": "Ingen VD1 funnet på denne kontoen."
+      "no_vd1": "Ingen VD1 funnet på denne kontoen.",
+      "not_this_device": "Disse nøklene ser ikke denne dørkikkerten."
     },
     "abort": {
-      "already_configured": "Denne VD1-en er allerede konfigurert."
+      "already_configured": "Denne VD1-en er allerede konfigurert.",
+      "reconfigure_successful": "Nøkler byttet."
     }
   },
   "options": {

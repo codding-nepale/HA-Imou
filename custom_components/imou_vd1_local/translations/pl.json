@@ -17,16 +17,27 @@
           "device_id": "Urządzenie",
           "host": "Lokalny adres IP"
         }
+      },
+      "reconfigure": {
+        "title": "Zmień klucze",
+        "description": "Nowe dane dla tego samego wizjera. Urządzenie, jego encje i wszystko, co na nich oparte, zostaje zachowane.",
+        "data": {
+          "app_id": "App ID",
+          "app_secret": "App Secret",
+          "region": "Centrum danych"
+        }
       }
     },
     "error": {
       "invalid_auth": "Nieprawidłowy App ID lub App Secret.",
       "cannot_connect": "Nie można połączyć się z chmurą Imou.",
       "quota": "Wyczerpano limit API Imou. Sprawdź Moje zasoby w konsoli.",
-      "no_vd1": "Nie znaleziono VD1 na tym koncie."
+      "no_vd1": "Nie znaleziono VD1 na tym koncie.",
+      "not_this_device": "Te klucze nie widzą tego wizjera."
     },
     "abort": {
-      "already_configured": "To VD1 jest już skonfigurowane."
+      "already_configured": "To VD1 jest już skonfigurowane.",
+      "reconfigure_successful": "Klucze zmienione."
     }
   },
   "options": {

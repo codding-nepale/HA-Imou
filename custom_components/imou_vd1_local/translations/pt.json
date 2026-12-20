@@ -17,16 +17,27 @@
           "device_id": "Dispositivo",
           "host": "Endereço IP local"
         }
+      },
+      "reconfigure": {
+        "title": "Alterar as chaves",
+        "description": "Novas credenciais para o mesmo olho mágico. O dispositivo, as suas entidades e tudo o que assenta nelas são mantidos.",
+        "data": {
+          "app_id": "App ID",
+          "app_secret": "App Secret",
+          "region": "Centro de dados"
+        }
       }
     },
     "error": {
       "invalid_auth": "App ID ou App Secret inválidos.",
       "cannot_connect": "Não é possível contactar a nuvem Imou.",
       "quota": "Quota da API Imou esgotada. Verifique Os meus recursos na consola.",
-      "no_vd1": "Nenhum VD1 encontrado nesta conta."
+      "no_vd1": "Nenhum VD1 encontrado nesta conta.",
+      "not_this_device": "Estas chaves não veem este olho mágico."
     },
     "abort": {
-      "already_configured": "Este VD1 já está configurado."
+      "already_configured": "Este VD1 já está configurado.",
+      "reconfigure_successful": "Chaves alteradas."
     }
   },
   "options": {

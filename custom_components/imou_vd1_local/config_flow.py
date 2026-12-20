@@ -88,7 +88,11 @@ class VD1ConfigFlow(ConfigFlow, domain=DOMAIN):
         schema = vol.Schema(
             {
                 vol.Required(CONF_APP_ID): str,
-                vol.Required(CONF_APP_SECRET): str,
+                # Masked: a secret typed in the clear is a secret on a
+                # screen, and these get set up over someone's shoulder.
+                vol.Required(CONF_APP_SECRET): TextSelector(
+                    TextSelectorConfig(type=TextSelectorType.PASSWORD)
+                ),
                 vol.Required("region", default=self._region): vol.In(
                     list(CLOUD_HOSTS)
                 ),
@@ -144,6 +148,73 @@ class VD1ConfigFlow(ConfigFlow, domain=DOMAIN):
         )
         return self.async_show_form(
             step_id="device", data_schema=schema, errors=errors
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Change the keys without losing the peephole.
+
+        An application's secret is rotated now and then -- after it has been
+        shared to debug something, for one -- and until now the only way to
+        carry a new one in was to remove the integration and set it up again,
+        taking every entity id, every automation and every dashboard card
+        with it. The peephole itself does not change, so nothing else should.
+        """
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            app_id = user_input[CONF_APP_ID].strip()
+            app_secret = user_input[CONF_APP_SECRET].strip()
+            region = user_input["region"]
+            cloud = ImouCloud(app_id, app_secret, CLOUD_HOSTS[region])
+            try:
+                await cloud.async_validate()
+                devices = await cloud.async_list_vd1()
+            except ImouAuthError:
+                errors["base"] = "invalid_auth"
+            except ImouQuotaError:
+                errors["base"] = "quota"
+            except ImouApiError:
+                errors["base"] = "cannot_connect"
+            else:
+                known = entry.data.get(CONF_DEVICE_ID)
+                if known and known not in {d.device_id for d in devices}:
+                    # New keys that cannot see this peephole would leave the
+                    # entry pointing at a device nobody can reach.
+                    errors["base"] = "not_this_device"
+                else:
+                    await cloud.async_close()
+                    return self.async_update_reload_and_abort(
+                        entry,
+                        data_updates={
+                            CONF_APP_ID: app_id,
+                            CONF_APP_SECRET: app_secret,
+                            "region": region,
+                        },
+                    )
+            await cloud.async_close()
+
+        schema = vol.Schema(
+            {
+                vol.Required(
+                    CONF_APP_ID, default=entry.data.get(CONF_APP_ID, "")
+                ): str,
+                # Never handed back for editing, and masked on the way in:
+                # a secret shown in a form is a secret on a screen, and it
+                # is being replaced anyway.
+                vol.Required(CONF_APP_SECRET): TextSelector(
+                    TextSelectorConfig(type=TextSelectorType.PASSWORD)
+                ),
+                vol.Required(
+                    "region",
+                    default=entry.data.get("region", next(iter(CLOUD_HOSTS))),
+                ): vol.In(list(CLOUD_HOSTS)),
+            }
+        )
+        return self.async_show_form(
+            step_id="reconfigure", data_schema=schema, errors=errors
         )
 
     @staticmethod

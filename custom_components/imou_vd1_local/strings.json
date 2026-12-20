@@ -17,16 +17,27 @@
           "device_id": "Device",
           "host": "Local IP address"
         }
+      },
+      "reconfigure": {
+        "title": "Change the keys",
+        "description": "New credentials for the same peephole. The device, its entities and everything built on them are kept.",
+        "data": {
+          "app_id": "App ID",
+          "app_secret": "App Secret",
+          "region": "Data center"
+        }
       }
     },
     "error": {
       "invalid_auth": "Invalid App ID or App Secret.",
       "cannot_connect": "Cannot reach the Imou cloud.",
       "quota": "Imou API quota exhausted. Check My Resources in the console.",
-      "no_vd1": "No VD1 found on this account."
+      "no_vd1": "No VD1 found on this account.",
+      "not_this_device": "These keys cannot see this peephole."
     },
     "abort": {
-      "already_configured": "This VD1 is already configured."
+      "already_configured": "This VD1 is already configured.",
+      "reconfigure_successful": "Keys changed."
     }
   },
   "options": {

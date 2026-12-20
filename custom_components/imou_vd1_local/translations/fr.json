@@ -17,16 +17,27 @@
           "device_id": "Appareil",
           "host": "Adresse IP locale"
         }
+      },
+      "reconfigure": {
+        "title": "Changer les clés",
+        "description": "De nouveaux identifiants pour le même judas. L'appareil, ses entités et tout ce qui repose dessus sont conservés.",
+        "data": {
+          "app_id": "App ID",
+          "app_secret": "App Secret",
+          "region": "Centre de données"
+        }
       }
     },
     "error": {
       "invalid_auth": "App ID ou App Secret invalide.",
       "cannot_connect": "Impossible de joindre le cloud Imou.",
       "quota": "Quota d'API Imou épuisé. Vérifiez « Mes ressources » dans la console.",
-      "no_vd1": "Aucun VD1 trouvé sur ce compte."
+      "no_vd1": "Aucun VD1 trouvé sur ce compte.",
+      "not_this_device": "Ces clés ne voient pas ce judas."
     },
     "abort": {
-      "already_configured": "Ce VD1 est déjà configuré."
+      "already_configured": "Ce VD1 est déjà configuré.",
+      "reconfigure_successful": "Clés changées."
     }
   },
   "options": {

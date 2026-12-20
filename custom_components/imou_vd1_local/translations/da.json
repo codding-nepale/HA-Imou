@@ -17,16 +17,27 @@
           "device_id": "Enhed",
           "host": "Lokal IP-adresse"
         }
+      },
+      "reconfigure": {
+        "title": "Skift nøgler",
+        "description": "Nye legitimationsoplysninger til samme dørspion. Enheden, dens entiteter og alt bygget på dem bevares.",
+        "data": {
+          "app_id": "App-ID",
+          "app_secret": "App-hemmelighed",
+          "region": "Datacenter"
+        }
       }
     },
     "error": {
       "invalid_auth": "Ugyldigt app-ID eller app-hemmelighed.",
       "cannot_connect": "Kan ikke nå Imou-skyen.",
       "quota": "Imou API-kvote opbrugt. Tjek Mine ressourcer i konsollen.",
-      "no_vd1": "Ingen VD1 fundet på denne konto."
+      "no_vd1": "Ingen VD1 fundet på denne konto.",
+      "not_this_device": "Disse nøgler kan ikke se denne dørspion."
     },
     "abort": {
-      "already_configured": "Denne VD1 er allerede konfigureret."
+      "already_configured": "Denne VD1 er allerede konfigureret.",
+      "reconfigure_successful": "Nøgler skiftet."
     }
   },
   "options": {

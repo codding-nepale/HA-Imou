@@ -17,16 +17,27 @@
           "device_id": "Zařízení",
           "host": "Místní IP adresa"
         }
+      },
+      "reconfigure": {
+        "title": "Změnit klíče",
+        "description": "Nové přihlašovací údaje pro stejné kukátko. Zařízení, jeho entity a vše na nich postavené zůstávají.",
+        "data": {
+          "app_id": "App ID",
+          "app_secret": "App Secret",
+          "region": "Datové centrum"
+        }
       }
     },
     "error": {
       "invalid_auth": "Neplatné App ID nebo App Secret.",
       "cannot_connect": "Nelze se spojit s cloudem Imou.",
       "quota": "Kvóta API Imou vyčerpána. Zkontrolujte Moje zdroje v konzoli.",
-      "no_vd1": "Na tomto účtu nebylo nalezeno žádné VD1."
+      "no_vd1": "Na tomto účtu nebylo nalezeno žádné VD1.",
+      "not_this_device": "Tyto klíče toto kukátko nevidí."
     },
     "abort": {
-      "already_configured": "Toto VD1 je již nakonfigurováno."
+      "already_configured": "Toto VD1 je již nakonfigurováno.",
+      "reconfigure_successful": "Klíče změněny."
     }
   },
   "options": {

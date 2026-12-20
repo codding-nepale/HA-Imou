@@ -17,16 +17,27 @@
           "device_id": "Enhet",
           "host": "Lokal IP-adress"
         }
+      },
+      "reconfigure": {
+        "title": "Byt nycklar",
+        "description": "Nya uppgifter för samma dörröga. Enheten, dess entiteter och allt som byggts på dem behålls.",
+        "data": {
+          "app_id": "App-ID",
+          "app_secret": "App-hemlighet",
+          "region": "Datacenter"
+        }
       }
     },
     "error": {
       "invalid_auth": "Ogiltigt app-ID eller app-hemlighet.",
       "cannot_connect": "Kan inte nå Imou-molnet.",
       "quota": "Imou API-kvot slut. Kontrollera Mina resurser i konsolen.",
-      "no_vd1": "Ingen VD1 hittades på detta konto."
+      "no_vd1": "Ingen VD1 hittades på detta konto.",
+      "not_this_device": "Dessa nycklar ser inte detta dörröga."
     },
     "abort": {
-      "already_configured": "Denna VD1 är redan konfigurerad."
+      "already_configured": "Denna VD1 är redan konfigurerad.",
+      "reconfigure_successful": "Nycklar bytta."
     }
   },
   "options": {

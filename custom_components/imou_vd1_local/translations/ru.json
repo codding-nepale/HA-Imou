@@ -17,16 +17,27 @@
           "device_id": "Устройство",
           "host": "Локальный IP-адрес"
         }
+      },
+      "reconfigure": {
+        "title": "Сменить ключи",
+        "description": "Новые учётные данные для того же глазка. Устройство, его сущности и всё, что на них построено, сохраняются.",
+        "data": {
+          "app_id": "App ID",
+          "app_secret": "App Secret",
+          "region": "Центр обработки данных"
+        }
       }
     },
     "error": {
       "invalid_auth": "Неверный App ID или App Secret.",
       "cannot_connect": "Не удаётся подключиться к облаку Imou.",
       "quota": "Квота API Imou исчерпана. Проверьте «Мои ресурсы» в консоли.",
-      "no_vd1": "VD1 не найден в этой учётной записи."
+      "no_vd1": "VD1 не найден в этой учётной записи.",
+      "not_this_device": "Эти ключи не видят этот глазок."
     },
     "abort": {
-      "already_configured": "Этот VD1 уже настроен."
+      "already_configured": "Этот VD1 уже настроен.",
+      "reconfigure_successful": "Ключи изменены."
     }
   },
   "options": {
