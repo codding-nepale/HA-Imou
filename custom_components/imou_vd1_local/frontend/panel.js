@@ -10,6 +10,9 @@
  *
  * To add a tab, add one entry to TABS. An entry is
  *     { id, labelKey, icon?, render(panel), update?(element, panel) }
+ * `needs` lists the Home Assistant elements the tab builds with (say
+ * ["ha-switch"]); the page waits for them before drawing the tab, so an
+ * element that was never loaded is not silently dead.
  * `render` returns the tab's content once per camera; `update`, if present,
  * is called each time Home Assistant or the recorder has something new, and
  * is where a tab refreshes what it shows without rebuilding it.
@@ -28,8 +31,8 @@
   // How long to wait for Home Assistant to define its lazily loaded elements
   // before drawing with what there is.
   const READY_MS = 5000;
-  // What the page builds with; waited for before the first drawing.
-  const NEEDS = ["hass-tabs-subpage", "ha-card", "ha-alert", "ha-button", "ha-camera-stream", "ha-select"];
+  // What the frame itself builds with. A tab lists its own in `needs`.
+  const FRAME_NEEDS = ["hass-tabs-subpage", "ha-card", "ha-alert", "ha-button", "ha-select"];
   const DEFAULT_CLIP_SECONDS = 30;
   // mdiVideo
   const ICON_VIDEO =
@@ -87,6 +90,7 @@
     id: "live",
     labelKey: "tab_live",
     icon: ICON_VIDEO,
+    needs: ["ha-camera-stream"],
 
     render(panel) {
       const { h } = panel;
@@ -189,6 +193,8 @@
     .body { display: flex; flex-direction: column; gap: 16px; padding: 16px;
       max-width: 720px; margin: 0 auto; box-sizing: border-box; }
     .tab { display: flex; flex-direction: column; gap: 16px; }
+    .loading { margin: 0; padding: 16px; color: var(--secondary-text-color);
+      font-size: var(--ha-font-size-m, 0.875rem); }
     .picker { display: block; width: 100%; }
     .streamcard { overflow: hidden; }
     .stream { display: block; width: 100%; }
@@ -216,7 +222,7 @@
       this._hass = null;
       this._narrow = false;
       this._route = null;
-      this._ready = false;
+      this._settled = new Set();
       this._waiting = false;
       this.panel = null;
       this.entries = null;
@@ -406,23 +412,46 @@
       this._frame = frame;
     }
 
-    // Wait (not for ever) until Home Assistant has defined what the page
-    // builds with: a cold load of this address may not have loaded them yet.
-    _whenReady() {
+    // Ask Home Assistant to load its elements, then wait (not for ever) until
+    // they are defined: waiting alone loads nothing, and a cold load of this
+    // address may not have pulled them in. loadCardHelpers is the hook Home
+    // Assistant gives custom cards for exactly that.
+    _whenReady(needs) {
       if (this._waiting) return;
       this._waiting = true;
-      const defined = Promise.all(NEEDS.map((name) => customElements.whenDefined(name)));
-      const late = new Promise((resolve) => window.setTimeout(resolve, READY_MS));
+      if (!this._frame) {
+        // Plain text, which needs no element: never a blank page.
+        const style = document.createElement("style");
+        style.textContent = STYLE;
+        const note = document.createElement("p");
+        note.className = "loading";
+        note.textContent = this.t("loading");
+        this.shadowRoot.replaceChildren(style, note);
+      }
+      try {
+        const loading = window.loadCardHelpers && window.loadCardHelpers();
+        if (loading && loading.catch) loading.catch(() => {});
+      } catch (err) {
+        /* the wait below still has its own limit */
+      }
+      let timer;
+      const late = new Promise((resolve) => {
+        timer = window.setTimeout(resolve, READY_MS);
+      });
+      const defined = Promise.all(needs.map((name) => customElements.whenDefined(name)));
       Promise.race([defined, late]).then(() => {
-        this._ready = true;
+        window.clearTimeout(timer);
+        for (const name of needs) this._settled.add(name);
+        this._waiting = false;
         this._draw();
       });
     }
 
     _draw() {
       if (!this._hass) return;
-      if (!this._ready) {
-        this._whenReady();
+      const needs = [...FRAME_NEEDS, ...(this._currentTab().needs || [])];
+      if (needs.some((name) => !this._settled.has(name))) {
+        this._whenReady(needs);
         return;
       }
       if (!this._frame) this._build();
