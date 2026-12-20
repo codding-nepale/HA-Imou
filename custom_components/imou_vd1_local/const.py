@@ -248,3 +248,9 @@ DEFAULT_SEGMENT_SECONDS = 600
 DEFAULT_KEEP_DAYS = 14
 DEFAULT_KEEP_GIGABYTES = 5
 RETRY_AFTER = 30.0
+# Les deux actions d'enregistrement, portees par la camera elle-meme, et
+# l'evenement qui dit qu'un clip n'a pas pu etre ecrit : qui veut etre
+# prevenu y branche une automatisation.
+SERVICE_RECORD = "record"
+SERVICE_STOP_RECORD = "stop_record"
+EVENT_RECORDING_FAILED = "imou_vd1_local_recording_failed"

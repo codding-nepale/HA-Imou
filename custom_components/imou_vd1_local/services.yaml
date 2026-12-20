@@ -6,3 +6,29 @@ prepare:
     entity:
       integration: imou_vd1_local
       domain: camera
+
+# Record a clip to the media folder of this Home Assistant. The recording
+# is a viewer like any other: it wakes the peephole, holds it awake for the
+# length of the clip and lets it go.
+record:
+  target:
+    entity:
+      integration: imou_vd1_local
+      domain: camera
+  fields:
+    duration:
+      required: false
+      default: 30
+      selector:
+        number:
+          min: 1
+          max: 3600
+          unit_of_measurement: s
+          mode: box
+
+# End the recording in progress, if there is one.
+stop_record:
+  target:
+    entity:
+      integration: imou_vd1_local
+      domain: camera

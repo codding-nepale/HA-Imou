@@ -34,8 +34,11 @@ from .const import (
     PROBE_ANALYZEDURATION,
     PROBE_SIZE,
     SERVICE_PREPARE,
+    SERVICE_RECORD,
+    SERVICE_STOP_RECORD,
 )
 from .entity import VD1Entity
+from .recorder import RECORD_SCHEMA, async_recorder_for
 
 _LOGGER = logging.getLogger(__name__)
 SNAPSHOT_INTERVAL = timedelta(seconds=15)
@@ -73,6 +76,13 @@ async def async_setup_entry(
     # bound to the camera. So it is an action on this entity.
     entity_platform.async_get_current_platform().async_register_entity_service(
         SERVICE_PREPARE, None, "async_prepare"
+    )
+    # Recording is an action on the camera as well, for the same reason.
+    entity_platform.async_get_current_platform().async_register_entity_service(
+        SERVICE_RECORD, RECORD_SCHEMA, "async_record"
+    )
+    entity_platform.async_get_current_platform().async_register_entity_service(
+        SERVICE_STOP_RECORD, None, "async_stop_record"
     )
 
 
@@ -183,6 +193,20 @@ class VD1Camera(VD1Entity, Camera):
         # Reflect the real pipeline so the state reads "streaming" while live
         # (instead of a static idle).
         return self._runtime.stream.is_streaming
+
+    async def async_record(self, duration: int | None = None) -> None:
+        """Record a clip to this Home Assistant; see recorder.py."""
+        recorder = await async_recorder_for(
+            self.hass, self._runtime, self.coordinator.config_entry.entry_id
+        )
+        await recorder.async_record(duration)
+
+    async def async_stop_record(self) -> None:
+        """End the recording in progress, if there is one."""
+        recorder = await async_recorder_for(
+            self.hass, self._runtime, self.coordinator.config_entry.entry_id
+        )
+        await recorder.async_stop()
 
     async def stream_source(self) -> str | None:
         """Start the pipeline, then hand the URL over without lingering.
