@@ -3,6 +3,10 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import pytest
+from homeassistant.util import dt as dt_util
 
 from custom_components.imou_vd1_local.retention import (
     async_sweep,
@@ -10,8 +14,17 @@ from custom_components.imou_vd1_local.retention import (
     doomed,
 )
 
-NOW = datetime(2026, 12, 20, 12, 0, 0)
+NOW = datetime(2026, 12, 20, 12, 0, 0, tzinfo=dt_util.UTC)
 GB = 1024**3
+
+
+@pytest.fixture(autouse=True)
+def utc_clock():
+    """Pin Home Assistant's zone so the fixed NOW above is the local time."""
+    previous = dt_util.DEFAULT_TIME_ZONE
+    dt_util.set_default_time_zone(dt_util.UTC)
+    yield
+    dt_util.set_default_time_zone(previous)
 
 
 def make(root: Path, when: datetime, size: int = 10) -> str:
@@ -35,7 +48,11 @@ def names(found) -> set[str]:
 
 
 def test_clips_reads_the_date_from_the_path(tmp_path):
-    name = make(tmp_path, datetime(2026, 12, 20, 12, 4, 11), size=123)
+    name = make(
+        tmp_path,
+        datetime(2026, 12, 20, 12, 4, 11, tzinfo=dt_util.UTC),
+        size=123,
+    )
     (tmp_path / "2026-12-20" / "notes.txt").write_text("ignore me")
     (tmp_path / "stray.mp4").write_bytes(b"x")
     (tmp_path / "2026-12-20" / "bad-name.mp4").write_bytes(b"x")
@@ -44,7 +61,9 @@ def test_clips_reads_the_date_from_the_path(tmp_path):
 
     assert clip.name == name == "2026-12-20/12-04-11.mp4"
     assert clip.path == tmp_path / name
-    assert clip.when == datetime(2026, 12, 20, 12, 4, 11)
+    assert clip.when == datetime(
+        2026, 12, 20, 12, 4, 11, tzinfo=dt_util.UTC
+    )
     assert clip.size == 123
 
 
@@ -120,7 +139,7 @@ def test_doomed_does_not_count_the_age_victims_twice(tmp_path):
 
 async def test_sweep_removes_an_emptied_day_directory(hass, tmp_path):
     old = make(tmp_path, NOW - timedelta(days=30))
-    fresh = make(tmp_path, datetime.now() - timedelta(hours=1))
+    fresh = make(tmp_path, dt_util.now() - timedelta(hours=1))
     kept = make(tmp_path, NOW - timedelta(days=40))
 
     removed = await async_sweep(hass, tmp_path, {kept}, 14, 5)
@@ -133,9 +152,66 @@ async def test_sweep_removes_an_emptied_day_directory(hass, tmp_path):
 
 
 async def test_sweep_leaves_a_day_directory_that_still_holds_a_clip(hass, tmp_path):
-    day = datetime.now() - timedelta(hours=1)
-    stay = make(tmp_path, day.replace(microsecond=0))
-    other = make(tmp_path, day.replace(microsecond=0) - timedelta(seconds=5))
+    old_day = NOW - timedelta(days=30)
+    gone = make(tmp_path, old_day)
+    stays = make(tmp_path, old_day + timedelta(seconds=5))
 
-    assert await async_sweep(hass, tmp_path, set(), 14, 5) == 0
-    assert (tmp_path / stay).exists() and (tmp_path / other).exists()
+    # Only the first one is condemned; the second is kept, so the day
+    # directory is not empty when rmdir is attempted.
+    removed = await async_sweep(hass, tmp_path, {stays}, 14, 5)
+
+    assert removed == 1
+    assert not (tmp_path / gone).exists()
+    assert (tmp_path / stays).exists()
+    assert (tmp_path / stays).parent.is_dir()
+
+
+def test_doomed_terminates_when_kept_clips_alone_exceed_the_size_bound(tmp_path):
+    a = make(tmp_path, NOW - timedelta(days=3), size=4 * GB)
+    b = make(tmp_path, NOW - timedelta(days=2), size=4 * GB)
+
+    assert doomed(clips(tmp_path), {a, b}, 14, 5, NOW) == []
+
+
+@pytest.fixture
+def kiritimati():
+    """Home Assistant configured far from the process clock (UTC+14)."""
+    dt_util.set_default_time_zone(ZoneInfo("Pacific/Kiritimati"))
+    return dt_util.DEFAULT_TIME_ZONE
+
+
+def test_clip_dates_are_read_in_home_assistants_timezone(tmp_path, kiritimati):
+    now = datetime(2026, 12, 20, 12, 0, 0, tzinfo=kiritimati)
+    just_inside = make(tmp_path, now - timedelta(days=14) + timedelta(minutes=1))
+    just_outside = make(tmp_path, now - timedelta(days=14) - timedelta(minutes=1))
+
+    gone = doomed(clips(tmp_path), set(), 14, 5, now)
+
+    # A 14 hour skew between the zones would flip both of these.
+    assert names(gone) == {just_outside}
+    assert just_inside not in names(gone)
+
+
+async def test_sweep_uses_the_same_clock_the_clips_are_named_by(
+    hass, tmp_path, kiritimati
+):
+    old = make(tmp_path, dt_util.now() - timedelta(days=14, minutes=1))
+    recent = make(tmp_path, dt_util.now() - timedelta(days=14) + timedelta(minutes=5))
+
+    assert await async_sweep(hass, tmp_path, set(), 14, 5) == 1
+    assert not (tmp_path / old).exists()
+    assert (tmp_path / recent).exists()
+
+
+async def test_sweep_never_follows_a_day_symlink_out_of_the_root(hass, tmp_path):
+    root = tmp_path / "root"
+    outside = tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    victim = outside / "12-00-00.mp4"
+    victim.write_bytes(b"precious")
+    (root / "2026-01-01").symlink_to(outside, target_is_directory=True)
+
+    assert clips(root) == []
+    assert await async_sweep(hass, root, set(), 14, 5) == 0
+    assert victim.read_bytes() == b"precious"

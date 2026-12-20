@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from homeassistant.util import dt as dt_util
+
 _LOGGER = logging.getLogger(__name__)
 
 _GIGABYTE = 1024**3
@@ -31,15 +33,17 @@ def clips(root: Path) -> list[Clip]:
     if not root.is_dir():
         return found
     for day in root.iterdir():
-        if not day.is_dir():
+        if day.is_symlink() or not day.is_dir():
             continue
         for path in day.iterdir():
             if path.suffix != ".mp4" or not path.is_file():
                 continue
             try:
+                # Clip names carry Home Assistant's local time, so the dates are
+                # read as that zone and stay comparable with dt_util.now().
                 when = datetime.strptime(
                     f"{day.name} {path.stem}", "%Y-%m-%d %H-%M-%S"
-                )
+                ).replace(tzinfo=dt_util.DEFAULT_TIME_ZONE)
                 size = path.stat().st_size
             except (ValueError, OSError):
                 continue
@@ -80,7 +84,7 @@ def doomed(
 def _sweep(root: Path, kept: set[str], keep_days: int, keep_gigabytes: int) -> int:
     removed = 0
     for clip in doomed(
-        clips(root), kept, keep_days, keep_gigabytes, datetime.now()
+        clips(root), kept, keep_days, keep_gigabytes, dt_util.now()
     ):
         try:
             clip.path.unlink()
