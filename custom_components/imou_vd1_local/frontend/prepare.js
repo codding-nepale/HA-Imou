@@ -42,11 +42,18 @@
   const tally = {
     loaded: new Date().toISOString(),
     pointerEvents: 0,
+    // Counted apart, because which kind arrives says what kind of screen
+    // this is: a touch screen has no hovering to speak of and will only
+    // ever show pointerdown.
+    byKind: {},
     matched: 0,
     asked: 0,
     heldBack: 0,
     failed: 0,
     lastEntity: null,
+    // Every entity the last pointer event passed over, which is the one
+    // thing that says whether the card is even being seen.
+    lastSeen: [],
     lastError: null,
   };
   try {
@@ -119,9 +126,13 @@
     });
   };
 
+  let lastMatchSaid = 0;
+
   const onPointer = (event) => {
     const connection = hass();
     if (!connection || !connection.states) return;
+
+    tally.byKind[event.type] = (tally.byKind[event.type] || 0) + 1;
 
     // Read the element's entity first and look that one up, rather than
     // sweeping every state in the house: this runs on each pass of the
@@ -130,23 +141,49 @@
     // card is built from; the event target alone is usually a bare <div>.
     tally.pointerEvents += 1;
     const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+    const seen = [];
     for (const element of path) {
       const entityId = entityOf(element);
       if (!entityId) continue;
+      seen.push(entityId);
       const state = connection.states[entityId];
       if (state && state.attributes && state.attributes[FLAG] === true) {
         tally.matched += 1;
+        tally.lastSeen = seen;
+        const now = Date.now();
+        if (now - lastMatchSaid > 2000) {
+          lastMatchSaid = now;
+          say("info", event.type, "over", entityId);
+        }
         press(entityId);
         return;
       }
     }
+    if (seen.length) tally.lastSeen = seen;
   };
 
   // mouseover for a pointer that comes to rest on it, pointerdown for the
   // finger that cannot hover. Both listen on the way down and never stop the
   // event, so the card's own action is untouched.
   const options = { capture: true, passive: true };
+  // mouseover for a pointer arriving on it, pointerover for the pens and
+  // trackpads that speak only the newer language, mousemove for the pointer
+  // that is already resting there when the page settles under it, and
+  // pointerdown for the finger that cannot hover at all. All four listen on
+  // the way down and never stop the event, so whatever the card does on a
+  // tap still happens.
+  let lastMove = 0;
+  const onMove = (event) => {
+    const now = Date.now();
+    // A mouse reports its position hundreds of times a second and the work
+    // below is wasted on all but a few of them.
+    if (now - lastMove < 150) return;
+    lastMove = now;
+    onPointer(event);
+  };
   document.addEventListener("mouseover", onPointer, options);
+  document.addEventListener("pointerover", onPointer, options);
+  document.addEventListener("mousemove", onMove, options);
   document.addEventListener("pointerdown", onPointer, options);
   say("info", "watching for a pointer resting on a peephole card");
 })();
