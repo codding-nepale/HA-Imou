@@ -238,3 +238,13 @@ NAMED_CAPABILITIES = frozenset(
         "status",
     }
 )
+
+# Enregistrement local : magasin des reglages (hors options de l'entree, pour
+# qu'ecrire un reglage ne recharge pas l'integration) et valeurs par defaut.
+STORE_KEY = "imou_vd1_local_recording"
+STORE_VERSION = 1
+DEFAULT_CLIP_SECONDS = 30
+DEFAULT_SEGMENT_SECONDS = 600
+DEFAULT_KEEP_DAYS = 14
+DEFAULT_KEEP_GIGABYTES = 5
+RETRY_AFTER = 30.0

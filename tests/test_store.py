@@ -1,0 +1,51 @@
+"""Magasin des réglages d'enregistrement."""
+
+from __future__ import annotations
+
+import pytest
+
+from custom_components.imou_vd1_local.store import VD1Store
+
+
+async def test_settings_start_from_the_defaults(hass):
+    store = VD1Store(hass)
+    await store.async_load()
+    assert store.settings("entry-1") == {
+        "enabled": False, "trigger_entity": None, "trigger_to": None,
+        "skip_entity": None, "skip_when": None,
+        "clip_seconds": 30, "continuous": False, "segment_seconds": 600,
+        "hold_ready": False, "keep_days": 14, "keep_gigabytes": 5,
+    }
+
+
+async def test_set_merges_and_leaves_other_entries_alone(hass):
+    store = VD1Store(hass)
+    await store.async_load()
+    await store.async_set("entry-1", {"clip_seconds": 45})
+    assert store.settings("entry-1")["clip_seconds"] == 45
+    assert store.settings("entry-2")["clip_seconds"] == 30
+
+
+async def test_set_refuses_an_unknown_key(hass):
+    store = VD1Store(hass)
+    await store.async_load()
+    with pytest.raises(ValueError):
+        await store.async_set("entry-1", {"rm_rf": True})
+
+
+async def test_keep_marks_survive_a_reload(hass):
+    store = VD1Store(hass)
+    await store.async_load()
+    await store.async_keep("entry-1", "2026-12-20/12-04-11.mp4", True)
+    again = VD1Store(hass)
+    await again.async_load()
+    assert again.kept("entry-1") == {"2026-12-20/12-04-11.mp4"}
+
+
+async def test_writing_a_setting_does_not_touch_the_config_entry(hass, entry):
+    # Écrire un réglage ne doit pas recharger l'intégration.
+    before = dict(entry.options)
+    store = VD1Store(hass)
+    await store.async_load()
+    await store.async_set(entry.entry_id, {"enabled": True})
+    assert dict(entry.options) == before
