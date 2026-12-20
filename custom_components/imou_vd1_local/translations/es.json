@@ -60,6 +60,9 @@
       }
     },
     "button": {
+      "prepare": {
+        "name": "Preparar la vista en directo"
+      },
       "wake": {
         "name": "Activar ahora"
       }

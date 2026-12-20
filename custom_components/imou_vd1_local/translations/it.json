@@ -60,6 +60,9 @@
       }
     },
     "button": {
+      "prepare": {
+        "name": "Prepara la diretta"
+      },
       "wake": {
         "name": "Riattiva ora"
       }

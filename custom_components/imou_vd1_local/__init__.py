@@ -5,7 +5,10 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
+from pathlib import Path
 
+from homeassistant.components.frontend import add_extra_js_url
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
@@ -35,6 +38,12 @@ from .turn import VD1Turn, valid_key_id
 
 _LOGGER = logging.getLogger(__name__)
 
+FRONTEND_PATH = "/imou_vd1_local/prepare.js"
+# Bumped by hand whenever prepare.js changes, so browsers that cached the
+# previous one fetch it again instead of running yesterday's copy.
+FRONTEND_VERSION = "1"
+FRONTEND_REGISTERED = f"{DOMAIN}_frontend"
+
 PLATFORMS: list[Platform] = [
     Platform.CAMERA,
     Platform.SENSOR,
@@ -58,7 +67,35 @@ class VD1Runtime:
     turn: VD1Turn | None = None
 
 
+async def _async_serve_prepare_script(hass: HomeAssistant) -> None:
+    """Hand the dashboard the little script that warms the peephole early.
+
+    The peephole needs twelve seconds to show a picture, ten of them its own
+    hardware. Nothing can shorten that once the click has happened, so the
+    script starts the warm-up a moment before: a pointer resting on the
+    "prepare" button, or a finger landing on it. It is registered once for
+    the instance, not once per peephole.
+    """
+    if hass.data.get(FRONTEND_REGISTERED):
+        return
+    hass.data[FRONTEND_REGISTERED] = True
+    await hass.http.async_register_static_paths(
+        [
+            StaticPathConfig(
+                FRONTEND_PATH,
+                str(Path(__file__).parent / "frontend" / "prepare.js"),
+                # Cached copies would outlive a fix; the version below is what
+                # lets a new one through.
+                cache_headers=False,
+            )
+        ]
+    )
+    add_extra_js_url(hass, f"{FRONTEND_PATH}?v={FRONTEND_VERSION}")
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    await _async_serve_prepare_script(hass)
+
     region = entry.data.get("region", next(iter(CLOUD_HOSTS)))
     host = CLOUD_HOSTS.get(region, next(iter(CLOUD_HOSTS.values())))
     cloud = ImouCloud(

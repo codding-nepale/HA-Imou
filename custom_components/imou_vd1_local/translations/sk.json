@@ -60,6 +60,9 @@
       }
     },
     "button": {
+      "prepare": {
+        "name": "Pripraviť živý náhľad"
+      },
       "wake": {
         "name": "Prebudiť teraz"
       }

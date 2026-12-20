@@ -23,6 +23,7 @@ from datetime import timedelta
 from . import VD1Runtime
 from .const import (
     DOMAIN,
+    PREPARE_GRACE,
     PREWARM_ASSISTANT_TIMEOUT,
     PREWARM_VIEW_TIMEOUT,
     PROBE_ANALYZEDURATION,
@@ -364,6 +365,16 @@ class VD1AssistantCamera(VD1Camera):
         a stream for `add_provider`, `start` and `endpoint_url`, so a small
         stand-in is enough to point Alexa at MPEG-TS instead.
         """
+        # This is also the first word we get that an assistant wants to
+        # look: it arrives with the directive, well before anything fetches
+        # a segment. So the warm-up starts here rather than on the first
+        # fetch, and the chain is held ready for a while — the peephole needs
+        # twelve seconds to produce a picture, and an Echo Show that finds an
+        # empty playlist does not wait that long: it reports the camera
+        # unavailable and comes back a minute later, cold again.
+        await self._runtime.stream.async_prewarm(
+            timeout=PREWARM_ASSISTANT_TIMEOUT, grace=PREPARE_GRACE
+        )
         return _AssistantStream(self._runtime)
 
     async def stream_source(self) -> str | None:

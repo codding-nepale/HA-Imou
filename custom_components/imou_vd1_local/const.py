@@ -137,6 +137,15 @@ PREWARM_GRACE = 30.0  # duree pendant laquelle le flux reste chaud ensuite
 # part aussitot, et le flux monte pendant que l'assistant s'y connecte --
 # le lecteur HLS, lui, dispose de 30 s.
 PREWARM_ASSISTANT_TIMEOUT = 0.0
+# Mesure du 20/12 sur trois demarrages : douze secondes et demie entre le clic
+# et la premiere image, dont 5,6 s de reveil radio et 4,2 s a attendre
+# l'image cle que le judas emet toutes les quatre secondes. Dix de ces douze
+# secondes sont du materiel, et aucun reglage ne les enleve : la seule facon
+# de rendre un clic instantane est que le judas soit deja debout quand il
+# arrive. D'ou la preparation -- elle monte toute la chaine a l'avance et la
+# tient prete le temps ci-dessous, puis la relache. Faute de spectateur le
+# judas se rendort de lui-meme, et rien ne reste allume par megarde.
+PREPARE_GRACE = 30.0
 # Ce que stream_source() a le droit de faire attendre l'interface. Home
 # Assistant n'accorde que 10 s a cet appel -- CAMERA_STREAM_SOURCE_TIMEOUT,
 # applique dans camera/entity.py autour de « await self.stream_source() » --

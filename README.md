@@ -41,9 +41,51 @@ viewing, negligible against the monthly free tier.
   page; see *Voice assistants* below.
 - **Sensors** — status (`online`/`sleep`/`offline`), battery, wake-ups over
   the rolling hour (diagnostic).
-- **Buttons** — Wake now, Reboot.
+- **Buttons** — Prepare live view, Wake now, Reboot.
 - **Event** — Doorbell. **Binary sensor** — Motion. *(Via cloud push; the
   exact doorbell event type is confirmed under real conditions.)*
+
+## Why the first click takes a dozen seconds, and how to spend them early
+
+Measured on a real installation, from the click to the first picture:
+
+| | |
+|---|---|
+| probing the local port | 0.6 s |
+| **the cloud waking the peephole** | **5.6 s** |
+| local session and ffmpeg | 0.7 s |
+| **waiting for the peephole's keyframe** (it emits one every four seconds) | **4.2 s** |
+| ffmpeg's first output | 1.4 s |
+| **total** | **≈ 12.5 s** |
+
+Ten of those twelve seconds are the hardware: a battery peephole has to bring
+its radio up, and then it only starts a decodable picture at its next
+keyframe. No setting shortens either. WebRTC is not the problem — it waits
+patiently and answers the moment video exists.
+
+So the only way a click can feel instant is for the peephole to be already up
+when it arrives. That is what **Prepare live view** is for. Pressing it brings
+the whole chain up and holds it ready for thirty seconds; the thumbnail shows
+how far along it is. If nobody comes to watch, the peephole goes back to sleep
+on its own — nothing stays lit by accident.
+
+**On a dashboard, you do not have to press it.** The integration adds a small
+script to the interface which watches for the moment just before the click:
+put the *Prepare live view* entity in any card — a tile, a button, your own
+custom button — and
+
+- **with a mouse**, the pointer coming to rest on that card starts the warm-up;
+- **on a phone**, where nothing can hover, the finger landing on it does, and
+  whatever the card was already configured to do on a tap still happens,
+  navigation included.
+
+So the usual shape is one card that prepares and takes you to the camera, and
+the live view that is already up when you get there.
+
+The same applies to voice assistants: the warm-up now starts on the *first*
+word Alexa says — the directive asking for a stream — instead of when it
+first fetches a segment. An Echo Show that found an empty playlist used to
+report the camera unavailable and come back a minute later, cold again.
 
 ## Turn "Preload stream" OFF
 

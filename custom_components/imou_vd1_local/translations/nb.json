@@ -60,6 +60,9 @@
       }
     },
     "button": {
+      "prepare": {
+        "name": "Forbered direktevisning"
+      },
       "wake": {
         "name": "Vekk nå"
       }

@@ -60,6 +60,9 @@
       }
     },
     "button": {
+      "prepare": {
+        "name": "准备实时画面"
+      },
       "wake": {
         "name": "立即唤醒"
       }

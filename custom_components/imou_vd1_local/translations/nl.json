@@ -60,6 +60,9 @@
       }
     },
     "button": {
+      "prepare": {
+        "name": "Livebeeld voorbereiden"
+      },
       "wake": {
         "name": "Nu wekken"
       }

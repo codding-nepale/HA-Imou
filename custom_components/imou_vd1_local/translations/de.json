@@ -60,6 +60,9 @@
       }
     },
     "button": {
+      "prepare": {
+        "name": "Liveansicht vorbereiten"
+      },
       "wake": {
         "name": "Jetzt aufwecken"
       }
