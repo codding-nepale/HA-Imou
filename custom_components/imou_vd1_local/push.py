@@ -1,9 +1,11 @@
 """Réception des événements Imou par webhook push (sonnette, mouvement).
 
-La plateforme ne signe pas ses push : défense en profondeur seulement —
-identifiant de webhook non devinable, filtrage sur l'identifiant d'appareil,
-rejet silencieux de tout le reste. L'URL publique de Home Assistant (p. ex.
-Cloudflare) doit être joignable depuis Internet.
+La plateforme signe ses envois, du même geste que son API : une empreinte
+md5 de l'heure, du nonce et du secret de l'application. On la vérifie donc,
+et un envoi mal signé n'est pas traité. S'y ajoutent, en profondeur, un
+identifiant de webhook non devinable et un filtrage sur l'identifiant
+d'appareil. L'URL publique de Home Assistant (p. ex. Cloudflare) doit être
+joignable depuis Internet.
 
 Le catalogue v2 du VD1 n'expose pas d'événement « bouton » : le msgType exact
 de la sonnette n'est pas connu d'avance. On dispatche le mouvement sur les
@@ -13,6 +15,8 @@ type inconnu pour qu'il soit identifié en conditions réelles.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import logging
 from typing import Any
 from urllib.parse import urlparse
@@ -24,7 +28,13 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.network import NoURLAvailableError, get_url
 
-from .const import DOMAIN, STATUS_OFFLINE, STATUS_ONLINE, STATUS_SLEEP
+from .const import (
+    CONF_APP_SECRET,
+    DOMAIN,
+    STATUS_OFFLINE,
+    STATUS_ONLINE,
+    STATUS_SLEEP,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -57,6 +67,7 @@ async def async_register_push(
 ) -> None:
     """Enregistre le webhook et déclare son URL au cloud Imou."""
     device_id = coordinator.device_id
+    app_secret = entry.data[CONF_APP_SECRET]
     webhook_id = entry.data.get("webhook_id") or webhook.async_generate_id()
     if entry.data.get("webhook_id") != webhook_id:
         hass.config_entries.async_update_entry(
@@ -74,6 +85,19 @@ async def async_register_push(
             # event, so answering plainly is both correct and the thing that
             # gets the callback registered.
             return Response(status=200)
+
+        if not _signed_by_the_platform(payload, app_secret):
+            # Answer plainly all the same: the platform gives up on an
+            # address that stops returning 2xx, and an unsigned caller
+            # learns nothing from a 200 it was going to get anyway.
+            _LOGGER.warning(
+                "VD1: a push arrived that is not signed with this "
+                "application's secret, so it was not acted on. Fields "
+                "present: %s",
+                sorted(payload)[:12],
+            )
+            return Response(status=200)
+
         _dispatch(hass, coordinator, device_id, payload)
         return Response(status=200)
 
@@ -137,6 +161,32 @@ async def async_register_push(
             urlparse(base).hostname,
             current,
         )
+
+
+def _signed_by_the_platform(payload: dict[str, Any], app_secret: str) -> bool:
+    """True when this push carries the platform's own signature.
+
+    The same scheme the OpenAPI uses for its requests: an md5 of the time,
+    the nonce and the application's secret, which only the platform and this
+    instance know. The address itself is unguessable, but it travels in
+    settings and in logs, and this is what makes knowing it insufficient.
+
+    A request with no `system` block is not treated as an event. The check
+    the platform makes before accepting an address arrives empty, so it must
+    not be read as a forgery -- there is simply nothing in it to act on.
+    """
+    system = payload.get("system")
+    if not isinstance(system, dict):
+        return False
+    sign = str(system.get("sign") or "")
+    stamp = system.get("time")
+    nonce = system.get("nonce")
+    if not sign or stamp is None or nonce is None:
+        return False
+    expected = hashlib.md5(  # noqa: S324 - the platform's scheme, not ours
+        f"time:{stamp},nonce:{nonce},appSecret:{app_secret}".encode()
+    ).hexdigest()
+    return hmac.compare_digest(expected, sign.strip().lower())
 
 
 def _status_from(payload: dict[str, Any]) -> str | None:
