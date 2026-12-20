@@ -52,9 +52,6 @@ MAX_CLIP_SECONDS = 3600
 RECORD_SCHEMA = {
     "duration": probatio.All(cv.positive_int, probatio.Range(max=MAX_CLIP_SECONDS))
 }
-# What the pipeline is held for beyond the clip itself, so that it does not
-# let go a heartbeat before the last frame has been written.
-HOLD_MARGIN = 5.0
 # Asked of the stream's buffer: Home Assistant clamps it to what is really
 # there, and a stream we open for the occasion has none.
 LOOKBACK = 0
@@ -161,11 +158,11 @@ class VD1Recorder:
         stream = self._runtime.stream
         if not await stream.async_prewarm(timeout=PREWARM_TIMEOUT):
             return False
-        # Real bytes flow. Hold the pipeline for the clip: the shared
-        # deadline is pushed out, no second session is opened.
-        await stream.async_prewarm(
-            timeout=PREWARM_TIMEOUT, grace=seconds + HOLD_MARGIN
-        )
+        # Real bytes flow. Nothing more is asked of the pipeline: the stream
+        # opened for the clip reads its HTTP view for as long as it records,
+        # which is a viewer that lets go by itself. A longer hold could not be
+        # cut short when the clip ends early, and would leave the peephole
+        # awake with nobody watching.
         return True
 
     async def _write(self, seconds: int) -> Path:
@@ -176,12 +173,19 @@ class VD1Recorder:
         self._since = now.isoformat()
         try:
             await stream.async_record(str(path), duration=seconds, lookback=LOOKBACK)
+            size = await self._hass.async_add_executor_job(_size, path)
+            if not size:
+                raise RuntimeError("the recording produced no file")
+        except BaseException:
+            # A clip that did not come out whole is not left to fill the disk
+            # unseen: neither it nor Home Assistant's temporary file stay.
+            for leftover in (path, path.with_name(path.name + ".tmp")):
+                with contextlib.suppress(OSError):
+                    leftover.unlink(missing_ok=True)
+            raise
         finally:
             self._stream = None
             await self._close(stream)
-        size = await self._hass.async_add_executor_job(_size, path)
-        if not size:
-            raise RuntimeError("the recording produced no file")
         return path
 
     def _source_url(self) -> str:

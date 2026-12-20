@@ -16,6 +16,7 @@ from custom_components.imou_vd1_local import recorder as recorder_module
 from custom_components.imou_vd1_local.const import (
     CODEC_COPY,
     EVENT_RECORDING_FAILED,
+    PREWARM_GRACE,
     RETRY_AFTER,
 )
 from custom_components.imou_vd1_local.recorder import VD1Recorder
@@ -148,10 +149,15 @@ async def test_the_clip_is_named_from_home_assistants_local_clock(
     assert path.read_bytes() == b"mp4"
 
 
-async def test_the_pipeline_is_held_for_the_whole_clip(rec, runtime):
-    await rec.async_record(20)
-    grace = max(c.kwargs.get("grace", 0) for c in runtime.stream.async_prewarm.call_args_list)
-    assert grace >= 20
+async def test_the_hold_asked_of_the_pipeline_does_not_outlive_the_recording(
+    rec, runtime
+):
+    await rec.async_record(3000)
+    # One ask, with the short default hold: the clip's own reader keeps the
+    # pipeline up, and a long hold could never be cut short by a stop.
+    assert runtime.stream.async_prewarm.await_count == 1
+    for call in runtime.stream.async_prewarm.call_args_list:
+        assert call.kwargs.get("grace", PREWARM_GRACE) <= PREWARM_GRACE
 
 
 async def test_a_second_record_while_one_runs_joins_it(rec, runtime, behaviour):
@@ -164,7 +170,7 @@ async def test_a_second_record_while_one_runs_joins_it(rec, runtime, behaviour):
     a, b = await asyncio.gather(first, second)
     assert a == b is not None
     assert len(behaviour.streams) == 1
-    assert runtime.stream.async_prewarm.await_count == 2  # first ask + hold
+    assert runtime.stream.async_prewarm.await_count == 1
 
 
 async def test_a_failed_wake_is_retried_once_after_thirty_seconds_then_given_up(
@@ -213,6 +219,19 @@ async def test_a_clip_that_came_out_empty_is_a_miss(rec, behaviour, monkeypatch)
     monkeypatch.setattr(FakeStream, "async_record", nothing)
     assert await rec.async_record(5) is None
     assert rec.status()["missed"] == 1
+
+
+async def test_a_partial_file_is_not_left_behind(rec, made, behaviour, monkeypatch):
+    async def half(self, video_path, duration=30, lookback=5):
+        Path(video_path).parent.mkdir(parents=True, exist_ok=True)
+        Path(video_path).write_bytes(b"half")
+        Path(video_path + ".tmp").write_bytes(b"half")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(FakeStream, "async_record", half)
+    assert await rec.async_record(5) is None
+    left = [p for p in made[1].rglob("*") if p.is_file()]
+    assert left == []
 
 
 async def test_stop_ends_a_running_recording_and_returns_true(rec, behaviour):
