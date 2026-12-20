@@ -419,3 +419,118 @@
     true
   );
 })();
+
+/*
+ * The same thing, for a screen that cannot hover.
+ *
+ * A finger landing on a card is already caught above, but on a touch screen
+ * that lands at the same instant as the tap which opens the view, so it buys
+ * nothing. What a pointer coming to rest really says is "someone is looking
+ * at this", and the touch equivalent of that is the card arriving on screen:
+ * a dashboard scrolled to it, or opened on it.
+ *
+ * So the warm-up starts then -- once per arrival, never again while it sits
+ * there, so a screen left on that view does not hold the peephole awake. It
+ * is held ready for the usual half minute and goes back to sleep by itself.
+ */
+(() => {
+  "use strict";
+
+  const FLAG = "prepares_the_live_view";
+  const DOMAIN = "imou_vd1_local";
+  const ACTION = "prepare";
+  // Only where there is no hovering to catch. A mouse has already done this
+  // by the time the card is on screen, and would ask twice.
+  const touchOnly = !window.matchMedia("(hover: hover)").matches;
+
+  let cachedRoot = null;
+  const hass = () => {
+    if (!cachedRoot || !cachedRoot.isConnected) {
+      cachedRoot = document.querySelector("home-assistant");
+    }
+    return cachedRoot && cachedRoot.hass ? cachedRoot.hass : null;
+  };
+
+  const entityOf = (element) => {
+    if (!element || typeof element !== "object") return null;
+    const stateObj = element.stateObj;
+    if (stateObj && typeof stateObj.entity_id === "string") {
+      return stateObj.entity_id;
+    }
+    for (const key of ["config", "_config"]) {
+      const config = element[key];
+      if (config && typeof config.entity === "string") return config.entity;
+    }
+    return null;
+  };
+
+  const watching = new WeakSet();
+  const lastAsked = new Map();
+
+  const ask = (entityId) => {
+    const connection = hass();
+    if (!connection) return;
+    const now = Date.now();
+    if (now - (lastAsked.get(entityId) || 0) < 25000) return;
+    lastAsked.set(entityId, now);
+    try {
+      console.info("[imou-vd1] card on screen:", entityId, "- asking it to get ready");
+    } catch (err) {
+      /* no console to speak to */
+    }
+    Promise.resolve(
+      connection.callService(DOMAIN, ACTION, {}, { entity_id: entityId })
+    ).catch(() => lastAsked.delete(entityId));
+  };
+
+  const seeing = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const entityId = entityOf(entry.target);
+        const connection = hass();
+        const state = entityId && connection && connection.states[entityId];
+        if (state && state.attributes && state.attributes[FLAG] === true) {
+          ask(entityId);
+        }
+      }
+    },
+    // A third of the card has to be there: a sliver passing by as the page
+    // settles is not someone looking at it.
+    { threshold: 0.33 }
+  );
+
+  /* Cards come and go as views are switched, so look again now and then.
+   * Cheap: a shallow walk, and each card is only ever watched once.
+   */
+  const sweep = () => {
+    const connection = hass();
+    if (!connection || !connection.states) return;
+    const root = document.querySelector("home-assistant");
+    if (!root || !root.shadowRoot) return;
+
+    const queue = [root.shadowRoot];
+    let seen = 0;
+    while (queue.length && seen < 300) {
+      const node = queue.shift();
+      seen += 1;
+      const kids = node.querySelectorAll ? node.querySelectorAll("*") : [];
+      for (const el of kids) {
+        const entityId = entityOf(el);
+        if (entityId && !watching.has(el)) {
+          const state = connection.states[entityId];
+          if (state && state.attributes && state.attributes[FLAG] === true) {
+            watching.add(el);
+            seeing.observe(el);
+          }
+        }
+        if (el.shadowRoot) queue.push(el.shadowRoot);
+      }
+    }
+  };
+
+  if (touchOnly) {
+    setInterval(sweep, 3000);
+    sweep();
+  }
+})();
