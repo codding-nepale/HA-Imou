@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
+import time
 from typing import Any
 from urllib.parse import urlparse
 
@@ -39,6 +40,15 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 SIGNAL_MOTION = f"{DOMAIN}_motion"
+
+# Ce que la signature ne couvre pas, il faut le couvrir autrement. Elle
+# porte sur l'heure, le nonce et le secret, pas sur le contenu : une
+# signature valide interceptee une fois servirait sinon a forger n'importe
+# quel evenement, indefiniment. D'ou une fenetre, large parce que deux
+# horloges ne sont jamais d'accord, et un seul usage par nonce.
+PUSH_WINDOW = 900.0
+NONCES_KEPT = 4096
+_seen: dict[str, float] = {}
 
 MOTION_TYPES = {"131330", "218103808", "motion", "humanDetect", "217"}
 
@@ -174,6 +184,10 @@ def _signed_by_the_platform(payload: dict[str, Any], app_secret: str) -> bool:
     A request with no `system` block is not treated as an event. The check
     the platform makes before accepting an address arrives empty, so it must
     not be read as a forgery -- there is simply nothing in it to act on.
+
+    The signature covers the time, the nonce and the secret, but not what is
+    being said. So one seen on the wire would otherwise forge any event, for
+    ever: it is accepted only inside a window, and only once.
     """
     system = payload.get("system")
     if not isinstance(system, dict):
@@ -183,10 +197,38 @@ def _signed_by_the_platform(payload: dict[str, Any], app_secret: str) -> bool:
     nonce = system.get("nonce")
     if not sign or stamp is None or nonce is None:
         return False
+    now = time.time()
+    try:
+        when = float(stamp)
+    except (TypeError, ValueError):
+        return False
+    if abs(now - when) > PUSH_WINDOW:
+        _LOGGER.warning(
+            "VD1: a push arrived signed for %.0f s away from now, outside the "
+            "window, so it was not acted on",
+            abs(now - when),
+        )
+        return False
+
     expected = hashlib.md5(  # noqa: S324 - the platform's scheme, not ours
         f"time:{stamp},nonce:{nonce},appSecret:{app_secret}".encode()
     ).hexdigest()
-    return hmac.compare_digest(expected, sign.strip().lower())
+    if not hmac.compare_digest(expected, sign.strip().lower()):
+        return False
+
+    # Only now, so that replaying a nonce under a wrong signature cannot
+    # spend it and lock the real push out.
+    key = f"{when:.0f}:{nonce}"
+    for seen, expiry in list(_seen.items()):
+        if expiry < now:
+            del _seen[seen]
+    if key in _seen:
+        _LOGGER.warning("VD1: a push repeated one already seen; not acted on twice")
+        return False
+    if len(_seen) >= NONCES_KEPT:
+        _seen.clear()
+    _seen[key] = now + PUSH_WINDOW
+    return True
 
 
 def _status_from(payload: dict[str, Any]) -> str | None:
