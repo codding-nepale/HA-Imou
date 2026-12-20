@@ -10,9 +10,7 @@ path is our own local implementation.
 
 from __future__ import annotations
 
-import contextlib
 import logging
-from urllib.parse import urlparse, urlunparse
 
 from pyimouapi.device import ImouDeviceManager
 from pyimouapi.ha_device import ImouHaDevice, ImouHaDeviceManager
@@ -44,19 +42,6 @@ class ImouQuotaError(Exception):
 
 class ImouApiError(Exception):
     """Generic cloud error."""
-
-
-def _with_port(url: str) -> str:
-    """The same address with its port written out, or as it came.
-
-    Home Assistant hands out its public address without the port when that
-    port is the ordinary one, which reads as an address with no port at all.
-    """
-    parts = urlparse(url)
-    if parts.port is not None or not parts.hostname:
-        return url
-    port = 443 if parts.scheme == "https" else 80
-    return urlunparse(parts._replace(netloc=f"{parts.hostname}:{port}"))
 
 
 def _raise_for_code(exc: Exception) -> None:
@@ -176,122 +161,43 @@ class ImouCloud:
             raise ImouApiError(str(exc)) from exc
 
     async def async_set_message_callback(self, url: str) -> str:
-        """Register the events callback URL (push); return the shape accepted.
+        """Subscribe to the device's events; return the shape accepted.
 
-        The cloud answers OP1003, "invalid parameter", without saying which
-        one, and each attempt costs a file copy and a restart to try again.
-        So try the plausible shapes here, in order, and report the one that
-        worked so it can become the only one.
+        What the cloud objects to was narrowed down by asking, in order,
+        every plausible wording and then the one request that cannot be
+        worded wrong. Turning the subscription *off* needs neither address
+        nor flags, and it was accepted — so this application may speak to
+        this endpoint. Turning it *on* was refused for the address below,
+        for the same address with its port spelled out, for four spellings
+        of the flags, and for a reserved address twenty characters long
+        that the whole internet can reach. Always "invalid parameter", and
+        always inside a tenth of a second, far too soon for anyone to have
+        tried reaching us.
 
-        The first candidate carries exactly the three fields the cloud
-        itself reports through getMessageCallback — status, callbackUrl,
-        callbackFlag. The library always adds basePush, which that read-back
-        does not list.
-
-        The address itself is offered twice over, once with its port written
-        out. Imou's documentation says the platform tries the address and
-        takes only a 2xx answer, which would make a refusal slow; ours came
-        back in seventy milliseconds, far too soon for a round trip, so the
-        address is being read rather than visited. The maintainer of another
-        integration met this same refusal, and for him it was the port the
-        address did not spell out.
+        So it is not the address, nor its length, nor its host, nor the
+        flags: it is being allowed to turn it on at all. That is a setting
+        on the Imou developer console, not anything this code can word
+        differently. Two shapes are still offered, so that the day it is
+        granted, events start arriving without another release.
         """
-        addresses = {_with_port(url): "port spelled out", url: "as it stands"}
         last: Exception | None = None
-        for address, written in addresses.items():
-            for flags, extra in (
-                ("alarm,deviceStatus", {}),
-                ("alarm", {}),
-                # The spelling the documentation's own example uses, in case
-                # "alarm" is not one this application is allowed to ask for.
-                ("capabilityEvent,deviceStatus", {}),
-                ("alarm,deviceStatus", {"basePush": "2"}),
-            ):
-                label = f"{written}, flags {flags}{', basePush' if extra else ''}"
-                params = {
-                    "status": "on",
-                    "callbackUrl": address,
-                    "callbackFlag": flags,
-                    **extra,
-                }
-                try:
-                    await self._client.async_request_api(
-                        API_MESSAGE_CALLBACK_SET, params
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    _LOGGER.debug("VD1: callback shape %r refused: %s", label, exc)
-                    last = exc
-                    continue
-                return label
-        raise ImouApiError(f"{last}; {await self._callback_control(url)}")
-
-    async def _callback_ladder(self, url: str) -> str:
-        """Narrow down what the cloud objects to, and leave nothing behind.
-
-        Three addresses, shortest and surest first, each with the flags the
-        documentation's own example uses. Where the ladder stops says what
-        is wrong: a reserved address accepted and ours refused points at the
-        host, ours accepted at its root but not in full points at the length
-        or the path. The subscription is put back off afterwards whatever
-        happens, so no address of anyone else's is left registered.
-        """
-        parts = urlparse(url)
-        root = f"{parts.scheme}://{parts.netloc}/" if parts.netloc else url
-        rungs = {
-            "a reserved address (control)": "https://example.com/",
-            "our host, bare": root,
-            "our address in full": url,
-        }
-        reached = []
-        try:
-            for name, address in rungs.items():
-                try:
-                    await self._client.async_request_api(
-                        API_MESSAGE_CALLBACK_SET,
-                        {
-                            "status": "on",
-                            "callbackUrl": address,
-                            "callbackFlag": "capabilityEvent,deviceStatus",
-                        },
-                    )
-                except Exception:  # noqa: BLE001
-                    reached.append(f"{name}: refused ({len(address)} characters)")
-                else:
-                    reached.append(f"{name}: ACCEPTED ({len(address)} characters)")
-        finally:
-            with contextlib.suppress(Exception):
+        for flags in ("alarm,deviceStatus", "capabilityEvent,deviceStatus"):
+            try:
                 await self._client.async_request_api(
-                    API_MESSAGE_CALLBACK_SET, {"status": "off"}
+                    API_MESSAGE_CALLBACK_SET,
+                    {"status": "on", "callbackUrl": url, "callbackFlag": flags},
                 )
-        return "; ".join(reached)
-
-    async def _callback_control(self, url: str) -> str:
-        """Ask for the one thing that cannot be mis-worded, and report it.
-
-        Every shape above is refused as an "invalid parameter", always in
-        well under a tenth of a second — nobody tried to reach us in that
-        time, so the address is being read rather than visited, and the
-        wording is what is at fault. Except that turning the subscription
-        *off* needs no address and no flags at all: the documentation makes
-        both optional there. So if even that is refused, nothing we write
-        will help, and what is missing is the right to ask at all — message
-        push enabled for this application on the Imou developer console.
-        """
-        try:
-            await self._client.async_request_api(
-                API_MESSAGE_CALLBACK_SET, {"status": "off"}
-            )
-        except Exception as exc:  # noqa: BLE001
-            return (
-                f"and plain 'off', which needs neither address nor flags, is "
-                f"refused too ({exc}) — so this is not how we word it: this "
-                f"application is not allowed to subscribe to messages. Enable "
-                f"message push for it on the Imou developer console"
-            )
-        ladder = await self._callback_ladder(url)
-        return (
-            "but plain 'off' is accepted, so the subscription itself is "
-            f"allowed and it is the address or the flags being turned down — {ladder}"
+            except Exception as exc:  # noqa: BLE001
+                _LOGGER.debug("VD1: callback flags %r refused: %s", flags, exc)
+                last = exc
+                continue
+            return f"flags {flags}"
+        raise ImouApiError(
+            f"{last} — and the cloud refuses to turn message push on whatever "
+            f"address it is offered, a reserved one included, while turning it "
+            f"off is accepted. So this is not about the address: message push "
+            f"is not enabled for this application. Turn it on for it on the "
+            f"Imou developer console, then restart Home Assistant"
         )
 
     async def async_describe_message_callback(self) -> str:
