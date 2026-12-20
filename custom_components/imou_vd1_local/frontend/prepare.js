@@ -22,6 +22,7 @@
   "use strict";
 
   const FLAG = "prepares_the_live_view";
+  const WARMING = "warming_up";
   const DOMAIN = "imou_vd1_local";
   const ACTION = "prepare";
   // Pressing again while the stream is already coming up achieves nothing, so
@@ -49,6 +50,7 @@
     matched: 0,
     asked: 0,
     heldBack: 0,
+    alreadyComing: 0,
     failed: 0,
     lastEntity: null,
     // Every entity the last pointer event passed over, which is the one
@@ -99,6 +101,16 @@
     return null;
   };
 
+  /* Ask the peephole to get ready.
+   *
+   * Still asked when it is already live, on purpose. The ask costs nothing
+   * at the far end -- the cloud is only called when the port is shut, and
+   * the log says so: "already awake: no wake-up call spent" -- and what it
+   * does is push out the moment the stream is allowed to let go. Skipping
+   * it there is exactly the bug that made preparing worse than not: the ask
+   * found it live, held nothing, the cool-down ran out two seconds later,
+   * and the click that followed paid the full cold start.
+   */
   const press = (entityId) => {
     const connection = hass();
     if (!connection) return;
@@ -150,6 +162,13 @@
       if (state && state.attributes && state.attributes[FLAG] === true) {
         tally.matched += 1;
         tally.lastSeen = seen;
+        // Already on its way up: asking again adds nothing it is not
+        // already doing, so spend nothing. (Already *live* is a different
+        // matter -- see press().)
+        if (state.attributes[WARMING] === true) {
+          tally.alreadyComing += 1;
+          return;
+        }
         const now = Date.now();
         if (now - lastMatchSaid > 2000) {
           lastMatchSaid = now;
