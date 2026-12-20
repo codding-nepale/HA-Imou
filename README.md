@@ -189,6 +189,62 @@ Home Assistant, so listing one exposes nothing. The registered domains are
 `switch`, `light`, `climate`, `cover`, `fan`, `lock`, `number`, `sensor`
 (temperature only), `binary_sensor`, `camera` and a few more.
 
+## Doorbell and motion, and what stands in their way
+
+These two arrive by cloud push: the Imou platform posts to a Home Assistant
+webhook, which this integration registers for you at start-up. The live view
+does not depend on any of it — if the push never works, everything else still
+does.
+
+Two things have to be true before a single event arrives, and the platform
+tells you about neither.
+
+**Subscribe to the message types.** On the Imou developer console
+(`open.imoulife.com` outside China), under **Message Push Service**, tick
+*Device Capability Messages* and *Device Status Messages*. They map one for
+one onto the `callbackFlag` this integration sends. With none ticked, nothing
+is delivered — and the console itself refuses to save.
+
+**Let their prober reach you.** Before accepting an address, the platform
+posts to it and takes only a 2xx answer. Anything else comes back as OP1003,
+"invalid parameter", which says nothing about the real cause and sends you
+looking at the parameters for an afternoon. Measured, for what it is worth: a
+reserved address answering 405 is refused; two request-echo services
+answering 200 are accepted; the length, the path, the scheme and the data
+centre make no difference at all.
+
+### Behind Cloudflare
+
+This is where it usually breaks, and the symptom is identical to every other
+cause.
+
+Cloudflare's **Bot Fight Mode** serves the prober a managed challenge, which a
+machine cannot solve, so the probe never returns 2xx and the address is
+refused. Observed on a real instance: the prober identifies as `Java/21`, out
+of Alibaba Cloud in Frankfurt, and the firewall log names `bot_fight_mode` as
+the rule. It is not a user-agent problem — the *Browser Integrity Check* lets
+that client through.
+
+Bot Fight Mode cannot be scoped to a path. A WAF custom rule with the *Skip*
+action does not bypass it, and neither does an exception under *Bots*: on the
+free plan it is one switch for the whole zone. Three ways out, narrowest
+first:
+
+- **Allow the prober's addresses.** *Security → WAF → Tools → IP Access
+  Rules*, action **Allow**. These do bypass Bot Fight Mode, and they accept
+  `/24`. Two blocks were enough on the instance this was traced on:
+  `47.254.179.0/24` and `47.87.128.0/24`. They may change; when events stop,
+  *Security → Events* names the new source and you add its `/24`.
+- **A zone of its own.** Put Home Assistant on a separate domain and turn Bot
+  Fight Mode off there. Nothing else on your account is touched — worth it if
+  the zone also carries something you would rather keep defended.
+- **The Pro plan.** Bot Fight Mode becomes *Super* Bot Fight Mode, which a WAF
+  rule can skip per path.
+
+Whichever you choose, remember it is not only about registering once: every
+event ever pushed takes the same road, and the platform gives up on an
+address that keeps failing.
+
 ## Who can read the stream
 
 The video is served over an internal Home Assistant URL carrying an
