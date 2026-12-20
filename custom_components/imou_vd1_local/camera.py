@@ -94,6 +94,9 @@ class VD1Camera(VD1Entity, Camera):
         # changes when a new picture is saved.
         self._overlay_src: bytes | None = None
         self._overlay_base = None
+        # Whether the last tick saw it coming up, so the moment it stops
+        # gets published too.
+        self._was_waking = False
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -114,8 +117,14 @@ class VD1Camera(VD1Entity, Camera):
 
     @callback
     def _tick_while_waking(self, _now) -> None:
-        if self._runtime.stream.is_waking:
+        waking = self._runtime.stream.is_waking
+        # And once more on the way down. Writing only while waking meant the
+        # last state ever published still said the peephole was coming up,
+        # so the loading screen laid over the player had nothing to tell it
+        # the wait was over and stayed there on top of the video.
+        if waking or self._was_waking:
             self.async_write_ha_state()
+        self._was_waking = waking
 
     async def _snapshot(self, _now) -> None:
         if self._runtime.stream.is_streaming:
