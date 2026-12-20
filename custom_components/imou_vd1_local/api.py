@@ -11,6 +11,7 @@ path is our own local implementation.
 from __future__ import annotations
 
 import logging
+from urllib.parse import urlparse, urlunparse
 
 from pyimouapi.device import ImouDeviceManager
 from pyimouapi.ha_device import ImouHaDevice, ImouHaDeviceManager
@@ -42,6 +43,19 @@ class ImouQuotaError(Exception):
 
 class ImouApiError(Exception):
     """Generic cloud error."""
+
+
+def _with_port(url: str) -> str:
+    """The same address with its port written out, or as it came.
+
+    Home Assistant hands out its public address without the port when that
+    port is the ordinary one, which reads as an address with no port at all.
+    """
+    parts = urlparse(url)
+    if parts.port is not None or not parts.hostname:
+        return url
+    port = 443 if parts.scheme == "https" else 80
+    return urlunparse(parts._replace(netloc=f"{parts.hostname}:{port}"))
 
 
 def _raise_for_code(exc: Exception) -> None:
@@ -172,34 +186,42 @@ class ImouCloud:
         itself reports through getMessageCallback — status, callbackUrl,
         callbackFlag. The library always adds basePush, which that read-back
         does not list.
+
+        The address itself is offered twice over, once with its port written
+        out. Imou's documentation says the platform tries the address and
+        takes only a 2xx answer, which would make a refusal slow; ours came
+        back in seventy milliseconds, far too soon for a round trip, so the
+        address is being read rather than visited. The maintainer of another
+        integration met this same refusal, and for him it was the port the
+        address did not spell out.
         """
-        attempts = {
-            "three fields (status, callbackUrl, callbackFlag)": {
-                "status": "on",
-                "callbackUrl": url,
-                "callbackFlag": "alarm,deviceStatus",
-            },
-            "alarm flag only": {
-                "status": "on",
-                "callbackUrl": url,
-                "callbackFlag": "alarm",
-            },
-            "with basePush=2": {
-                "status": "on",
-                "callbackUrl": url,
-                "callbackFlag": "alarm,deviceStatus",
-                "basePush": "2",
-            },
-        }
+        addresses = {_with_port(url): "port spelled out", url: "as it stands"}
         last: Exception | None = None
-        for label, params in attempts.items():
-            try:
-                await self._client.async_request_api(API_MESSAGE_CALLBACK_SET, params)
-            except Exception as exc:  # noqa: BLE001
-                _LOGGER.debug("VD1: callback shape %r refused: %s", label, exc)
-                last = exc
-                continue
-            return label
+        for address, written in addresses.items():
+            for flags, extra in (
+                ("alarm,deviceStatus", {}),
+                ("alarm", {}),
+                # The spelling the documentation's own example uses, in case
+                # "alarm" is not one this application is allowed to ask for.
+                ("capabilityEvent,deviceStatus", {}),
+                ("alarm,deviceStatus", {"basePush": "2"}),
+            ):
+                label = f"{written}, flags {flags}{', basePush' if extra else ''}"
+                params = {
+                    "status": "on",
+                    "callbackUrl": address,
+                    "callbackFlag": flags,
+                    **extra,
+                }
+                try:
+                    await self._client.async_request_api(
+                        API_MESSAGE_CALLBACK_SET, params
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    _LOGGER.debug("VD1: callback shape %r refused: %s", label, exc)
+                    last = exc
+                    continue
+                return label
         raise ImouApiError(str(last))
 
     async def async_describe_message_callback(self) -> str:
