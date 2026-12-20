@@ -222,7 +222,35 @@ class ImouCloud:
                     last = exc
                     continue
                 return label
-        raise ImouApiError(str(last))
+        raise ImouApiError(f"{last}; {await self._callback_control()}")
+
+    async def _callback_control(self) -> str:
+        """Ask for the one thing that cannot be mis-worded, and report it.
+
+        Every shape above is refused as an "invalid parameter", always in
+        well under a tenth of a second — nobody tried to reach us in that
+        time, so the address is being read rather than visited, and the
+        wording is what is at fault. Except that turning the subscription
+        *off* needs no address and no flags at all: the documentation makes
+        both optional there. So if even that is refused, nothing we write
+        will help, and what is missing is the right to ask at all — message
+        push enabled for this application on the Imou developer console.
+        """
+        try:
+            await self._client.async_request_api(
+                API_MESSAGE_CALLBACK_SET, {"status": "off"}
+            )
+        except Exception as exc:  # noqa: BLE001
+            return (
+                f"and plain 'off', which needs neither address nor flags, is "
+                f"refused too ({exc}) — so this is not how we word it: this "
+                f"application is not allowed to subscribe to messages. Enable "
+                f"message push for it on the Imou developer console"
+            )
+        return (
+            "but plain 'off' is accepted, so the subscription itself is "
+            "allowed and it is the address or the flags being turned down"
+        )
 
     async def async_describe_message_callback(self) -> str:
         """What the cloud currently has registered, in a form safe to log.
