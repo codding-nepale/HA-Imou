@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock
+
 import pytest
 
 from custom_components.imou_vd1_local.store import VD1Store
@@ -43,9 +45,23 @@ async def test_keep_marks_survive_a_reload(hass):
 
 
 async def test_writing_a_setting_does_not_touch_the_config_entry(hass, entry):
-    # Écrire un réglage ne doit pas recharger l'intégration.
+    # Écrire un réglage ne doit pas recharger l'intégration : une
+    # entrée modifiée prévient son écouteur, qui recharge, et un
+    # enregistrement en cours mourrait avec elle.
+    listener = AsyncMock()
+    entry.add_update_listener(listener)
+
+    # Témoin : l'écouteur entend bien une vraie modification des options.
+    hass.config_entries.async_update_entry(entry, options={"cooldown_seconds": 11})
+    await hass.async_block_till_done()
+    assert listener.await_count == 1
+
     before = dict(entry.options)
     store = VD1Store(hass)
     await store.async_load()
     await store.async_set(entry.entry_id, {"enabled": True})
+    await store.async_keep(entry.entry_id, "2026-12-20/12-04-11.mp4", True)
+    await hass.async_block_till_done()
+
+    assert listener.await_count == 1  # pas rappelé
     assert dict(entry.options) == before

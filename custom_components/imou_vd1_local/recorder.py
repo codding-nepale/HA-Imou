@@ -76,6 +76,18 @@ class VD1Recorder:
         self._missed = 0
         self._last_error: str | None = None
 
+    @property
+    def store(self) -> VD1Store:
+        return self._store
+
+    def root(self) -> Path:
+        """The folder this entry's clips live in."""
+        return self._root()
+
+    async def async_sweep(self) -> None:
+        """Apply the retention bounds now (after a clip, and on a timer)."""
+        await self._sweep(self._store.settings(self._entry_id))
+
     # -- what the page and the automations may read --------------------------
 
     def status(self) -> dict[str, Any]:
@@ -303,3 +315,14 @@ async def async_recorder_for(
             recorder = VD1Recorder(hass, runtime, data["store"], entry_id)
             data["recorders"][entry_id] = recorder
         return recorder
+
+
+async def async_release_recorder(hass: HomeAssistant, entry_id: str) -> None:
+    """Stop and forget this entry's recorder, its continuous loop included."""
+    data = hass.data.get(_DATA)
+    if not data:
+        return
+    async with data["lock"]:
+        recorder = data["recorders"].pop(entry_id, None)
+    if recorder is not None:
+        await recorder.async_stop()

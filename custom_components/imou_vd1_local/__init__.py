@@ -34,6 +34,8 @@ from .const import (
 from .coordinator import VD1Coordinator
 from .hls import VD1HlsManager, VD1HlsView
 from .local_stream import VD1Stream
+from .panel import async_register_panel, async_track_motion, async_track_sweep
+from .recorder import async_release_recorder
 from .turn import VD1Turn, valid_key_id
 
 _LOGGER = logging.getLogger(__name__)
@@ -95,6 +97,7 @@ async def _async_serve_prepare_script(hass: HomeAssistant) -> None:
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await _async_serve_prepare_script(hass)
+    await async_register_panel(hass)
 
     region = entry.data.get("region", next(iter(CLOUD_HOSTS)))
     host = CLOUD_HOSTS.get(region, next(iter(CLOUD_HOSTS.values())))
@@ -182,6 +185,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     await async_register_push(hass, entry, cloud, coordinator)
 
+    runtime = hass.data[DOMAIN][entry.entry_id]
+    entry.async_on_unload(async_track_motion(hass, entry, runtime))
+    entry.async_on_unload(async_track_sweep(hass, entry, runtime))
+
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_reload))
     return True
@@ -191,6 +198,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
         runtime: VD1Runtime = hass.data[DOMAIN].pop(entry.entry_id)
+        await async_release_recorder(hass, entry.entry_id)
         await runtime.hls.async_shutdown()
         await runtime.stream.async_shutdown()
         await runtime.cloud.async_close()
