@@ -450,7 +450,11 @@ class VD1AssistantCamera(VD1Camera):
         # brief head start — instant when the peephole is already awake —
         # then hand the URL over and let it finish in the background.
         if not await self._runtime.stream.async_prewarm(
-            timeout=PREWARM_ASSISTANT_TIMEOUT
+            # Spelled out, so this and async_create_stream above cannot drift
+            # apart: an assistant that asks twice should get the same hold
+            # both times.
+            timeout=PREWARM_ASSISTANT_TIMEOUT,
+            grace=PREPARE_GRACE,
         ):
             _LOGGER.debug("VD1: assistant served a stream that is still warming up")
         return self._runtime.assistant_url
