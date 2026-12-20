@@ -159,6 +159,60 @@ async def test_clips_delete_requires_an_admin(
     assert (media / CLIPS[0]).exists()
 
 
+async def test_clips_keep_requires_an_admin(
+    hass, hass_ws_client, hass_read_only_access_token, entry, media
+):
+    client = await hass_ws_client(hass, hass_read_only_access_token)
+    reply = await call(
+        client, "clips/keep", entry_id=entry.entry_id, name=CLIPS[0], keep=True
+    )
+    assert reply["error"]["code"] == "unauthorized"
+    store = hass.data.get(f"{DOMAIN}_recording", {}).get("store")
+    assert store is None or store.kept(entry.entry_id) == set()
+
+
+async def test_a_name_with_other_scripts_digits_is_not_a_clip_name(
+    hass, hass_ws_client, entry, media
+):
+    client = await hass_ws_client(hass)
+    name = "٢٠٢٦-١٢-٢٠/١٢-٠٤-١١.mp4"
+    for command, extra in (("clips/keep", {"keep": True}), ("clips/delete", {})):
+        reply = await call(client, command, entry_id=entry.entry_id, name=name, **extra)
+        assert reply["error"]["code"] == "invalid_format"
+    assert hass.data[f"{DOMAIN}_recording"]["store"].kept(entry.entry_id) == set()
+
+
+async def test_a_symlinked_day_is_never_followed(
+    hass, hass_ws_client, entry, media, tmp_path
+):
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    target = outside / "12-00-00.mp4"
+    target.write_bytes(b"precious")
+    (media / "2026-12-21").symlink_to(outside, target_is_directory=True)
+    client = await hass_ws_client(hass)
+    reply = await call(
+        client, "clips/delete", entry_id=entry.entry_id, name="2026-12-21/12-00-00.mp4"
+    )
+    assert not reply["success"]
+    assert target.read_bytes() == b"precious"
+
+
+async def test_a_symlinked_clip_is_never_followed(
+    hass, hass_ws_client, entry, media, tmp_path
+):
+    target = tmp_path / "secrets.yaml"
+    target.write_bytes(b"precious")
+    (media / "2026-12-20" / "13-00-00.mp4").symlink_to(target)
+    client = await hass_ws_client(hass)
+    reply = await call(
+        client, "clips/delete", entry_id=entry.entry_id, name="2026-12-20/13-00-00.mp4"
+    )
+    assert not reply["success"]
+    assert target.read_bytes() == b"precious"
+    assert (media / "2026-12-20" / "13-00-00.mp4").is_symlink()
+
+
 async def test_settings_get_does_not(
     hass, hass_ws_client, hass_read_only_access_token, entry, media
 ):
@@ -168,10 +222,6 @@ async def test_settings_get_does_not(
     assert reply["result"]["clip_seconds"] == 30
     for command in ("clips", "status"):
         assert (await call(client, command, entry_id=entry.entry_id))["success"]
-    keep = await call(
-        client, "clips/keep", entry_id=entry.entry_id, name=CLIPS[0], keep=True
-    )
-    assert keep["success"]
 
 
 async def test_settings_set_writes_and_returns_the_settings(

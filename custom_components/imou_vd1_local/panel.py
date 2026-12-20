@@ -38,7 +38,7 @@ SWEEP_EVERY = timedelta(hours=1)
 
 # <day>/<time>.mp4, exactly what the recorder writes. Anything else is not
 # one of our clips, whatever else it may be.
-_CLIP_NAME = re.compile(r"\d{4}-\d{2}-\d{2}/\d{2}-\d{2}-\d{2}\.mp4")
+_CLIP_NAME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}/[0-9]{2}-[0-9]{2}-[0-9]{2}\.mp4")
 
 _BOOLEANS = ("enabled", "continuous", "hold_ready")
 _BOUNDS = {
@@ -286,6 +286,9 @@ async def ws_clips(hass: HomeAssistant, connection, msg) -> None:
     )
 
 
+# A keep-mark exempts a clip from both retention bounds: who may pin clips
+# decides what may fill the disk, so it is an admin's call.
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         vol.Required("type"): f"{DOMAIN}/clips/keep",
