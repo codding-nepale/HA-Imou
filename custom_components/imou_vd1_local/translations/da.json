@@ -60,12 +60,15 @@
       }
     },
     "button": {
-      "prepare": {
-        "name": "Forbered livevisning"
-      },
       "wake": {
         "name": "Væk nu"
       }
+    }
+  },
+  "services": {
+    "prepare": {
+      "name": "Forbered livevisning",
+      "description": "Starter streamen nu og holder den klar et kort øjeblik, så næste kig er med det samme. Dørspionen falder i søvn igen af sig selv, hvis ingen kigger."
     }
   }
 }

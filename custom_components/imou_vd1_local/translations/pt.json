@@ -60,12 +60,15 @@
       }
     },
     "button": {
-      "prepare": {
-        "name": "Preparar a vista em direto"
-      },
       "wake": {
         "name": "Ativar agora"
       }
+    }
+  },
+  "services": {
+    "prepare": {
+      "name": "Preparar a vista em direto",
+      "description": "Inicia a transmissão agora e mantém-na pronta por pouco tempo, para que o próximo olhar seja imediato. O olho mágico volta a adormecer sozinho se ninguém olhar."
     }
   }
 }

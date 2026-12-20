@@ -60,12 +60,15 @@
       }
     },
     "button": {
-      "prepare": {
-        "name": "Preparar la vista en directo"
-      },
       "wake": {
         "name": "Activar ahora"
       }
+    }
+  },
+  "services": {
+    "prepare": {
+      "name": "Preparar la vista en directo",
+      "description": "Inicia la transmisión ahora y la mantiene lista un momento, para que la siguiente mirada sea inmediata. La mirilla vuelve a dormirse sola si nadie mira."
     }
   }
 }

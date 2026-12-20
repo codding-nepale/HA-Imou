@@ -60,12 +60,15 @@
       }
     },
     "button": {
-      "prepare": {
-        "name": "Pripraviť živý náhľad"
-      },
       "wake": {
         "name": "Prebudiť teraz"
       }
+    }
+  },
+  "services": {
+    "prepare": {
+      "name": "Pripraviť živý náhľad",
+      "description": "Spustí stream hneď a chvíľu ho drží pripravený, aby bol ďalší pohľad okamžitý. Kukátko samo zaspí, keď sa nikto nepozerá."
     }
   }
 }

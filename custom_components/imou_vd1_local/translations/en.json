@@ -69,12 +69,15 @@
       }
     },
     "button": {
-      "prepare": {
-        "name": "Prepare live view"
-      },
       "wake": {
         "name": "Wake now"
       }
+    }
+  },
+  "services": {
+    "prepare": {
+      "name": "Prepare live view",
+      "description": "Brings the stream up now and holds it ready for a short while, so the next look is instant. The peephole goes back to sleep by itself if nobody watches."
     }
   }
 }

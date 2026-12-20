@@ -69,12 +69,15 @@
       }
     },
     "button": {
-      "prepare": {
-        "name": "Préparer le direct"
-      },
       "wake": {
         "name": "Réveiller maintenant"
       }
+    }
+  },
+  "services": {
+    "prepare": {
+      "name": "Préparer le direct",
+      "description": "Monte le flux maintenant et le tient prêt un court instant, pour que le regard suivant soit immédiat. Le judas se rendort tout seul si personne ne regarde."
     }
   }
 }

@@ -1,0 +1,8 @@
+# Preparing is an action on the camera itself, not a button beside it:
+# the same peephole, the same pipeline, and a dashboard card for a camera
+# is bound to the camera.
+prepare:
+  target:
+    entity:
+      integration: imou_vd1_local
+      domain: camera

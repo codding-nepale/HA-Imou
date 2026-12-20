@@ -60,12 +60,15 @@
       }
     },
     "button": {
-      "prepare": {
-        "name": "Forbered direktevisning"
-      },
       "wake": {
         "name": "Vekk nå"
       }
+    }
+  },
+  "services": {
+    "prepare": {
+      "name": "Forbered direktevisning",
+      "description": "Starter strømmen nå og holder den klar en kort stund, slik at neste titt kommer med én gang. Dørkikkerten sovner igjen av seg selv hvis ingen ser."
     }
   }
 }

@@ -146,6 +146,11 @@ PREWARM_ASSISTANT_TIMEOUT = 0.0
 # tient prete le temps ci-dessous, puis la relache. Faute de spectateur le
 # judas se rendort de lui-meme, et rien ne reste allume par megarde.
 PREPARE_GRACE = 30.0
+# L'action portee par la camera elle-meme, et le drapeau qui dit a
+# l'interface que s'attarder dessus sert a quelque chose. Voir
+# frontend/prepare.js.
+SERVICE_PREPARE = "prepare"
+ATTR_PREPARES = "prepares_the_live_view"
 # Ce que stream_source() a le droit de faire attendre l'interface. Home
 # Assistant n'accorde que 10 s a cet appel -- CAMERA_STREAM_SOURCE_TIMEOUT,
 # applique dans camera/entity.py autour de « await self.stream_source() » --

@@ -60,12 +60,15 @@
       }
     },
     "button": {
-      "prepare": {
-        "name": "Livebeeld voorbereiden"
-      },
       "wake": {
         "name": "Nu wekken"
       }
+    }
+  },
+  "services": {
+    "prepare": {
+      "name": "Livebeeld voorbereiden",
+      "description": "Start de stream nu en houdt hem even gereed, zodat de volgende blik meteen komt. Het deurspionnetje valt vanzelf weer in slaap als niemand kijkt."
     }
   }
 }

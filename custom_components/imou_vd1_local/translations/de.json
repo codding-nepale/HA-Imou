@@ -60,12 +60,15 @@
       }
     },
     "button": {
-      "prepare": {
-        "name": "Liveansicht vorbereiten"
-      },
       "wake": {
         "name": "Jetzt aufwecken"
       }
+    }
+  },
+  "services": {
+    "prepare": {
+      "name": "Liveansicht vorbereiten",
+      "description": "Startet den Stream jetzt und hält ihn kurz bereit, damit der nächste Blick sofort da ist. Der Türspion schläft von selbst wieder ein, wenn niemand hinsieht."
     }
   }
 }

@@ -16,18 +16,21 @@ from homeassistant.components.camera import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_platform
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_track_time_interval
 from datetime import timedelta
 
 from . import VD1Runtime
 from .const import (
+    ATTR_PREPARES,
     DOMAIN,
     PREPARE_GRACE,
     PREWARM_ASSISTANT_TIMEOUT,
     PREWARM_VIEW_TIMEOUT,
     PROBE_ANALYZEDURATION,
     PROBE_SIZE,
+    SERVICE_PREPARE,
 )
 from .entity import VD1Entity
 
@@ -61,6 +64,13 @@ async def async_setup_entry(
     runtime: VD1Runtime = hass.data[DOMAIN][entry.entry_id]
     primary = VD1Camera(runtime)
     async_add_entities([primary, VD1AssistantCamera(runtime, primary)])
+
+    # Preparing belongs to the camera, not to a button beside it: it is the
+    # same peephole, the same pipeline, and a dashboard card for a camera is
+    # bound to the camera. So it is an action on this entity.
+    entity_platform.async_get_current_platform().async_register_entity_service(
+        SERVICE_PREPARE, None, "async_prepare"
+    )
 
 
 class VD1Camera(VD1Entity, Camera):
@@ -114,23 +124,25 @@ class VD1Camera(VD1Entity, Camera):
                 self._last_image = frame
 
     @property
-    def extra_state_attributes(self) -> dict[str, str]:
-        """Point at the button that warms this peephole up.
+    def extra_state_attributes(self) -> dict[str, bool]:
+        """Say that this camera can be made ready in advance.
 
-        A dashboard card for a camera is usually bound to the camera, not to
-        some button beside it — which is exactly the card a pointer comes to
-        rest on before the click. Naming the button here lets the interface
-        follow that one step without anyone having to write an entity id into
-        a card. See frontend/prepare.js.
+        A dashboard card for a camera is bound to the camera, and that is
+        the card a pointer comes to rest on before the click. This flag is
+        how the interface knows that resting there is worth something, with
+        no entity id for anyone to write into a card. See
+        frontend/prepare.js.
         """
-        if self.hass is None:
-            return {}
-        from homeassistant.helpers import entity_registry as er
+        return {ATTR_PREPARES: True}
 
-        ident = er.async_get(self.hass).async_get_entity_id(
-            "button", DOMAIN, f"{self._runtime.coordinator.device_id}_prepare"
-        )
-        return {"prepare_entity": ident} if ident else {}
+    async def async_prepare(self) -> None:
+        """Bring the live view up now, and hold it ready for a short while.
+
+        Returns at once: the warm-up runs on its own, the thumbnail shows
+        how far along it is, and the peephole goes back to sleep by itself
+        if nobody comes to watch.
+        """
+        await self._runtime.stream.async_prewarm(timeout=0.0, grace=PREPARE_GRACE)
 
     @property
     def is_streaming(self) -> bool:

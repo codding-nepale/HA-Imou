@@ -60,12 +60,15 @@
       }
     },
     "button": {
-      "prepare": {
-        "name": "Przygotuj podgląd na żywo"
-      },
       "wake": {
         "name": "Wybudź teraz"
       }
+    }
+  },
+  "services": {
+    "prepare": {
+      "name": "Przygotuj podgląd na żywo",
+      "description": "Uruchamia strumień teraz i trzyma go gotowy przez chwilę, aby następne spojrzenie było natychmiastowe. Wizjer sam wraca do uśpienia, gdy nikt nie patrzy."
     }
   }
 }

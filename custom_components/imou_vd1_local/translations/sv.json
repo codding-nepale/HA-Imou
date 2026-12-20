@@ -60,12 +60,15 @@
       }
     },
     "button": {
-      "prepare": {
-        "name": "Förbered livevy"
-      },
       "wake": {
         "name": "Väck nu"
       }
+    }
+  },
+  "services": {
+    "prepare": {
+      "name": "Förbered livevy",
+      "description": "Startar strömmen nu och håller den redo en kort stund, så att nästa titt kommer direkt. Dörrögat somnar om av sig självt om ingen tittar."
     }
   }
 }

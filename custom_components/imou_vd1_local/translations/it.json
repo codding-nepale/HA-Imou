@@ -60,12 +60,15 @@
       }
     },
     "button": {
-      "prepare": {
-        "name": "Prepara la diretta"
-      },
       "wake": {
         "name": "Riattiva ora"
       }
+    }
+  },
+  "services": {
+    "prepare": {
+      "name": "Prepara la diretta",
+      "description": "Avvia subito il flusso e lo tiene pronto per poco, così la prossima occhiata è immediata. Lo spioncino torna a dormire da solo se nessuno guarda."
     }
   }
 }

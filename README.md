@@ -41,7 +41,8 @@ viewing, negligible against the monthly free tier.
   page; see *Voice assistants* below.
 - **Sensors** — status (`online`/`sleep`/`offline`), battery, wake-ups over
   the rolling hour (diagnostic).
-- **Buttons** — Prepare live view, Wake now, Reboot.
+- **Buttons** — Wake now, Reboot.
+- **Action** — *Prepare live view*, on the camera itself; see below.
 - **Event** — Doorbell. **Binary sensor** — Motion. *(Via cloud push; the
   exact doorbell event type is confirmed under real conditions.)*
 
@@ -64,24 +65,22 @@ keyframe. No setting shortens either. WebRTC is not the problem — it waits
 patiently and answers the moment video exists.
 
 So the only way a click can feel instant is for the peephole to be already up
-when it arrives. That is what **Prepare live view** is for. Pressing it brings
-the whole chain up and holds it ready for thirty seconds; the thumbnail shows
-how far along it is. If nobody comes to watch, the peephole goes back to sleep
-on its own — nothing stays lit by accident.
+when it arrives. That is what **Prepare live view** is for. It is an action on
+the camera, not a button beside it: `imou_vd1_local.prepare`, targeting the
+camera entity. It brings the whole chain up and holds it ready for thirty
+seconds, and the thumbnail shows how far along it is. If nobody comes to
+watch, the peephole goes back to sleep on its own — nothing stays lit by
+accident.
 
-**On a dashboard, you do not have to press it.** The integration adds a small
-script to the interface which watches for the moment just before the click.
-It acts on any card bound to the camera itself — the card you were going to
-click anyway, so there is nothing to set up — and on any card bound to the
-*Prepare live view* entity, if you would rather have a button of your own:
+**On a dashboard you never have to call it.** The integration adds a small
+script to the interface which watches for the moment just before the click,
+on any card bound to the camera — the card you were going to click anyway, so
+there is nothing to place and nothing to configure:
 
 - **with a mouse**, the pointer coming to rest on that card starts the warm-up;
 - **on a phone**, where nothing can hover, the finger landing on it does, and
   whatever the card was already configured to do on a tap still happens,
   navigation included.
-
-So the usual shape is one card that prepares and takes you to the camera, and
-the live view that is already up when you get there.
 
 The same applies to voice assistants: the warm-up now starts on the *first*
 word Alexa says — the directive asking for a stream — instead of when it
