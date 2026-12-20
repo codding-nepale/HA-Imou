@@ -106,3 +106,192 @@
   document.addEventListener("mouseover", onPointer, options);
   document.addEventListener("pointerdown", onPointer, options);
 })();
+
+/*
+ * The waiting, told as it happens.
+ *
+ * Hovering buys about twelve seconds; a click that comes sooner than that
+ * lands on a view with nothing to show yet. Home Assistant puts the camera's
+ * still picture there while it waits, and that picture already carries the
+ * figure -- but a picture is fetched once and then sits there, so what you
+ * watch is a frozen number over a frozen frame.
+ *
+ * The figures also travel the connection the interface already holds open,
+ * published by the camera while it comes up. So draw them: a ring that turns
+ * by itself, a bar that slides, and a number that counts. Laid over the
+ * player, never inside its layout, and gone the moment there is video.
+ */
+(() => {
+  "use strict";
+
+  const FLAG = "prepares_the_live_view";
+  const WARMING = "warming_up";
+  const PERCENT = "warm_up_percent";
+  const PHASE = "warm_up_phase";
+  const ORANGE = "#e89313";
+  const MARK = "vd1-warming";
+
+  let cachedRoot = null;
+  const hass = () => {
+    if (!cachedRoot || !cachedRoot.isConnected) {
+      cachedRoot = document.querySelector("home-assistant");
+    }
+    return cachedRoot && cachedRoot.hass ? cachedRoot.hass : null;
+  };
+
+  /* This camera's player, wherever the dialog has put it.
+   *
+   * Breadth-first through the shadow roots, bounded: the tag name is stable
+   * across versions, the path through the dialog to it is not. The entity
+   * is checked as well, because a dashboard may be showing some other
+   * camera live at the same moment and that one is not ours to draw on.
+   */
+  const findPlayer = (entityId) => {
+    const root = document.querySelector("home-assistant");
+    if (!root || !root.shadowRoot) return null;
+    const queue = [root.shadowRoot];
+    let seen = 0;
+    while (queue.length && seen < 400) {
+      const node = queue.shift();
+      seen += 1;
+      const players = node.querySelectorAll
+        ? node.querySelectorAll("ha-camera-stream")
+        : [];
+      for (const player of players) {
+        const shown = player.stateObj && player.stateObj.entity_id;
+        if (shown === entityId) return player;
+      }
+      const kids = node.querySelectorAll ? node.querySelectorAll("*") : [];
+      for (const el of kids) if (el.shadowRoot) queue.push(el.shadowRoot);
+    }
+    return null;
+  };
+
+  const styleFor = (root) => {
+    if (root.querySelector(`style[data-${MARK}]`)) return;
+    const style = document.createElement("style");
+    style.setAttribute(`data-${MARK}`, "");
+    style.textContent = `
+      .${MARK} { position: fixed; display: flex; flex-direction: column;
+        align-items: center; justify-content: center; gap: 4%;
+        background: rgba(0, 0, 0, .45); color: #fff; z-index: 9;
+        pointer-events: none; font-family: inherit; }
+      .${MARK} .ring { width: 22%; aspect-ratio: 1; border-radius: 50%;
+        border: .35vmin solid rgba(255, 255, 255, .18);
+        border-top-color: ${ORANGE}; animation: ${MARK}-spin 2s linear infinite; }
+      .${MARK} .count { position: absolute; font-size: 7vmin; font-weight: 600;
+        text-shadow: 0 1px 6px rgba(0, 0, 0, .6); }
+      .${MARK} .what { font-size: 2.2vmin; opacity: .85; text-align: center;
+        max-width: 80%; }
+      .${MARK} .bar { width: 50%; height: 1.1vmin; border-radius: 999px;
+        background: rgba(255, 255, 255, .22); overflow: hidden; }
+      .${MARK} .bar > i { display: block; height: 100%; width: 0;
+        border-radius: 999px; background: ${ORANGE};
+        transition: width .45s ease-out; }
+      @keyframes ${MARK}-spin { to { transform: rotate(360deg); } }
+    `;
+    root.appendChild(style);
+  };
+
+  const build = (root) => {
+    styleFor(root);
+    const box = document.createElement("div");
+    box.className = MARK;
+    const ring = document.createElement("div");
+    ring.className = "ring";
+    const count = document.createElement("div");
+    count.className = "count";
+    const what = document.createElement("div");
+    what.className = "what";
+    const bar = document.createElement("div");
+    bar.className = "bar";
+    const fill = document.createElement("i");
+    bar.appendChild(fill);
+    box.append(ring, count, what, bar);
+    root.appendChild(box);
+    return { box, count, what, fill };
+  };
+
+  // One watcher per camera: opening the view again must not leave two
+  // loops drawing over each other.
+  const watched = new Set();
+
+  const watch = (entityId) => {
+    if (watched.has(entityId)) return;
+    watched.add(entityId);
+    let parts = null;
+    let player = null;
+    let frames = 0;
+
+    const drop = () => {
+      if (parts) parts.box.remove();
+      parts = null;
+    };
+
+    const step = () => {
+      frames += 1;
+      const connection = hass();
+      const state = connection && connection.states[entityId];
+      const attributes = (state && state.attributes) || {};
+
+      if (!player || !player.isConnected) {
+        drop();
+        player = findPlayer(entityId);
+        if (!player) {
+          // The dialog takes a moment to build; after a few seconds with no
+          // player there is nothing to draw on, so let go.
+          if (frames > 50) {
+            watched.delete(entityId);
+            return;
+          }
+          setTimeout(step, 100);
+          return;
+        }
+      }
+
+      if (attributes[WARMING] !== true) {
+        drop();
+        // Keep an eye out all the same: a stream can fall back to waking on
+        // a reconnect while the view is still open. Slowly, though.
+        setTimeout(step, 500);
+        return;
+      }
+
+      const root = player.getRootNode();
+      if (!parts || !parts.box.isConnected) parts = build(root);
+
+      const rect = player.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        parts.box.style.left = `${rect.left}px`;
+        parts.box.style.top = `${rect.top}px`;
+        parts.box.style.width = `${rect.width}px`;
+        parts.box.style.height = `${rect.height}px`;
+      }
+      const percent = Number(attributes[PERCENT]) || 0;
+      parts.count.textContent = `${percent}%`;
+      parts.what.textContent = String(attributes[PHASE] || "");
+      parts.fill.style.width = `${Math.max(0, Math.min(100, percent))}%`;
+
+      // Ten times a second: finer than the figures change, and the ring
+      // turns in CSS while the bar slides on a transition, so what is drawn
+      // is smooth without a frame being spent on it.
+      setTimeout(step, 100);
+    };
+
+    step();
+  };
+
+  window.addEventListener(
+    "hass-more-info",
+    (event) => {
+      const entityId = event.detail && event.detail.entityId;
+      if (!entityId) return;
+      const connection = hass();
+      const state = connection && connection.states[entityId];
+      if (state && state.attributes && state.attributes[FLAG] === true) {
+        watch(entityId);
+      }
+    },
+    true
+  );
+})();

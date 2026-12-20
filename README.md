@@ -82,6 +82,15 @@ there is nothing to place and nothing to configure:
   whatever the card was already configured to do on a tap still happens,
   navigation included.
 
+Hovering buys about twelve seconds, so a click that comes sooner still lands
+on a view with nothing to show yet. The camera publishes how far along it is
+while it comes up — `warming_up`, `warm_up_percent`, `warm_up_phase` — and the
+same script draws them over the player: a ring that turns, a bar that slides,
+a number that counts, and the step being waited on. They travel the connection
+the interface already holds open, so unlike the still picture behind them they
+are never a frozen number over a frozen frame. The moment there is video they
+are gone.
+
 The same applies to voice assistants: the warm-up now starts on the *first*
 word Alexa says — the directive asking for a stream — instead of when it
 first fetches a segment. An Echo Show that found an empty playlist used to

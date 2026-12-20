@@ -23,7 +23,10 @@ from datetime import timedelta
 
 from . import VD1Runtime
 from .const import (
+    ATTR_PERCENT,
+    ATTR_PHASE,
     ATTR_PREPARES,
+    ATTR_WARMING,
     DOMAIN,
     PREPARE_GRACE,
     PREWARM_ASSISTANT_TIMEOUT,
@@ -124,16 +127,34 @@ class VD1Camera(VD1Entity, Camera):
                 self._last_image = frame
 
     @property
-    def extra_state_attributes(self) -> dict[str, bool]:
-        """Say that this camera can be made ready in advance.
+    def extra_state_attributes(self) -> dict[str, bool | int | str]:
+        """Say that this camera can be made ready, and how far along it is.
 
         A dashboard card for a camera is bound to the camera, and that is
-        the card a pointer comes to rest on before the click. This flag is
-        how the interface knows that resting there is worth something, with
-        no entity id for anyone to write into a card. See
-        frontend/prepare.js.
+        the card a pointer comes to rest on before the click. The first flag
+        is how the interface knows that resting there is worth something,
+        with no entity id for anyone to write into a card.
+
+        The rest is the waiting, told as it happens. The picture carries the
+        same figures painted into it, but a picture is fetched once and then
+        sits there: open the live view a second too early and you watch a
+        frozen number. These travel the connection the interface already
+        holds open, so the screen can count up by itself, smoothly, and get
+        out of the way the moment there is video. They are published only
+        while the peephole is coming up — a handful of seconds at a time,
+        rather than a figure changing twice a second for ever.
+
+        See frontend/prepare.js.
         """
-        return {ATTR_PREPARES: True}
+        stream = self._runtime.stream
+        if not stream.is_waking:
+            return {ATTR_PREPARES: True}
+        return {
+            ATTR_PREPARES: True,
+            ATTR_WARMING: True,
+            ATTR_PERCENT: stream.wake_progress,
+            ATTR_PHASE: stream.phase,
+        }
 
     async def async_prepare(self) -> None:
         """Bring the live view up now, and hold it ready for a short while.

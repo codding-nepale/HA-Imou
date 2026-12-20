@@ -151,6 +151,11 @@ PREPARE_GRACE = 30.0
 # frontend/prepare.js.
 SERVICE_PREPARE = "prepare"
 ATTR_PREPARES = "prepares_the_live_view"
+# Et l'attente, racontee au fil de l'eau : une image se telecharge une
+# fois et se fige, ces trois-la empruntent la connexion deja ouverte.
+ATTR_WARMING = "warming_up"
+ATTR_PERCENT = "warm_up_percent"
+ATTR_PHASE = "warm_up_phase"
 # Ce que stream_source() a le droit de faire attendre l'interface. Home
 # Assistant n'accorde que 10 s a cet appel -- CAMERA_STREAM_SOURCE_TIMEOUT,
 # applique dans camera/entity.py autour de « await self.stream_source() » --
