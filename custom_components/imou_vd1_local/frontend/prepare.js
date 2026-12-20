@@ -284,10 +284,22 @@
     const style = document.createElement("style");
     style.setAttribute(`data-${MARK}`, "");
     style.textContent = `
+      /* The picture underneath is the camera's own still, and Home
+         Assistant paints the very same figures into it -- frozen, since a
+         picture is fetched once. Frosting it dissolves that copy into the
+         backdrop and leaves one reading of the number, the live one, while
+         keeping the last frame behind it. */
       .${MARK} { position: fixed; display: flex; flex-direction: column;
         align-items: center; justify-content: center; gap: 4%;
-        background: rgba(0, 0, 0, .45); color: #fff; z-index: 9;
-        pointer-events: none; font-family: inherit; }
+        background: rgba(0, 0, 0, .35); color: #fff; z-index: 9;
+        pointer-events: none; font-family: inherit;
+        backdrop-filter: blur(16px) brightness(.75);
+        -webkit-backdrop-filter: blur(16px) brightness(.75); }
+      /* Without frosting there is no dissolving it, so cover it instead. */
+      @supports not ((backdrop-filter: blur(1px)) or
+                     (-webkit-backdrop-filter: blur(1px))) {
+        .${MARK} { background: #121212; }
+      }
       .${MARK} .ring { width: 22%; aspect-ratio: 1; border-radius: 50%;
         border: .35vmin solid rgba(255, 255, 255, .18);
         border-top-color: ${ORANGE}; animation: ${MARK}-spin 2s linear infinite; }
