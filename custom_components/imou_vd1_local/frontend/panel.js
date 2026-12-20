@@ -63,6 +63,7 @@
       stop: "Stop recording",
       error: "Something went wrong: {message}",
       last_error: "The last recording failed on {time}: {message}",
+      unavailable: "Home Assistant did not load “{name}”, so this part cannot be shown. Reload the page or open a dashboard first.",
     },
     fr: {
       tab_live: "Direct",
@@ -81,6 +82,7 @@
       stop: "Arrêter l'enregistrement",
       error: "Une erreur est survenue : {message}",
       last_error: "Le dernier enregistrement a échoué le {time} : {message}",
+      unavailable: "Home Assistant n'a pas chargé « {name} » : cette partie ne peut pas être affichée. Rechargez la page ou ouvrez d'abord un tableau de bord.",
     },
   };
 
@@ -94,7 +96,9 @@
 
     render(panel) {
       const { h } = panel;
-      const stream = h("ha-camera-stream", { className: "stream" });
+      const stream = panel.missing("ha-camera-stream")
+        ? panel.unavailable("ha-camera-stream")
+        : h("ha-camera-stream", { className: "stream" });
       stream.controls = true;
       stream.muted = true;
 
@@ -195,6 +199,7 @@
     .tab { display: flex; flex-direction: column; gap: 16px; }
     .loading { margin: 0; padding: 16px; color: var(--secondary-text-color);
       font-size: var(--ha-font-size-m, 0.875rem); }
+    .unavailable { margin: 0; color: var(--secondary-text-color); }
     .picker { display: block; width: 100%; }
     .streamcard { overflow: hidden; }
     .stream { display: block; width: 100%; }
@@ -268,6 +273,21 @@
     }
     get narrow() {
       return this._narrow;
+    }
+
+    // True when Home Assistant never defined the element, even after waiting.
+    missing(name) {
+      return !customElements.get(name);
+    }
+
+    // What stands where an element could not be loaded: said, not left empty.
+    // Plain text when ha-alert is itself missing.
+    unavailable(name) {
+      const plain = this.missing("ha-alert");
+      const note = this.h(plain ? "p" : "ha-alert", { className: "unavailable" });
+      if (!plain) note.alertType = "warning";
+      note.textContent = this.t("unavailable", { name });
+      return note;
     }
 
     // For the tabs that only an administrator may use.
@@ -428,12 +448,7 @@
         note.textContent = this.t("loading");
         this.shadowRoot.replaceChildren(style, note);
       }
-      try {
-        const loading = window.loadCardHelpers && window.loadCardHelpers();
-        if (loading && loading.catch) loading.catch(() => {});
-      } catch (err) {
-        /* the wait below still has its own limit */
-      }
+      this._force(needs);
       let timer;
       const late = new Promise((resolve) => {
         timer = window.setTimeout(resolve, READY_MS);
@@ -445,6 +460,24 @@
         this._waiting = false;
         this._draw();
       });
+    }
+
+    // loadCardHelpers() alone only loads the helpers. Building a throwaway card
+    // whose code imports the element is what makes Home Assistant fetch it.
+    // Never attached, and never allowed to break the page.
+    async _force(needs) {
+      try {
+        if (!window.loadCardHelpers || !needs.includes("ha-camera-stream")) return;
+        if (customElements.get("ha-camera-stream")) return;
+        const helpers = await window.loadCardHelpers();
+        const states = (this._hass && this._hass.states) || {};
+        const entity =
+          (this.entry && this.entry.camera) || Object.keys(states).find((id) => id.startsWith("camera."));
+        if (!entity) return;
+        await helpers.createCardElement({ type: "picture-entity", entity });
+      } catch (err) {
+        /* the wait has its own limit, and the page says what is missing */
+      }
     }
 
     _draw() {
