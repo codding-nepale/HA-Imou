@@ -10,6 +10,7 @@ path is our own local implementation.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from urllib.parse import urlparse, urlunparse
 
@@ -222,9 +223,49 @@ class ImouCloud:
                     last = exc
                     continue
                 return label
-        raise ImouApiError(f"{last}; {await self._callback_control()}")
+        raise ImouApiError(f"{last}; {await self._callback_control(url)}")
 
-    async def _callback_control(self) -> str:
+    async def _callback_ladder(self, url: str) -> str:
+        """Narrow down what the cloud objects to, and leave nothing behind.
+
+        Three addresses, shortest and surest first, each with the flags the
+        documentation's own example uses. Where the ladder stops says what
+        is wrong: a reserved address accepted and ours refused points at the
+        host, ours accepted at its root but not in full points at the length
+        or the path. The subscription is put back off afterwards whatever
+        happens, so no address of anyone else's is left registered.
+        """
+        parts = urlparse(url)
+        root = f"{parts.scheme}://{parts.netloc}/" if parts.netloc else url
+        rungs = {
+            "a reserved address (control)": "https://example.com/",
+            "our host, bare": root,
+            "our address in full": url,
+        }
+        reached = []
+        try:
+            for name, address in rungs.items():
+                try:
+                    await self._client.async_request_api(
+                        API_MESSAGE_CALLBACK_SET,
+                        {
+                            "status": "on",
+                            "callbackUrl": address,
+                            "callbackFlag": "capabilityEvent,deviceStatus",
+                        },
+                    )
+                except Exception:  # noqa: BLE001
+                    reached.append(f"{name}: refused ({len(address)} characters)")
+                else:
+                    reached.append(f"{name}: ACCEPTED ({len(address)} characters)")
+        finally:
+            with contextlib.suppress(Exception):
+                await self._client.async_request_api(
+                    API_MESSAGE_CALLBACK_SET, {"status": "off"}
+                )
+        return "; ".join(reached)
+
+    async def _callback_control(self, url: str) -> str:
         """Ask for the one thing that cannot be mis-worded, and report it.
 
         Every shape above is refused as an "invalid parameter", always in
@@ -247,9 +288,10 @@ class ImouCloud:
                 f"application is not allowed to subscribe to messages. Enable "
                 f"message push for it on the Imou developer console"
             )
+        ladder = await self._callback_ladder(url)
         return (
             "but plain 'off' is accepted, so the subscription itself is "
-            "allowed and it is the address or the flags being turned down"
+            f"allowed and it is the address or the flags being turned down — {ladder}"
         )
 
     async def async_describe_message_callback(self) -> str:
