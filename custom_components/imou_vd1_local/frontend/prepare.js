@@ -31,6 +31,38 @@
 
   const lastPressed = new Map();
 
+  /* A running tally, and a word in the console when something happens.
+   *
+   * Whether a pointer resting on a card reached the peephole is otherwise
+   * invisible from both ends: nothing is drawn, and a warm-up already under
+   * way looks exactly like one that never started. So keep count, and say so
+   * out loud when an ask actually goes out. Read it with `window.imouVd1`
+   * in the browser console.
+   */
+  const tally = {
+    loaded: new Date().toISOString(),
+    pointerEvents: 0,
+    matched: 0,
+    asked: 0,
+    heldBack: 0,
+    failed: 0,
+    lastEntity: null,
+    lastError: null,
+  };
+  try {
+    window.imouVd1 = tally;
+  } catch (err) {
+    /* a sandboxed frame: the counters are a convenience, not the point */
+  }
+
+  const say = (level, ...parts) => {
+    try {
+      (console[level] || console.log)("[imou-vd1]", ...parts);
+    } catch (err) {
+      /* no console to speak to */
+    }
+  };
+
   let cachedRoot = null;
 
   const hass = () => {
@@ -66,15 +98,24 @@
 
     const now = Date.now();
     const last = lastPressed.get(entityId) || 0;
-    if (now - last < QUIET_PERIOD) return;
+    if (now - last < QUIET_PERIOD) {
+      tally.heldBack += 1;
+      return;
+    }
     lastPressed.set(entityId, now);
+    tally.asked += 1;
+    tally.lastEntity = entityId;
+    say("info", "pointer on", entityId, "- asking it to get ready");
 
     // A failure here is not worth a word in the console: a read-only user is
     // simply not allowed to ask, and the view still works, it just waits.
     Promise.resolve(
       connection.callService(DOMAIN, ACTION, {}, { entity_id: entityId })
-    ).catch(() => {
+    ).catch((err) => {
       lastPressed.delete(entityId);
+      tally.failed += 1;
+      tally.lastError = String((err && err.message) || err);
+      say("warn", "the ask was refused:", tally.lastError);
     });
   };
 
@@ -87,12 +128,14 @@
     // pointer from one element to the next, hundreds of times a minute.
     // composedPath() reaches inside the shadow roots every Home Assistant
     // card is built from; the event target alone is usually a bare <div>.
+    tally.pointerEvents += 1;
     const path = typeof event.composedPath === "function" ? event.composedPath() : [];
     for (const element of path) {
       const entityId = entityOf(element);
       if (!entityId) continue;
       const state = connection.states[entityId];
       if (state && state.attributes && state.attributes[FLAG] === true) {
+        tally.matched += 1;
         press(entityId);
         return;
       }
@@ -105,6 +148,7 @@
   const options = { capture: true, passive: true };
   document.addEventListener("mouseover", onPointer, options);
   document.addEventListener("pointerdown", onPointer, options);
+  say("info", "watching for a pointer resting on a peephole card");
 })();
 
 /*

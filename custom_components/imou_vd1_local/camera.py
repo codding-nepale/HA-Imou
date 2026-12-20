@@ -172,6 +172,10 @@ class VD1Camera(VD1Entity, Camera):
         how far along it is, and the peephole goes back to sleep by itself
         if nobody comes to watch.
         """
+        # Said out loud, because a warm-up already under way looks exactly
+        # like one that never started: without this there is no way to tell
+        # a pointer that reached the peephole from one that did not.
+        _LOGGER.debug("VD1: asked to get ready (%s)", self.entity_id)
         await self._runtime.stream.async_prewarm(timeout=0.0, grace=PREPARE_GRACE)
 
     @property
