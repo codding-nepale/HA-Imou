@@ -35,7 +35,8 @@ from .coordinator import VD1Coordinator
 from .hls import VD1HlsManager, VD1HlsView
 from .local_stream import VD1Stream
 from .panel import async_register_panel, async_track_motion, async_track_sweep
-from .recorder import async_release_recorder
+from .recorder import async_recorder_for, async_release_recorder
+from .trigger import VD1Trigger, async_announce
 from .turn import VD1Turn, valid_key_id
 
 _LOGGER = logging.getLogger(__name__)
@@ -189,8 +190,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entry.async_on_unload(async_track_motion(hass, entry, runtime))
     entry.async_on_unload(async_track_sweep(hass, entry, runtime))
 
+    # The trigger the page builds for you. It reads the recording store by
+    # itself, so changing what records -- or turning it off -- never reloads
+    # the integration and never cuts the live view someone is watching.
+    recorder = await async_recorder_for(hass, runtime, entry.entry_id)
+    trigger = VD1Trigger(hass, recorder.store, recorder, entry.entry_id)
+    # Unload runs these last-registered-first, so the listener below goes
+    # before the hold is let go of: nothing can re-arm it on the way out.
+    # And the release is awaited -- a hold that outlived the unload would
+    # keep a battery device awake with nobody left to let go of it.
+    entry.async_on_unload(trigger.async_release)
+    entry.async_on_unload(trigger.async_listen())
+
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_reload))
+    # Setup worked: point the owner at the page, once in the life of this
+    # instance, and say there that nothing is recorded until they choose.
+    await async_announce(hass)
     return True
 
 

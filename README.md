@@ -126,6 +126,94 @@ The delay is the **cool-down** in the integration options (10 s by default).
 Expect up to half a minute on top, which is go2rtc and Home Assistant letting
 go of their own ends.
 
+## Recording to this Home Assistant
+
+The VD1 has a card slot but no card, and Imou's cloud storage is a
+subscription. So the integration records to **this Home Assistant's own
+disk**, and adds an **Imou** entry to the sidebar — *Live*, *Recordings*,
+*Settings* — to drive it.
+
+**Nothing is recorded until you choose what should start a recording.** There
+is no default trigger, no default schedule and nothing to switch off: a fresh
+install writes no file, ever, until someone picks an entity on the *Settings*
+tab. The notification you get after installing says the same thing.
+
+What you can choose there:
+
+- **An entity and the state it has to reach.** Motion is offered first
+  because it is the common case, but anything Home Assistant knows about
+  works — a button, a presence sensor, another camera's detection.
+- **An exception**: *do not record while **that** entity is **that** state*.
+  It covers the case the peephole was bought for — something moves, but
+  you are already at the door. It is read twice: a recording that has not
+  started does not start, and one that is already running is cut short.
+- **How long a clip lasts**, 30 seconds by default.
+- **Continuous recording**, off by default, cut into segments (10 minutes by
+  default) so retention can delete whole files instead of truncating one.
+  The exception above does not cut a continuous recording short: stopping
+  one ends the loop for good, and nobody asking not to be filmed while they
+  are at the door asked for recording to stay off afterwards.
+- **Hold ready**, off by default: keeps the peephole awake so a recording
+  starts at once instead of a dozen seconds later, and gives each clip the
+  seconds *before* the trigger — around ten, depending on how Home Assistant
+  cuts its video segments. That matters here: motion reaches Home Assistant
+  through Imou's cloud, so the trigger is always a little late, and what you
+  wanted to see is in the seconds the stream had already buffered. Those
+  seconds build up as the stream runs, though: the full span needs three
+  segments behind it, roughly the first twenty seconds of being held, so a
+  clip triggered immediately after you switch this on gets less, or none.
+  See the cost below.
+- **Retention**: at most N days (14) *and* at most M gigabytes (5), first
+  bound reached wins. Clips you pin on the *Recordings* tab are exempt from
+  both.
+
+Two actions do the same work from your own automations, on the camera
+entity: `imou_vd1_local.record` (with a `duration`) and
+`imou_vd1_local.stop_record`. The page and the actions share one engine —
+neither is a second code path.
+
+### Where the files go
+
+```
+<your media folder>/imou_vd1_local/<camera>/2026-12-21/08-14-32.mp4
+```
+
+Under Home Assistant's `media` folder, so the media browser, the mobile app
+and casting to a screen all work with no extra plumbing. The date and time in
+the name are Home Assistant's **local** clock, the same one retention reads
+ages from.
+
+Clips are always **H.264**, even when the live view is set to `copy`: an
+`.mp4` holding raw H.265 is a file almost no browser will play. With the live
+view in `copy` the recording is taken from the 1280×720 assistants' feed; set
+the live view to `h264` and clips follow the full-resolution stream instead.
+
+Nothing is uploaded anywhere. The clips are written locally and stay there.
+
+### What continuous recording costs
+
+**Disk.** About 2 Mbit/s, measured (a two-second HLS segment weighed around
+500 KB at start-up). The 5 GB bound is therefore roughly **5 to 6 hours** at
+full resolution, and appreciably more at 720p. Whichever bound you raise,
+raise it knowing a full disk takes the whole of Home Assistant down with it.
+
+**Battery.** This is the one that matters: recording continuously means the
+peephole never sleeps, and so does *Hold ready*. The *Settings* tab prints
+what an hour awake costs this battery — but that figure is **measured on your
+own peephole, and absent until it has been**. No constant is shipped in its
+place, because nobody has measured this hardware and a made-up number on the
+very screen that warns you would be worse than silence.
+
+Measuring it takes roughly **two and a half hours of genuinely held-awake
+time, in stretches of half an hour or more**. That is not a conservative
+estimate, it is arithmetic: the battery is read from the cloud every 30
+minutes and moves only in whole percent, so a shorter stretch cannot hold two
+readings far enough apart to mean anything, and five such stretches are
+needed before a range can be drawn. **Thirty-second clips on motion never add
+up to it**, which is the honest way of saying that in ordinary use the figure
+stays blank. It fills in once you have left continuous recording or *Hold
+ready* on for an evening.
+
 ## Video format
 
 The VD1 films in **H.265** at 2880×1620, fixed by the hardware (forcing H.264
