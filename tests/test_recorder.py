@@ -4,7 +4,7 @@ deuxieme session, et jamais un echec passe sous silence."""
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -13,15 +13,29 @@ import pytest
 from homeassistant.util import dt as dt_util
 
 from custom_components.imou_vd1_local import recorder as recorder_module
+from custom_components.imou_vd1_local import trigger as trigger_module
 from custom_components.imou_vd1_local.const import (
     CODEC_COPY,
     EVENT_RECORDING_FAILED,
     PREWARM_GRACE,
     RETRY_AFTER,
 )
+from custom_components.imou_vd1_local.coordinator import STATE
 from custom_components.imou_vd1_local.recorder import VD1Recorder
 from custom_components.imou_vd1_local.store import VD1Store
 from custom_components.imou_vd1_local.retention import clips
+
+
+class FakeOutput:
+    """La sortie HLS d'un flux tenu prêt : ce qui porte le tampon.
+
+    ``last_segment`` is something rather than a Segment because nothing asks
+    what it holds -- only whether there is one, which is the same question as
+    "has this stream a pre-roll to give".
+    """
+
+    def __init__(self) -> None:
+        self.last_segment = object()
 
 
 class FakeStream:
@@ -33,6 +47,9 @@ class FakeStream:
         self.calls: list[tuple] = []
         self.stopped = False
         self.finish = asyncio.Event()
+        # None, like a stream opened for one clip: an HLS output, and the
+        # buffer with it, belongs to a stream that was already reading.
+        self.hls: FakeOutput | None = None
 
     async def async_record(self, video_path, duration=30, lookback=5):
         self.calls.append((video_path, duration, lookback))
@@ -45,7 +62,14 @@ class FakeStream:
         path.write_bytes(b"mp4")
 
     def outputs(self):
-        return {recorder_module.RECORDER_PROVIDER: self}
+        # The HLS output is an object of its own, not the stream again: the
+        # trigger lets go of its hold by removing that one provider, and a
+        # fake that returned the stream there would answer that by ending
+        # whatever clip is recording -- the very thing it must not do.
+        found = {recorder_module.RECORDER_PROVIDER: self}
+        if self.hls is not None:
+            found[trigger_module.HLS_PROVIDER] = self.hls
+        return found
 
     async def remove_provider(self, provider):
         self.finish.set()
@@ -307,3 +331,331 @@ async def test_continuous_records_segment_after_segment_until_stopped(
     assert len(behaviour.streams) == 2  # the next segment opened at once
     await rec.async_stop_continuous()
     assert rec.status()["recording"] is False
+
+
+# -- ce qu'un maintien éveillé coûte à la batterie -----------------------------
+
+
+def battery_at(runtime, level) -> None:
+    """Ce que la dernière interrogation du cloud a laissé, sans rien réveiller."""
+    runtime.coordinator.data = SimpleNamespace(
+        device_name="Door Bell", sensors={"battery": {STATE: level}}
+    )
+
+
+@pytest.fixture
+def clips_hold_the_clock(monkeypatch, freezer):
+    """Des clips qui tiennent l'appareil éveillé le temps qu'ils durent."""
+
+    async def clip(self, video_path, duration=30, lookback=5):
+        freezer.tick(duration)
+        Path(video_path).parent.mkdir(parents=True, exist_ok=True)
+        Path(video_path).write_bytes(b"mp4")
+
+    monkeypatch.setattr(FakeStream, "async_record", clip)
+    freezer.move_to("2026-12-20 08:00:00+00:00")
+    return freezer
+
+
+def hold_for(rec, runtime, freezer, seconds, level) -> None:
+    """Un maintien éveillé de la durée dite, sans passer par un clip."""
+    battery_at(runtime, level)
+    rec.hold_began()
+    freezer.tick(seconds)
+    rec.hold_ended()
+
+
+async def test_the_cost_appears_once_the_battery_has_been_seen_to_fall(
+    rec, runtime, behaviour, clips_hold_the_clock
+):
+    assert rec.status()["battery_cost"] is None
+    for level in range(80, 72, -1):
+        battery_at(runtime, level)
+        assert await rec.async_record(1800) is not None
+    # One percent per half-hour clip, awake from end to end: two an hour.
+    assert rec.status()["battery_cost"] == [2.0, 2.0]
+
+
+async def test_clips_too_far_apart_to_blame_the_hold_give_no_figure(
+    rec, runtime, behaviour, clips_hold_the_clock
+):
+    # The same clips, the same falls, but a sleeping hour between each pair.
+    # Most of what was lost was lost asleep, and charging it to the half-hour
+    # awake would read as six percent an hour for a device that costs two.
+    for level in range(80, 72, -1):
+        battery_at(runtime, level)
+        assert await rec.async_record(1800) is not None
+        clips_hold_the_clock.tick(3600)
+    assert rec.status()["battery_cost"] is None
+
+
+async def test_dropping_the_oldest_readings_does_not_change_the_cost(
+    rec, runtime, clips_hold_the_clock
+):
+    # Past the bound, so the deque has dropped readings. Each kept reading
+    # carries the awake seconds counted up to it, so the hours covered by the
+    # readings that went are not counted twice -- a plain running total would
+    # hand the estimate hours no kept reading can account for. The count is
+    # written out: a loop sized from the constant cannot see the bound move.
+    assert recorder_module.MAX_BATTERY_SAMPLES == 200
+    for i in range(210):
+        hold_for(rec, runtime, clips_hold_the_clock, 1800, 100 - i % 101)
+    assert len(rec._battery) == 200
+    assert rec.status()["battery_cost"] == [2.0, 2.0]
+
+
+async def test_the_battery_is_read_only_while_a_clip_holds_the_device(
+    rec, runtime, behaviour
+):
+    battery_at(runtime, 80)
+    await rec.async_record(5)
+    assert len(rec._battery) == 1
+    # It falls while nothing is recording: the integration is not going to
+    # wake the peephole to find out, so it learns of it at the next clip.
+    battery_at(runtime, 79)
+    assert len(rec._battery) == 1
+    await rec.async_record(5)
+    assert len(rec._battery) == 2
+
+
+async def test_reading_the_battery_never_wakes_the_device(rec, runtime, behaviour):
+    runtime.coordinator.async_wake = AsyncMock()
+    runtime.coordinator.async_request_refresh = AsyncMock()
+    runtime.coordinator.cloud = SimpleNamespace(
+        async_wake=AsyncMock(),
+        async_update=AsyncMock(),
+        async_get_ha_device=AsyncMock(),
+    )
+    battery_at(runtime, 80)
+    await rec.async_record(5)
+    # Not by the front door, and not by the back one either: a refresh would
+    # cost a cloud call, and a cloud call on a sleeping peephole is a wake.
+    runtime.coordinator.async_wake.assert_not_awaited()
+    runtime.coordinator.async_request_refresh.assert_not_awaited()
+    for ask in vars(runtime.coordinator.cloud).values():
+        ask.assert_not_awaited()
+    # The one ask the clip already needed, and not one more for a reading.
+    assert runtime.stream.async_prewarm.await_count == 1
+
+
+async def test_a_battery_that_cannot_be_read_never_costs_a_clip(
+    rec, runtime, behaviour, caplog
+):
+    # The fixture's own device model has no sensors at all.
+    assert await rec.async_record(5) is not None
+    assert rec.status()["battery_cost"] is None
+    # An ordinary state, and not something for the recorder to report.
+    assert [r for r in caplog.records if r.name == recorder_module.__name__] == []
+
+    class Exploding:
+        device_name = "Door Bell"
+
+        @property
+        def sensors(self):
+            raise AttributeError("the cloud model is in pieces")
+
+    runtime.coordinator.data = Exploding()
+    assert await rec.async_record(5) is not None
+    assert rec.status()["missed"] == 0
+    assert rec.status()["battery_cost"] is None
+    # A model that breaks is a bug, and a bug that looks like "no battery"
+    # would never be found.
+    assert any("in pieces" in record.getMessage() for record in caplog.records)
+
+
+async def test_a_reading_that_is_no_percent_is_not_a_reading(rec, runtime, behaviour):
+    for value in (255, -5, 101, "", None, "n/a"):
+        battery_at(runtime, value)
+        await rec.async_record(5)
+    assert list(rec._battery) == []
+    battery_at(runtime, 100)
+    await rec.async_record(5)
+    assert len(rec._battery) == 1
+
+
+async def test_the_readings_kept_in_memory_stay_bounded(rec, runtime):
+    # Both counts written out rather than taken from the constant: a loop
+    # sized from the bound grows and shrinks with it and never sees it move.
+    assert recorder_module.MAX_BATTERY_SAMPLES == 200
+    now = dt_util.now()
+    for i in range(220):
+        battery_at(runtime, 80 - i % 2)  # a reading that differs every time
+        rec._observe(now + timedelta(seconds=i))
+    assert len(rec._battery) == 200
+
+
+async def test_a_clock_that_went_backwards_does_not_bank_awake_seconds(
+    rec, runtime, clips_hold_the_clock
+):
+    # Home Assistant's local clock can step back, over a correction or an
+    # hour of daylight saving. Awake seconds that went negative would hand
+    # back seconds already banked, and read as cheaper than the truth.
+    battery_at(runtime, 80)
+    rec.hold_began()
+    clips_hold_the_clock.move_to("2026-12-20 07:00:00+00:00")
+    rec.hold_ended()
+    assert rec._awake == 0.0
+
+
+# -- plusieurs maintiens à la fois ---------------------------------------------
+
+
+async def test_a_clip_inside_a_hold_is_one_stretch_of_awake_time(
+    rec, runtime, clips_hold_the_clock
+):
+    battery_at(runtime, 80)
+    rec.hold_began()  # the trigger holds the peephole ready
+    clips_hold_the_clock.tick(600)
+    rec.hold_began()  # a clip starts inside that hold
+    clips_hold_the_clock.tick(1800)
+    rec.hold_ended()  # the clip ends; the peephole is still held ready
+    clips_hold_the_clock.tick(600)
+    rec.hold_ended()
+    # Not 4800: the half-hour the two holds share is owed to the battery
+    # once, and the device was never asleep in between either.
+    assert rec._awake == 3000.0
+    assert rec._holds == 0
+
+
+async def test_a_hold_that_outlives_several_clips_is_still_one_stretch(
+    rec, runtime, clips_hold_the_clock
+):
+    battery_at(runtime, 80)
+    rec.hold_began()
+    for _ in range(3):
+        rec.hold_began()
+        clips_hold_the_clock.tick(1800)
+        rec.hold_ended()
+        clips_hold_the_clock.tick(600)
+    rec.hold_ended()
+    assert rec._awake == 7200.0  # three clips and the gaps between them
+
+
+async def test_an_end_with_no_beginning_does_not_stop_the_counting(
+    rec, runtime, clips_hold_the_clock
+):
+    # Whatever went wrong on the other side of the call, the count may not go
+    # below zero: it would never climb back, and the seconds a real hold
+    # costs would quietly stop being counted from then on.
+    battery_at(runtime, 80)
+    rec.hold_ended()
+    assert rec._holds == 0
+    assert rec._hold_since is None
+    hold_for(rec, runtime, clips_hold_the_clock, 1800, 80)
+    assert rec._awake == 1800.0
+
+
+async def test_a_hold_that_never_ends_is_settled_by_the_sweep(
+    rec, runtime, clips_hold_the_clock
+):
+    # hold_ready left on never reaches a count of zero on its own, and the
+    # setting the figure exists to warn about would be the one it never sees.
+    battery_at(runtime, 80)
+    rec.hold_began()
+    for level in range(79, 73, -1):
+        clips_hold_the_clock.tick(1800)
+        battery_at(runtime, level)
+        await rec.async_sweep()
+    assert rec._holds == 1  # still held: nothing was let go of
+    assert rec.status()["battery_cost"] == [2.0, 2.0]
+
+
+# -- le flux déjà tenu prêt, et les secondes d'avance qu'il porte -------------
+
+
+def held_ready(hass, rec, behaviour, *, buffered: bool = True) -> FakeStream:
+    """Un flux déjà tenu prêt, avec ou sans tampon à offrir."""
+    stream = FakeStream("http://127.0.0.1/held", behaviour)
+    stream.hls = FakeOutput() if buffered else None
+    hass.data.setdefault(trigger_module.WARM_DATA, {})[rec._entry_id] = stream
+    return stream
+
+
+async def test_a_clip_records_on_the_stream_already_held_ready(
+    hass, rec, runtime, behaviour
+):
+    held = held_ready(hass, rec, behaviour)
+    path = await rec.async_record(5)
+    assert path is not None
+    assert behaviour.streams == []  # nothing was opened for the occasion
+    assert held.calls[0][0] == str(path)
+    # Ten seconds asked of its buffer: on this device the trigger is always
+    # late, because movement arrives through the Imou cloud.
+    assert held.calls[0][2] == recorder_module.LOOKBACK == 10
+
+
+async def test_a_held_stream_with_nothing_buffered_is_not_recorded_on(
+    hass, rec, runtime, behaviour
+):
+    # A stream that has produced no segment has no pre-roll to give, and
+    # Home Assistant's own recording would sit waiting for the next one with
+    # no timeout. The clip opens its own and goes ahead.
+    held = held_ready(hass, rec, behaviour, buffered=False)
+    path = await rec.async_record(5)
+    assert path is not None
+    assert held.calls == []
+    assert len(behaviour.streams) == 1
+    assert behaviour.streams[0].calls[0][0] == str(path)
+
+
+async def test_a_stream_held_ready_is_not_closed_by_the_clip_it_served(
+    hass, rec, runtime, behaviour
+):
+    held = held_ready(hass, rec, behaviour)
+    path = await rec.async_record(5)
+    # It really served the clip -- otherwise "it was not stopped" is just as
+    # true of a stream nobody ever touched.
+    assert held.calls[0][0] == str(path)
+    assert behaviour.streams == []
+    # And it belongs to the trigger, which is still holding the peephole
+    # ready for whatever comes next.
+    assert held.stopped is False
+    assert hass.data[trigger_module.WARM_DATA][rec._entry_id] is held
+
+
+async def test_stopping_a_clip_does_not_put_the_held_stream_down(
+    hass, rec, runtime, behaviour
+):
+    behaviour.hold = True
+    held = held_ready(hass, rec, behaviour)
+    task = asyncio.create_task(rec.async_record(300))
+    await asyncio.sleep(0.05)
+    # The clip is running on the held stream, and on nothing else.
+    assert held.calls[0][1] == 300
+    assert behaviour.streams == []
+    assert await rec.async_stop() is True
+    assert await task is not None
+    # The clip's own output is taken off the stream; the peephole stays held
+    # ready, because somebody else asked for that and has not let go.
+    assert held.stopped is False
+
+
+async def test_a_stream_opened_for_the_clip_is_closed_by_it(rec, behaviour):
+    await rec.async_record(5)
+    assert behaviour.streams[0].stopped is True
+
+
+async def test_the_address_a_clip_will_read_is_public(hass, entry, rec):
+    # The warm stream has to read exactly this one, or the seconds it
+    # buffered would be prepended to a file in another codec.
+    assert rec.source_url() == "http://127.0.0.1/main"
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, "video_codec": CODEC_COPY}
+    )
+    assert rec.source_url() == "http://127.0.0.1/assistant"
+
+
+async def test_an_estimate_that_misbehaves_does_not_take_the_page_with_it(
+    rec, runtime, monkeypatch
+):
+    # The status is what the whole page is built from: losing the figure is
+    # a shame, losing the page is a bug.
+    def explode(samples):
+        raise ZeroDivisionError("a figure went wrong")
+
+    monkeypatch.setattr(recorder_module, "battery_cost", explode)
+    battery_at(runtime, 80)
+    rec._observe(dt_util.now())
+    status = rec.status()
+    assert status["battery_cost"] is None
+    assert status["recording"] is False and status["missed"] == 0

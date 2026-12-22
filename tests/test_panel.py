@@ -287,9 +287,12 @@ async def test_status_tells_what_the_recorder_tells_and_the_last_motion(
         "missed": 0,
         "last_error": None,
         "last_error_at": None,
+        "battery_cost": None,
         "last_motion": None,
     }
-    assert "estimate" not in reply["result"]
+    # Nothing observed yet, so no figure: the page has to say so rather than
+    # show a consumption nobody measured.
+    assert reply["result"]["battery_cost"] is None
     panel_module.note_motion(hass, entry.entry_id)
     reply = await call(client, "status", entry_id=entry.entry_id)
     assert reply["result"]["last_motion"] is not None

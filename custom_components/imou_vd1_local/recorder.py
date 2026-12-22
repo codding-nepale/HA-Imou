@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -40,6 +41,8 @@ from .const import (
     PREWARM_TIMEOUT,
     RETRY_AFTER,
 )
+from .coordinator import STATE
+from .estimate import battery_cost
 from .retention import async_sweep
 from .store import VD1Store
 
@@ -52,9 +55,23 @@ MAX_CLIP_SECONDS = 3600
 RECORD_SCHEMA = {
     "duration": probatio.All(cv.positive_int, probatio.Range(max=MAX_CLIP_SECONDS))
 }
-# Asked of the stream's buffer: Home Assistant clamps it to what is really
-# there, and a stream we open for the occasion has none.
-LOOKBACK = 0
+# Asked of the stream's buffer, which only exists on a stream that was
+# already reading -- the one ``trigger.py`` holds ready. Home Assistant takes
+# ``min(lookback / segment + 1, 5)`` segments of it, and a default instance
+# runs low-latency HLS with a six-second target, so ten seconds asks for two:
+# about twelve seconds before the trigger fired, eight with LL-HLS off.
+# Over-asking costs nothing, Home Assistant clamps it. A stream opened for
+# the occasion has no buffer at all and the whole block is skipped.
+LOOKBACK = 10
+# Battery readings kept in memory, oldest dropped first. Only readings that
+# differ from the one before are kept, so this is far more than a battery can
+# show between two charges -- and an instance left running for months still
+# cannot grow the list without bound.
+MAX_BATTERY_SAMPLES = 200
+# The battery reading inside the official device model, and the attribute of
+# the model that holds all its readings.
+BATTERY = "battery"
+SENSORS = "sensors"
 
 _DATA = f"{DOMAIN}_recording"
 
@@ -76,6 +93,20 @@ class VD1Recorder:
         self._missed = 0
         self._last_error: str | None = None
         self._last_error_at: str | None = None
+        # (when, percent, awake seconds so far). The running total is stored
+        # with each reading rather than kept on its own: once the deque starts
+        # dropping its oldest readings, a lone total would still count the
+        # hours they covered and make an hour awake look cheaper than it is.
+        self._battery: deque[tuple[datetime, int, float]] = deque(
+            maxlen=MAX_BATTERY_SAMPLES
+        )
+        self._awake = 0.0
+        # How many things are keeping the peephole awake at once, and since
+        # when the current stretch has been running. A clip recorded inside a
+        # ``hold_ready`` is two holds over one stretch of awake time, and that
+        # stretch is owed to the battery once, not twice.
+        self._holds = 0
+        self._hold_since: datetime | None = None
 
     @property
     def store(self) -> VD1Store:
@@ -86,7 +117,14 @@ class VD1Recorder:
         return self._root()
 
     async def async_sweep(self) -> None:
-        """Apply the retention bounds now (after a clip, and on a timer)."""
+        """Apply the retention bounds now (after a clip, and on a timer).
+
+        Also where a long hold is settled, because this is the one regular
+        tick an entry has: ``hold_ready`` left on for a week never reaches a
+        count of zero on its own, and the one setting the battery figure
+        exists to warn about would be the one setting it could never see.
+        """
+        self.hold_settle()
         await self._sweep(self._store.settings(self._entry_id))
 
     # -- what the page and the automations may read --------------------------
@@ -98,6 +136,7 @@ class VD1Recorder:
             "missed": self._missed,
             "last_error": self._last_error,
             "last_error_at": self._last_error_at,
+            "battery_cost": self._battery_cost(),
         }
 
     # -- one clip -------------------------------------------------------------
@@ -185,9 +224,11 @@ class VD1Recorder:
     async def _write(self, seconds: int) -> Path:
         now = dt_util.now()
         path = self._root() / f"{now:%Y-%m-%d}" / f"{now:%H-%M-%S}.mp4"
-        stream = self._open_stream(self._source_url())
+        held = self._held_stream()
+        stream = held or self._open_stream(self.source_url())
         self._stream = stream
         self._since = now.isoformat()
+        self.hold_began()
         try:
             await stream.async_record(str(path), duration=seconds, lookback=LOOKBACK)
             size = await self._hass.async_add_executor_job(_size, path)
@@ -202,11 +243,42 @@ class VD1Recorder:
             raise
         finally:
             self._stream = None
-            await self._close(stream)
+            if held is None:
+                # Only what this clip opened is closed. A held stream belongs
+                # to the trigger, which is still holding the peephole ready
+                # on somebody's behalf and will let go in its own time.
+                await self._close(stream)
+            self.hold_ended()
         return path
 
-    def _source_url(self) -> str:
-        """Always H.264: raw H.265 is a file no browser will play."""
+    def _held_stream(self):
+        """The stream the trigger is holding ready, or None.
+
+        The seconds before a trigger fired exist only in the buffer of a
+        stream that was already reading, and this device makes those seconds
+        the ones worth having: movement reaches Home Assistant through the
+        Imou cloud, so the word always arrives after the fact. A stream
+        opened for the occasion has no buffer at all.
+        """
+        # Imported here, not at the top: trigger imports panel, and panel
+        # imports this module.
+        try:
+            from .trigger import warm_stream
+
+            return warm_stream(self._hass, self._entry_id)
+        except Exception as exc:  # noqa: BLE001
+            # A pre-roll is a nicety; a clip is not.
+            _LOGGER.debug("VD1: could not ask for a stream held ready: %s", exc)
+            return None
+
+    def source_url(self) -> str:
+        """The address a clip will read. Always H.264: raw H.265 is a file no
+        browser will play.
+
+        Public because the stream held ready has to read exactly this one:
+        segments buffered from another address would be prepended to a file
+        in a different codec.
+        """
         entry = self._hass.config_entries.async_get_entry(self._entry_id)
         codec = (
             entry.options.get(CONF_VIDEO_CODEC, DEFAULT_VIDEO_CODEC)
@@ -265,6 +337,143 @@ class VD1Recorder:
             EVENT_RECORDING_FAILED,
             {"entry_id": self._entry_id, "reason": reason},
         )
+
+    # -- what holding the device awake costs its battery -----------------------
+
+    def _battery_cost(self) -> list[float] | None:
+        """``[low, high]`` percent of battery per hour awake, or None.
+
+        None is the honest answer until the readings say otherwise, and the
+        page words it: a figure nobody measured has no place on the screen
+        that warns about keeping a battery device awake.
+
+        Each reading carries the awake seconds counted up to it, so an
+        estimate works out for itself how much of every interval was spent
+        awake. Trimming the oldest readings away cannot disturb that: only
+        differences between two kept readings are ever read.
+        """
+        try:
+            cost = battery_cost(list(self._battery))
+        except Exception as exc:  # noqa: BLE001
+            # This rides inside the status the whole page is built from:
+            # losing the figure is a shame, losing the page is a bug.
+            _LOGGER.debug("VD1: could not work out the battery cost: %s", exc)
+            return None
+        return None if cost is None else [cost[0], cost[1]]
+
+    def _sensors(self) -> dict[str, Any]:
+        """The device model's sensors, empty when the model has none.
+
+        Asked of the class first on purpose: ``getattr`` with a default also
+        swallows an AttributeError raised from inside a real ``sensors``, and
+        would turn a bug in the device model into a quiet "no reading".
+        """
+        data = self._runtime.coordinator.data
+        if data is None:
+            return {}
+        if not hasattr(type(data), SENSORS) and SENSORS not in getattr(
+            data, "__dict__", {}
+        ):
+            return {}  # a model with no sensors at all: ordinary, and quiet
+        return data.sensors or {}
+
+    def _level(self) -> int | None:
+        """The battery as the last cloud poll left it, or None.
+
+        Only what the coordinator already holds is read: asking the device
+        would wake it, and waking it is the very thing this figure warns
+        about. The model may carry no battery at all, or no value yet.
+        """
+        value = (self._sensors().get(BATTERY) or {}).get(STATE)
+        try:
+            # The cloud reports it as a number or as text.
+            level = int(float(value))
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if not 0 <= level <= 100:
+            # Not a percent, so not a reading. A spurious 255 kept as one
+            # would be read as a vast fall, and then as a vast charge on the
+            # way back -- the fall counted, the charge discarded, the high
+            # end of the range poisoned for as long as the reading is kept.
+            _LOGGER.debug("VD1: battery reported as %r, which is no percent", value)
+            return None
+        return level
+
+    def _observe(self, when: datetime) -> None:
+        """Note the battery, at a moment a hold is what keeps it awake."""
+        level = self._level()
+        if level is None:
+            return
+        if self._battery and self._battery[-1][1] == level:
+            # The reading only moves one percent at a time, hours apart.
+            # Keeping the ones that changed dates each step by when it first
+            # showed, rather than by whichever clip happened to straddle it.
+            return
+        if not self._battery:
+            # Awake seconds count from the first reading there is something
+            # to compare against; what was held awake before it has none.
+            self._awake = 0.0
+        self._battery.append((when, level, self._awake))
+
+    def hold_began(self) -> None:
+        """Count one more thing keeping the peephole awake.
+
+        Public, because a clip is no longer the only one: ``trigger.py``
+        holds the device ready with no clip running, and those seconds cost
+        the same battery as a clip's. Were they left out, every clip would
+        read dearer than it is -- a cost is a fall divided by awake time, and
+        the fall would be divided by a fraction of the hours that caused it.
+
+        Pair every call with ``hold_ended``, in a ``finally``: a hold whose
+        end is lost leaves the count above zero, and the stretch it opened
+        then runs until some later hold closes it, banking hours nobody was
+        recording. That reads *cheap*, which is the wrong way to be wrong.
+
+        The wake-up before a clip is still not counted: it may fail and bring
+        nothing up. Leaving it out under-counts the awake seconds, which
+        mostly costs answers (an interval that looks less awake than it was
+        is thrown out rather than mis-read) and otherwise reads a shade dear,
+        by around two percent on ten-minute segments. Dear is the right way
+        to be wrong here; it is still worth saying out loud in a file whose
+        whole argument is about not overstating.
+        """
+        self._holds += 1
+        self.hold_settle()
+
+    def hold_ended(self) -> None:
+        """One fewer thing keeping it awake; the stretch so far is banked.
+
+        An end with no beginning cannot push the count below zero. It would
+        never climb back to zero if it could, and the awake seconds would
+        quietly stop being counted from then on.
+        """
+        self._holds = max(0, self._holds - 1)
+        self.hold_settle()
+
+    def hold_settle(self) -> None:
+        """Bank the awake stretch that has just ended, and open the next.
+
+        Called at every change in the count, not only when the last hold lets
+        go, for two reasons. Overlap: a clip inside a ``hold_ready`` is two
+        holds over one stretch of awake time, and settling at each change
+        banks that stretch exactly once, by whichever hold closed it.
+        Silence: a ``hold_ready`` left on for days never reaches a count of
+        zero, so without a settle in between it would bank nothing and read
+        no battery at all -- see ``async_sweep``, which settles on a timer.
+
+        Never raises: the figure this feeds is never worth a lost clip.
+        """
+        try:
+            now = dt_util.now()
+            if self._hold_since is not None:
+                # max(): Home Assistant's local clock can step back, over a
+                # correction or an hour of daylight saving, and a stretch of
+                # negative length would hand back seconds already banked.
+                self._awake += max(0.0, (now - self._hold_since).total_seconds())
+            self._hold_since = now if self._holds else None
+            self._observe(now)
+        except Exception as exc:  # noqa: BLE001
+            _LOGGER.debug("VD1: could not account for the hold: %s", exc)
 
     # -- continuous ------------------------------------------------------------
 
