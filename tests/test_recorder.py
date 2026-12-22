@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
 from custom_components.imou_vd1_local import recorder as recorder_module
@@ -21,9 +22,12 @@ from custom_components.imou_vd1_local.const import (
     RETRY_AFTER,
 )
 from custom_components.imou_vd1_local.coordinator import STATE
-from custom_components.imou_vd1_local.recorder import VD1Recorder
+from custom_components.imou_vd1_local.recorder import MEDIA_SUBDIR, VD1Recorder
 from custom_components.imou_vd1_local.store import VD1Store
 from custom_components.imou_vd1_local.retention import clips
+
+# The clip folder is the device id slugified, never the device name.
+FOLDER = "dev1"
 
 
 class FakeOutput:
@@ -169,7 +173,7 @@ async def test_the_clip_is_named_from_home_assistants_local_clock(
     finally:
         dt_util.set_default_time_zone(previous)
     # UTC+14: already the 21st, and 13:30:05
-    assert path == made[1] / "imou_vd1_local" / "door_bell" / "2026-12-21" / "13-30-05.mp4"
+    assert path == made[1] / "imou_vd1_local" / FOLDER / "2026-12-21" / "13-30-05.mp4"
     assert path.read_bytes() == b"mp4"
 
 
@@ -233,7 +237,7 @@ async def test_a_write_failure_counts_a_miss_and_keeps_its_reason(
     assert status["missed"] == 1
     assert "disk full" in status["last_error"]
     assert status["last_error_at"]
-    assert clips(made[1] / "imou_vd1_local" / "door_bell") == []
+    assert clips(made[1] / "imou_vd1_local" / FOLDER) == []
     assert status["recording"] is False
 
 
@@ -309,7 +313,7 @@ async def test_the_sweep_runs_after_the_clip_is_closed(
 
     monkeypatch.setattr(recorder_module, "async_sweep", sweep)
     path = await rec.async_record(5)
-    assert seen["root"] == made[1] / "imou_vd1_local" / "door_bell"
+    assert seen["root"] == made[1] / "imou_vd1_local" / FOLDER
     assert seen["files"] == [f"{path.parent.name}/{path.name}"]
 
 
@@ -659,3 +663,128 @@ async def test_an_estimate_that_misbehaves_does_not_take_the_page_with_it(
     status = rec.status()
     assert status["battery_cost"] is None
     assert status["recording"] is False and status["missed"] == 0
+
+
+# -- à quoi le dossier des clips est accroché ---------------------------------
+
+
+def recorder_for(hass, store, entry_id, device_id, device_name):
+    """Un enregistreur sur son propre judas, avec son propre identifiant."""
+    runtime = SimpleNamespace(
+        stream=SimpleNamespace(async_prewarm=AsyncMock(return_value=True)),
+        stream_url="http://127.0.0.1/main",
+        assistant_url="http://127.0.0.1/assistant",
+        coordinator=SimpleNamespace(
+            device_id=device_id,
+            data=SimpleNamespace(device_name=device_name, sensors={}),
+        ),
+    )
+    return VD1Recorder(hass, runtime, store, entry_id)
+
+
+async def test_two_peepholes_named_alike_do_not_share_one_folder(made, hass):
+    rec, media = made
+    store = rec.store
+    # Both called the same thing in the Imou app, which is a name, not a key.
+    one = recorder_for(hass, store, "entry-one", "DEV-AAA", "Judas")
+    two = recorder_for(hass, store, "entry-two", "DEV-BBB", "Judas")
+    assert one.root() != two.root()
+    assert one.root().parent == two.root().parent == media / MEDIA_SUBDIR
+
+
+async def test_one_peepholes_pinned_clip_survives_the_others_sweep(made, hass):
+    rec, media = made
+    store = rec.store
+    one = recorder_for(hass, store, "entry-one", "DEV-AAA", "Judas")
+    two = recorder_for(hass, store, "entry-two", "DEV-BBB", "Judas")
+    old = "2020-01-01/08-00-00.mp4"
+    for owner in (one, two):
+        path = owner.root() / old
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"mp4")
+    # Two's clip is pinned; one's is not, and one knows nothing of two's mark.
+    await store.async_keep("entry-two", old, True)
+    assert store.kept("entry-one") == set()
+    await one.async_sweep()
+    assert not (one.root() / old).exists()  # old, unpinned, and swept
+    assert (two.root() / old).exists()  # the promise pinning makes
+
+
+async def test_renaming_the_peephole_does_not_orphan_its_clips(rec, runtime):
+    before = rec.root()
+    # The name is read afresh from the cloud at every reload.
+    runtime.coordinator.data = SimpleNamespace(
+        device_name="Judas rebaptisé", sensors={}
+    )
+    assert rec.root() == before
+
+
+async def test_a_peephole_with_no_name_yet_still_has_a_folder(rec, runtime):
+    runtime.coordinator.data = None
+    assert rec.root().name == FOLDER
+
+
+async def test_no_media_folder_is_said_in_words_not_in_a_stack_trace(rec, hass):
+    hass.config.media_dirs = {}
+    with pytest.raises(HomeAssistantError, match="media folder"):
+        rec.root()
+
+
+# -- ce que l'échec d'un enregistrement a le droit de répéter -----------------
+
+
+async def test_a_missed_recording_never_repeats_the_stream_address(
+    hass, rec, runtime, behaviour
+):
+    # The addresses carry the live view's access token, and the reason goes
+    # to the log and to anyone listening for the event.
+    events = []
+    hass.bus.async_listen(EVENT_RECORDING_FAILED, events.append)
+    behaviour.write_error = (
+        f"cannot open {runtime.stream_url} nor {runtime.assistant_url}"
+    )
+    assert await rec.async_record(5) is None
+    await hass.async_block_till_done()
+
+    said = [rec.status()["last_error"], events[0].data["reason"]]
+    for reason in said:
+        assert runtime.stream_url not in reason
+        assert runtime.assistant_url not in reason
+        assert reason.count("<stream>") == 2
+
+
+# -- l'enregistreur d'une entrée, et ce qu'il advient d'un rechargement -------
+
+
+async def test_the_recorder_of_an_entry_is_made_once_and_kept(hass, runtime, entry):
+    first = await recorder_module.async_recorder_for(hass, runtime, entry.entry_id)
+    again = await recorder_module.async_recorder_for(hass, runtime, entry.entry_id)
+    assert again is first
+
+
+async def test_a_recorder_left_over_from_a_reload_is_replaced_and_stopped(
+    hass, runtime, entry, behaviour
+):
+    stale = await recorder_module.async_recorder_for(hass, runtime, entry.entry_id)
+    await stale.async_start_continuous()
+    # A reload builds a new runtime around a pipeline the old recorder's
+    # continuous loop would go on recording from.
+    fresh_runtime = SimpleNamespace(**vars(runtime))
+    fresh = await recorder_module.async_recorder_for(
+        hass, fresh_runtime, entry.entry_id
+    )
+    assert fresh is not stale
+    assert stale._continuous is None
+    assert fresh._store is stale._store  # one store for the whole instance
+
+
+async def test_releasing_an_entry_stops_its_recorder_and_forgets_it(
+    hass, runtime, entry
+):
+    recorder = await recorder_module.async_recorder_for(hass, runtime, entry.entry_id)
+    await recorder.async_start_continuous()
+    await recorder_module.async_release_recorder(hass, entry.entry_id)
+    assert recorder._continuous is None
+    assert hass.data[recorder_module._DATA]["recorders"] == {}
+    # Releasing an entry nobody set up is not an error.
+    await recorder_module.async_release_recorder(hass, "never-heard-of-it")

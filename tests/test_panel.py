@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from homeassistant.helpers import entity_registry as er
 
 from custom_components.imou_vd1_local import panel as panel_module
 from custom_components.imou_vd1_local.const import DOMAIN
@@ -13,6 +14,9 @@ from custom_components.imou_vd1_local.panel import async_register_panel
 from custom_components.imou_vd1_local.recorder import MEDIA_SUBDIR
 
 CLIPS = ("2026-12-19/08-00-00.mp4", "2026-12-20/12-04-11.mp4")
+# The clip folder is the device id slugified, never the device name: a name
+# is not unique and does not stay put.
+FOLDER = "dev1"
 
 
 @pytest.fixture
@@ -32,7 +36,7 @@ async def media(hass, entry, tmp_path):
         ),
     )
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = runtime
-    root = tmp_path / MEDIA_SUBDIR / "door_bell"
+    root = tmp_path / MEDIA_SUBDIR / FOLDER
     for name in CLIPS:
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -56,7 +60,7 @@ async def test_clips_lists_newest_first_with_a_media_url(
     first = reply["result"][0]
     assert first["size"] == 7
     assert first["kept"] is False
-    assert first["url"] == f"/media/local/{MEDIA_SUBDIR}/door_bell/{CLIPS[1]}"
+    assert first["url"] == f"/media/local/{MEDIA_SUBDIR}/{FOLDER}/{CLIPS[1]}"
     assert first["when"].startswith("2026-12-20T12:04:11")
 
 
@@ -88,7 +92,7 @@ async def test_clips_delete_removes_the_file_and_its_mark(
     "name",
     [
         "../../secrets.yaml",
-        "../door_bell/2026-12-20/12-04-11.mp4",
+        "../dev1/2026-12-20/12-04-11.mp4",
         "/etc/passwd",
         "2026-12-20/../2026-12-19/08-00-00.mp4",
         "2026-12-20",
@@ -322,3 +326,89 @@ async def test_the_panel_is_registered_once_for_the_instance(hass):
     kwargs = register.call_args.kwargs
     assert kwargs["component_name"] == "custom"
     assert kwargs["require_admin"] is False
+
+
+async def test_a_retry_after_a_failed_registration_really_registers(hass):
+    # The static paths fail, so the setup fails, so Home Assistant tries
+    # again. A flag left standing would make the second attempt do nothing
+    # and leave the instance with no page and no panel.js, saying nothing.
+    hass.http = SimpleNamespace(
+        async_register_static_paths=AsyncMock(side_effect=OSError("no path for you"))
+    )
+    with patch.object(panel_module.frontend, "async_register_built_in_panel"):
+        with pytest.raises(OSError):
+            await async_register_panel(hass)
+    assert hass.data.get(panel_module.PANEL_REGISTERED) is False
+
+    hass.http = SimpleNamespace(async_register_static_paths=AsyncMock())
+    with patch.object(panel_module.frontend, "async_register_built_in_panel") as again:
+        await async_register_panel(hass)
+    assert again.call_count == 1
+
+
+async def test_a_disabled_camera_is_not_offered_as_one(
+    hass, hass_ws_client, entry, media
+):
+    registry = er.async_get(hass)
+    camera = registry.async_get_or_create(
+        "camera", DOMAIN, "judas", config_entry=entry, suggested_object_id="judas"
+    )
+    client = await hass_ws_client(hass)
+    reply = await call(client, "entries")
+    assert reply["result"][0]["camera"] == camera.entity_id
+
+    registry.async_update_entity(
+        camera.entity_id, disabled_by=er.RegistryEntryDisabler.USER
+    )
+    # It has no state at all now, so naming it would get past the page's
+    # "there is no camera" guard and hand the live view nothing to play.
+    assert hass.states.get(camera.entity_id) is None
+    reply = await call(client, "entries")
+    assert reply["result"][0]["camera"] is None
+
+
+async def test_no_media_folder_is_said_to_the_page_in_words(
+    hass, hass_ws_client, entry, media
+):
+    hass.config.media_dirs = {}
+    client = await hass_ws_client(hass)
+    asks = (
+        ("clips", {}),
+        ("clips/keep", {"name": CLIPS[0], "keep": True}),
+        ("clips/delete", {"name": CLIPS[0]}),
+    )
+    for command, payload in asks:
+        reply = await call(client, command, entry_id=entry.entry_id, **payload)
+        assert reply["success"] is False
+        # Not "Unknown error", which is what the page printed before and
+        # what the recording half of this code never said.
+        assert "media folder" in reply["error"]["message"]
+
+
+async def test_a_directory_wearing_a_clips_name_is_not_deleted(
+    hass, hass_ws_client, entry, media
+):
+    decoy = media / "2026-12-18" / "08-00-00.mp4"
+    decoy.mkdir(parents=True)
+    client = await hass_ws_client(hass)
+    reply = await call(
+        client, "clips/delete", entry_id=entry.entry_id, name="2026-12-18/08-00-00.mp4"
+    )
+    assert reply["error"]["code"] == "not_found"
+    assert decoy.is_dir()
+
+
+async def test_keeping_a_directory_wearing_a_clips_name_is_refused(
+    hass, hass_ws_client, entry, media
+):
+    decoy = media / "2026-12-18" / "08-00-00.mp4"
+    decoy.mkdir(parents=True)
+    client = await hass_ws_client(hass)
+    reply = await call(
+        client,
+        "clips/keep",
+        entry_id=entry.entry_id,
+        name="2026-12-18/08-00-00.mp4",
+        keep=True,
+    )
+    assert reply["error"]["code"] == "not_found"

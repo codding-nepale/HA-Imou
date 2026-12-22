@@ -100,6 +100,9 @@ class VD1Trigger:
         self._clips: set[asyncio.Task[None]] = set()
         self._warm: Any = None
         self._renew: CALLBACK_TYPE | None = None
+        # Whether the segment loop was last asked for. Only used to keep a
+        # tick silent when continuous recording is off and has never been on.
+        self._looping = False
         # Two holds starting at once would each open a stream and only one
         # would be remembered. The forgotten one goes on reading the pipeline
         # for ever, which is a peephole nobody can put back to sleep.
@@ -133,6 +136,14 @@ class VD1Trigger:
 
     @callback
     def _on_state(self, event: Event) -> None:
+        if self._entry_id not in self._hass.data.get(DOMAIN, {}):
+            # The entry is on its way down. Its runtime is dropped at the top
+            # of ``async_unload_entry``, and several awaits -- the HLS
+            # manager, the pipeline, the cloud session -- separate that from
+            # the unload callbacks that take this listener off the bus. A
+            # state change landing in between would start a clip on a
+            # recorder already released, against a pipeline being shut down.
+            return
         entity = event.data["entity_id"]
         old = event.data["old_state"]
         new = event.data["new_state"]
@@ -211,6 +222,15 @@ class VD1Trigger:
             _LOGGER.debug("VD1: the triggered recording did not run: %s", exc)
 
     async def _cut(self, settings: dict[str, Any]) -> None:
+        # "A recording this trigger asked for has not come back yet" -- which
+        # is not quite "a clip this trigger started". ``async_record`` joins
+        # a clip already running rather than opening a second session, so a
+        # three-hundred-second clip somebody started by hand is what serves
+        # the trigger's ask, and cutting is cutting that one. It is the same
+        # single recording either way: the peephole has one pipeline and one
+        # clip at a time. Stopping whoever is filming the person now at the
+        # door is what the exception was bought for, and it would be a
+        # stranger rule that said "unless you pressed record yourself".
         if not any(not clip.done() for clip in self._clips):
             return
         if settings["continuous"]:
@@ -224,10 +244,50 @@ class VD1Trigger:
     @callback
     def _on_recheck(self, _now) -> None:
         settings = self._store.settings(self._entry_id)
-        wanted = bool(settings["enabled"] and settings["hold_ready"])
-        if wanted == (self._warm is not None):
-            return  # the usual tick: nothing changed, so nothing is woken
-        self._hass.async_create_task(self.async_hold_ready(wanted))
+        enabled = bool(settings["enabled"])
+        hold = enabled and bool(settings["hold_ready"])
+        if hold != (self._warm is not None):
+            # The usual tick finds nothing changed, and wakes nothing.
+            self._hass.async_create_task(self.async_hold_ready(hold))
+        looping = enabled and bool(settings["continuous"])
+        if looping or self._looping:
+            # Asked again on every tick while it is wanted, not only where
+            # the setting moves. The ``stop_record`` action ends what is
+            # recording now, and with it the loop; a switch left on while
+            # nothing records is a switch that lies, which is the whole
+            # complaint this wiring answers. The setting is the standing
+            # instruction, so the action trims the file in hand and the next
+            # segment opens within a tick. Asking again costs one ``if``
+            # inside the recorder.
+            self._hass.async_create_task(self.async_continuous(looping))
+
+    # -- recording without waiting to be triggered -----------------------------
+
+    async def async_continuous(self, on: bool) -> None:
+        """Run the segment loop, or stop it. Idempotent, both ways.
+
+        The recorder's own pair already is: a start finds the loop running
+        and does nothing, a stop finds none and returns at once. So there is
+        nothing to hold here but a note of what was last asked, and that note
+        only decides whether the tick has to speak at all.
+
+        **No hold of its own is counted, and that is deliberate.** Every
+        segment is a clip, and a clip pays its own battery bill from inside
+        ``recorder._write``; the recorder's counter settles at every change,
+        so a ``hold_ready`` over the top of this is not charged twice either.
+        What is left out is the second or two between one segment closing and
+        the next opening -- under half a percent of an hour, and left out in
+        the direction that reads a shade *dear*, which is the safe way to be
+        wrong on a screen about battery. A pair wrapped around a loop that
+        has no end would buy back that fraction at the price of the one
+        failure the counter cannot defend against: a beginning whose end goes
+        missing, which banks hours nobody recorded and reads *cheap*.
+        """
+        self._looping = on
+        if on:
+            await self._recorder.async_start_continuous()
+        else:
+            await self._recorder.async_stop_continuous()
 
     # -- holding the peephole ready --------------------------------------------
 
@@ -453,7 +513,11 @@ class VD1Trigger:
         Through ``async_hold_ready`` rather than straight to the teardown, so
         a hold still starting is waited for and then let go of, instead of
         being started again behind the unload's back.
+
+        The loop goes first: it is the thing that would otherwise open the
+        next segment on a pipeline the line below has just let go of.
         """
+        await self.async_continuous(False)
         await self.async_hold_ready(False)
 
 

@@ -64,31 +64,41 @@ async def async_register_panel(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_clips_keep)
     websocket_api.async_register_command(hass, ws_clips_delete)
     websocket_api.async_register_command(hass, ws_status)
-    await hass.http.async_register_static_paths(
-        [
-            StaticPathConfig(
-                PANEL_MODULE_PATH,
-                str(Path(__file__).parent / "frontend" / "panel.js"),
-                cache_headers=False,
-            )
-        ]
-    )
-    frontend.async_register_built_in_panel(
-        hass,
-        component_name="custom",
-        sidebar_title="Imou",
-        sidebar_icon="mdi:cctv",
-        frontend_url_path=PANEL_URL_PATH,
-        config={
-            "_panel_custom": {
-                "name": "imou-vd1-panel",
-                "module_url": f"{PANEL_MODULE_PATH}?v={PANEL_VERSION}",
-                "embed_iframe": False,
-                "trust_external": False,
-            }
-        },
-        require_admin=False,
-    )
+    # The flag goes up before the first await and comes back down if any of
+    # this fails. Up first, because a second entry setting up at the same
+    # moment would otherwise register the panel twice and Home Assistant
+    # refuses that outright. Down on failure, because the setup fails with
+    # it and Home Assistant retries: a flag left standing would make the
+    # retry succeed with no page, no panel.js and nothing said.
+    try:
+        await hass.http.async_register_static_paths(
+            [
+                StaticPathConfig(
+                    PANEL_MODULE_PATH,
+                    str(Path(__file__).parent / "frontend" / "panel.js"),
+                    cache_headers=False,
+                )
+            ]
+        )
+        frontend.async_register_built_in_panel(
+            hass,
+            component_name="custom",
+            sidebar_title="Imou",
+            sidebar_icon="mdi:cctv",
+            frontend_url_path=PANEL_URL_PATH,
+            config={
+                "_panel_custom": {
+                    "name": "imou-vd1-panel",
+                    "module_url": f"{PANEL_MODULE_PATH}?v={PANEL_VERSION}",
+                    "embed_iframe": False,
+                    "trust_external": False,
+                }
+            },
+            require_admin=False,
+        )
+    except Exception:
+        hass.data[PANEL_REGISTERED] = False
+        raise
 
 
 # -- last motion ---------------------------------------------------------------
@@ -192,7 +202,10 @@ def _invalid(settings: dict[str, Any]) -> str | None:
 
 def _camera_of(hass: HomeAssistant, entry_id: str) -> str | None:
     for entity in er.async_entries_for_config_entry(er.async_get(hass), entry_id):
-        if entity.domain == "camera":
+        # A disabled entity has no state at all, so naming it here would get
+        # past the page's "there is no camera" guard and hand the live view
+        # nothing to play.
+        if entity.domain == "camera" and entity.disabled_by is None:
             return entity.entity_id
     return None
 

@@ -17,8 +17,14 @@ record:
       domain: camera
   fields:
     duration:
+      # No default here: leaving this out does not record for thirty seconds,
+      # it records for the clip length set on the Imou page, whatever that is.
+      # A default in this file is only a prefill for the editor, so it would
+      # say thirty to anyone who had changed the setting.
+      description: >-
+        How long to record, in seconds. Leave it out to use the clip length
+        set on the Imou page.
       required: false
-      default: 30
       selector:
         number:
           min: 1

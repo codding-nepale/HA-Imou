@@ -8,10 +8,15 @@ from zoneinfo import ZoneInfo
 import pytest
 from homeassistant.util import dt as dt_util
 
+from custom_components.imou_vd1_local.recorder import MAX_CLIP_SECONDS
 from custom_components.imou_vd1_local.retention import (
+    ORPHAN_AFTER,
+    TEMPORARY_SUFFIX,
+    Clip,
     async_sweep,
     clips,
     doomed,
+    orphans,
 )
 
 NOW = datetime(2026, 12, 20, 12, 0, 0, tzinfo=dt_util.UTC)
@@ -215,3 +220,84 @@ async def test_sweep_never_follows_a_day_symlink_out_of_the_root(hass, tmp_path)
     assert clips(root) == []
     assert await async_sweep(hass, root, set(), 14, 5) == 0
     assert victim.read_bytes() == b"precious"
+
+
+# -- les restes d'un clip jamais terminé ---------------------------------------
+
+
+def half_written(root: Path, when: datetime, size: int = 10) -> Path:
+    """Le fichier qu'un clip en cours d'écriture laisse derrière lui.
+
+    The suffix is written out rather than taken from the module: a helper
+    that renames itself along with the constant would let every test below
+    pass while the sweep looked for something else entirely.
+    """
+    path = root / f"{when:%Y-%m-%d}" / f"{when:%H-%M-%S}.mp4.tmp"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("wb") as handle:
+        handle.truncate(size)
+    return path
+
+
+def test_a_leftover_is_neither_a_clip_nor_counted(tmp_path):
+    # This is the whole danger: five gigabytes that nothing lists, nothing
+    # counts towards either bound, and nothing would ever delete.
+    left = half_written(tmp_path, NOW - timedelta(days=2), 5 * GB)
+    assert clips(tmp_path) == []
+    assert left.exists()
+
+
+async def test_a_leftover_older_than_any_clip_could_be_is_swept(hass, tmp_path):
+    left = half_written(tmp_path, dt_util.now() - timedelta(hours=1, minutes=1))
+    assert await async_sweep(hass, tmp_path, set(), 14, 5) == 1
+    assert not left.exists()
+
+
+async def test_the_clip_being_written_right_now_is_left_alone(hass, tmp_path):
+    # Younger than the longest a clip may run, so it may still be one in
+    # flight -- and deleting the file a recording is writing to is worse
+    # than keeping a leftover an hour longer.
+    live = half_written(tmp_path, dt_util.now() - timedelta(minutes=1))
+    assert await async_sweep(hass, tmp_path, set(), 14, 5) == 0
+    assert live.exists()
+
+
+async def test_a_leftover_is_swept_whatever_the_bounds_say(hass, tmp_path):
+    # No age and no size can reach a file that nothing counts, so the bounds
+    # are not what decides it: a half-written clip is nobody's.
+    left = half_written(tmp_path, dt_util.now() - timedelta(hours=2))
+    assert await async_sweep(hass, tmp_path, set(), 36500, 1_000_000) == 1
+    assert not left.exists()
+
+
+def test_a_leftover_that_carries_no_date_is_not_touched(tmp_path):
+    # Not ours to judge: the name says nothing about when it was written.
+    path = tmp_path / "2026-12-20" / "whenever.mp4.tmp"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"?")
+    assert orphans(tmp_path, dt_util.now()) == []
+
+
+def test_the_leftover_bound_is_the_longest_a_clip_may_run():
+    # Written out in retention.py rather than imported, because recorder.py
+    # imports this module; the two may not drift apart.
+    assert ORPHAN_AFTER.total_seconds() == MAX_CLIP_SECONDS == 3600
+
+
+def test_a_leftover_is_recognised_by_the_whole_of_its_suffix():
+    # Not ".tmp": the date is read back out of what is left when the suffix
+    # comes off, so half a suffix leaves ".mp4" stuck to the time and every
+    # leftover stops being recognised as one.
+    assert TEMPORARY_SUFFIX == ".mp4.tmp"
+
+
+def test_the_size_bound_is_counted_in_binary_gigabytes():
+    # 1000-based gigabytes would make the limit 7% smaller and delete clips
+    # the user was promised room for.
+    when = NOW - timedelta(hours=1)
+    found = [
+        Clip("2026-12-20/11-00-00.mp4", Path("a"), when, GB),
+        Clip("2026-12-20/11-30-00.mp4", Path("b"), when + timedelta(minutes=30), 1),
+    ]
+    assert doomed(found, set(), 14, 1, NOW) == [found[0]]
+    assert doomed(found[:1], set(), 14, 1, NOW) == []

@@ -74,6 +74,17 @@
     { name: "ha-select", redo: "picker" },
   ];
   const DEFAULT_CLIP_SECONDS = 30;
+  // What the integration will accept, so the form offers it rather than
+  // letting a number be typed, saved and only then refused. The one place
+  // these really live is `_BOUNDS` in panel.py -- whose seconds are
+  // recorder.py's MAX_CLIP_SECONDS -- and they have to be changed there
+  // first; this is a copy that must follow, not a second opinion.
+  const BOUNDS = {
+    clip_seconds: [1, 3600],
+    segment_seconds: [1, 3600],
+    keep_days: [1, 36500],
+    keep_gigabytes: [1, 1000000],
+  };
   // A clip is served from /media, which is behind Home Assistant's own
   // authentication: a <video> or a download carries no token, so the path is
   // signed first. An hour outlives both a playback and a download.
@@ -621,27 +632,34 @@
   // the states that entity really has.
   function settingsSchema(panel) {
     const { t } = panel;
-    const seconds = { min: 1, step: 1, mode: "box", unit_of_measurement: t("unit_seconds") };
+    // Both ends of what the integration takes, handed to the field itself:
+    // the bound is then part of the control the user is looking at, instead
+    // of something they find out by being refused. `box` keeps it a typed
+    // number -- a slider over 36500 days would be useless.
+    const number = (name, unit) => ({
+      name,
+      selector: {
+        number: {
+          min: BOUNDS[name][0],
+          max: BOUNDS[name][1],
+          step: 1,
+          mode: "box",
+          unit_of_measurement: unit,
+        },
+      },
+    });
     return [
       { name: "enabled", selector: { boolean: {} } },
       { name: "trigger_entity", selector: { entity: {} } },
       { name: "trigger_to", selector: { state: {} }, context: { filter_entity: "trigger_entity" } },
       { name: "skip_entity", selector: { entity: {} } },
       { name: "skip_when", selector: { state: {} }, context: { filter_entity: "skip_entity" } },
-      { name: "clip_seconds", selector: { number: seconds } },
+      number("clip_seconds", t("unit_seconds")),
       { name: "continuous", selector: { boolean: {} } },
-      { name: "segment_seconds", selector: { number: seconds } },
+      number("segment_seconds", t("unit_seconds")),
       { name: "hold_ready", selector: { boolean: {} } },
-      {
-        name: "keep_days",
-        selector: { number: { min: 1, step: 1, mode: "box", unit_of_measurement: t("unit_days") } },
-      },
-      {
-        name: "keep_gigabytes",
-        selector: {
-          number: { min: 1, step: 1, mode: "box", unit_of_measurement: t("unit_gigabytes") },
-        },
-      },
+      number("keep_days", t("unit_days")),
+      number("keep_gigabytes", t("unit_gigabytes")),
     ];
   }
 

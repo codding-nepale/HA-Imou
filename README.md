@@ -170,7 +170,9 @@ What you can choose there:
 Two actions do the same work from your own automations, on the camera
 entity: `imou_vd1_local.record` (with a `duration`) and
 `imou_vd1_local.stop_record`. The page and the actions share one engine —
-neither is a second code path.
+neither is a second code path. With continuous recording on, `stop_record`
+ends the file being written and the next segment opens within a few seconds:
+the switch is the standing instruction, so turn it off to stop for good.
 
 ### Where the files go
 

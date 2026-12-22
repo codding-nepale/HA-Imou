@@ -120,6 +120,10 @@ class FakeRecorder:
         self.holds = 0
         self.began = 0
         self.ended = 0
+        # The segment loop: whether it runs, and how often it was asked.
+        self.looping = False
+        self.starts = 0
+        self.halts = 0
 
     async def async_record(self, seconds: int | None = None):
         self.records.append(seconds)
@@ -129,9 +133,20 @@ class FakeRecorder:
         return "a clip"
 
     async def async_stop(self) -> bool:
+        # Comme le vrai : il arrête la boucle avant le clip en cours.
         self.stops += 1
+        await self.async_stop_continuous()
         self.finish.set()
         return True
+
+    async def async_start_continuous(self) -> None:
+        # Idempotent, like the real one: a loop already running is left be.
+        self.starts += 1
+        self.looping = True
+
+    async def async_stop_continuous(self) -> None:
+        self.halts += 1
+        self.looping = False
 
     def hold_began(self) -> None:
         self.holds += 1
@@ -457,6 +472,130 @@ async def test_changing_the_trigger_entity_moves_the_listener(hass, made, entry)
     assert len(recorder.records) == 1  # l'ancienne entité ne dit plus rien
     await arrive(hass, OTHER, "on")
     assert len(recorder.records) == 2
+
+
+# -- enregistrer sans attendre d'être déclenché --------------------------------
+
+
+async def test_continuous_recording_follows_its_switch(
+    hass, made, entry, freezer
+):
+    # L'interrupteur portait son avertissement de batterie, le README sa
+    # section, le magasin sa valeur -- et rien ne démarrait la boucle.
+    recorder, store = made.recorder, made.store
+    freezer.move_to("2026-12-22 08:00:00+00:00")
+    made.listen()
+    assert recorder.looping is False
+    await chosen(store, entry, continuous=True)
+    freezer.tick(11)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert recorder.looping is True
+    await store.async_set(entry.entry_id, {"continuous": False})
+    freezer.tick(11)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert recorder.looping is False
+
+
+async def test_nothing_loops_while_disabled(hass, made, entry, freezer):
+    recorder, store = made.recorder, made.store
+    freezer.move_to("2026-12-22 08:00:00+00:00")
+    await store.async_set(
+        entry.entry_id, {"enabled": False, "continuous": True}
+    )
+    made.listen()
+    freezer.tick(11)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert recorder.looping is False
+    assert recorder.starts == 0
+
+
+async def test_switching_off_the_whole_thing_stops_the_loop(
+    hass, made, entry, freezer
+):
+    recorder, store = made.recorder, made.store
+    freezer.move_to("2026-12-22 08:00:00+00:00")
+    await chosen(store, entry, continuous=True)
+    made.listen()
+    freezer.tick(11)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert recorder.looping is True
+    await store.async_set(entry.entry_id, {"enabled": False})
+    freezer.tick(11)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert recorder.looping is False
+
+
+async def test_a_loop_stopped_from_elsewhere_is_started_again(
+    hass, made, entry, freezer
+):
+    # `stop_record` arrête ce qui enregistre, boucle comprise. Un
+    # interrupteur resté allumé pendant que rien n'enregistre est un
+    # interrupteur qui ment : le réglage est la consigne permanente.
+    recorder, store = made.recorder, made.store
+    freezer.move_to("2026-12-22 08:00:00+00:00")
+    await chosen(store, entry, continuous=True)
+    made.listen()
+    freezer.tick(11)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert recorder.looping is True
+    await recorder.async_stop()  # ce que fait l'action stop_record
+    assert recorder.looping is False
+    freezer.tick(11)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert recorder.looping is True
+
+
+async def test_a_quiet_tick_asks_nothing_of_the_loop(hass, made, entry, freezer):
+    recorder, store = made.recorder, made.store
+    freezer.move_to("2026-12-22 08:00:00+00:00")
+    await chosen(store, entry)  # continu éteint, et jamais allumé
+    made.listen()
+    for _ in range(3):
+        freezer.tick(11)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    assert (recorder.starts, recorder.halts) == (0, 0)
+
+
+async def test_continuous_and_hold_ready_live_side_by_side(
+    hass, made, entry, warm, freezer
+):
+    recorder, store = made.recorder, made.store
+    freezer.move_to("2026-12-22 08:00:00+00:00")
+    await chosen(store, entry, continuous=True, hold_ready=True)
+    made.listen()
+    freezer.tick(11)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert recorder.looping is True
+    assert len(warm) == 1
+    # Un seul maintien compté : les segments paient le leur depuis
+    # l'enregistreur, et la boucle n'en ouvre pas un second.
+    assert (recorder.began, recorder.ended, recorder.holds) == (1, 0, 1)
+
+
+async def test_releasing_stops_the_loop_before_letting_the_pipeline_go(
+    hass, made, entry, warm, freezer
+):
+    trigger, recorder, store = made.trigger, made.recorder, made.store
+    freezer.move_to("2026-12-22 08:00:00+00:00")
+    await chosen(store, entry, continuous=True, hold_ready=True)
+    made.listen()
+    freezer.tick(11)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert recorder.looping is True
+    await trigger.async_release()
+    assert recorder.looping is False
+    assert warm[0].stopped == 1
+    assert recorder.holds == 0
 
 
 # -- tenir prêt ----------------------------------------------------------------

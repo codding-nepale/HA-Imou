@@ -27,6 +27,7 @@ from homeassistant.components.stream.const import (
     RECORDER_PROVIDER,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
@@ -292,11 +293,25 @@ class VD1Recorder:
     def _root(self) -> Path:
         media = self._hass.config.media_dirs.get("local")
         if not media:
-            raise RuntimeError("no media folder is configured")
-        data = self._runtime.coordinator.data
-        name = data.device_name if data else None
-        slug = slugify(name or "") or slugify(self._runtime.coordinator.device_id)
-        return Path(media) / MEDIA_SUBDIR / slug
+            # A Home Assistant error, not a bare one: the three websocket
+            # commands that ask for this folder have no handler of their own,
+            # and anything else reaches the page as "Unknown error" with a
+            # stack trace in the log -- while the recording path, through
+            # ``_miss``, says what is actually wrong.
+            raise HomeAssistantError("no media folder is configured")
+        # Keyed on the device id, never on the name. A name is typed into the
+        # Imou app: it is neither unique nor fixed. Two peepholes called the
+        # same thing would share one folder, and then one entry's sweep --
+        # which knows only its own keep-marks -- would delete clips the other
+        # had pinned, which is the one thing pinning promises. A rename would
+        # be worse still: at the next reload the whole library would be
+        # orphaned, invisible to the page and outside both retention bounds,
+        # on a disk whose filling takes Home Assistant down with it. Nothing
+        # here needs to read well -- the page shows the entry's own title.
+        device_id = self._runtime.coordinator.device_id
+        return Path(media) / MEDIA_SUBDIR / (
+            slugify(device_id) or slugify(self._entry_id)
+        )
 
     def _open_stream(self, url: str):
         from homeassistant.components.camera.prefs import DynamicStreamSettings
