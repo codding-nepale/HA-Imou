@@ -185,7 +185,7 @@ def _pad(
         raise ValueError(f"unknown pad mode: {mode!r}")
     # ONNX writes every axis's beginning, then every axis's end; numpy wants
     # them in pairs.
-    widths = np.asarray(pads).reshape(2, x.ndim).T
+    widths = np.asarray(pads, dtype=np.int64).reshape(2, x.ndim).T
     if mode == "constant":
         fill = 0 if value is None else np.asarray(value).item()
         return np.pad(x, widths, constant_values=fill)

@@ -57,16 +57,17 @@ def test_softmax_is_taken_on_the_named_axis_and_is_stable():
 
 
 def test_softmax_along_the_first_axis_shares_out_each_column():
-    # Columns are (0, ln 3) and (ln 3, 0).
-    x = _f32([[0.0, 1.0986123], [1.0986123, 0.0]])
+    # Both columns are (0, ln 3) and each row is level, so any other axis
+    # would answer in halves.
+    x = _f32([[0.0, 0.0], [1.0986123, 1.0986123]])
     out = OPS["Softmax"](x, attrs={"axis": 0})
-    assert_allclose(out, [[0.25, 0.75], [0.75, 0.25]], rtol=1e-6)
+    assert_allclose(out, [[0.25, 0.25], [0.75, 0.75]], rtol=1e-6)
 
 
 def test_softmax_without_an_axis_takes_the_last_one():
-    x = _f32([[[0.0, 1.0986123]], [[1.0986123, 0.0]]])  # 2x1x2
+    x = _f32([[[0.0, 1.0986123]], [[0.0, 1.0986123]]])  # 2x1x2
     out = OPS["Softmax"](x, attrs={})
-    assert_allclose(out, [[[0.25, 0.75]], [[0.75, 0.25]]], rtol=1e-6)
+    assert_allclose(out, [[[0.25, 0.75]], [[0.25, 0.75]]], rtol=1e-6)
 
 
 @pytest.mark.parametrize(
@@ -92,6 +93,11 @@ def test_concat_joins_any_number_of_inputs_along_its_axis():
         attrs={"axis": 1},
     )
     assert_array_equal(out, [[1.0, 3.0, 5.0], [2.0, 4.0, 6.0]])
+
+
+def test_concat_on_the_first_axis_stacks_the_rows():
+    out = OPS["Concat"](_f32([[1.0, 2.0]]), _f32([[3.0, 4.0]]), attrs={"axis": 0})
+    assert_array_equal(out, [[1.0, 2.0], [3.0, 4.0]])
 
 
 def test_reshape_reads_a_minus_one_as_the_remainder():
@@ -198,6 +204,12 @@ def test_pad_fills_with_the_value_it_is_given():
 def test_pad_can_repeat_or_mirror_the_border(mode, expected):
     out = OPS["Pad"](_f32([1.0, 2.0, 3.0]), _ints(2, 0), attrs={"mode": mode})
     assert_array_equal(out, expected)
+
+
+def test_pad_takes_widths_that_an_earlier_node_computed():
+    # Whatever a node makes is single precision, the widths included.
+    out = OPS["Pad"](_f32([1.0]), _f32([1.0, 2.0]), attrs={})
+    assert_array_equal(out, [0.0, 1.0, 0.0, 0.0])
 
 
 def test_pad_refuses_a_mode_it_does_not_know():
