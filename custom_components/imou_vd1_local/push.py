@@ -40,6 +40,7 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 SIGNAL_MOTION = f"{DOMAIN}_motion"
+SIGNAL_MOTION_CLEAR = f"{DOMAIN}_motion_clear"
 
 # Ce que la signature ne couvre pas, il faut le couvrir autrement. Elle
 # porte sur l'heure, le nonce et le secret, pas sur le contenu : une
@@ -50,7 +51,34 @@ PUSH_WINDOW = 900.0
 NONCES_KEPT = 4096
 _seen: dict[str, float] = {}
 
-MOTION_TYPES = {"131330", "218103808", "motion", "humanDetect", "217"}
+# Imou words the same event three ways, and a peephole uses the one least
+# likely to be guessed. The capability wording is dotted and self-evident
+# (``detection.pir.detected``); the older wording is not, and two of its
+# names -- the two a battery peephole actually has to offer -- carry
+# neither "motion" nor "detect", so no amount of matching on substrings
+# would have caught them. They are listed because they were read off
+# Imou's own legacy message-type table, not guessed.
+MOTION_TYPES = {
+    "131330",
+    "218103808",
+    "217",
+    "motion",
+    "humanDetect",
+    # Legacy wording, from Imou's message-type table.
+    "videoMotion",  # motion detection
+    "mobileDetect",  # motion + PIR
+    "alarmPIR",  # PIR alone -- what a sleeping peephole sends
+    "human",  # human detection
+    "crossLineDetection",
+    "crossRegionDetection",
+    "hoveringAlarm",
+}
+
+# A capability event says what happened at its end: ``detection.pir.detected``
+# against ``detection.pir.cleared``. Both carry "detect", so the match below
+# would otherwise read the end of a presence as the start of one -- and on a
+# peephole a "cleared" arrives for every "detected".
+CLEARED = ".cleared"
 
 # The callback is registered with callbackFlag="alarm,deviceStatus", so the
 # cloud already pushes status changes as they happen — no polling, no call
@@ -268,7 +296,11 @@ def _dispatch(
         return
 
     low = msg_type.lower()
-    if msg_type in MOTION_TYPES or "motion" in low or "detect" in low:
+    if low.endswith(CLEARED):
+        # Said plainly rather than waited out: the device knows when the
+        # doorway emptied and we do not.
+        async_dispatcher_send(hass, _signal(SIGNAL_MOTION_CLEAR, device_id), payload)
+    elif msg_type in MOTION_TYPES or "motion" in low or "detect" in low:
         async_dispatcher_send(hass, _signal(SIGNAL_MOTION, device_id), payload)
     else:
         # Keys only, never values: a push may carry URLs or tokens.

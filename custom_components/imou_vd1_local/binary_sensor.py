@@ -17,9 +17,12 @@ from homeassistant.helpers.event import async_call_later
 from . import VD1Runtime
 from .const import DOMAIN
 from .entity import VD1Entity
-from .push import SIGNAL_MOTION, _signal
+from .push import SIGNAL_MOTION, SIGNAL_MOTION_CLEAR, _signal
 
 _LOGGER = logging.getLogger(__name__)
+# Only ever a fallback. A capability device says when the doorway emptied
+# and that word is taken as soon as it arrives; this stands in for the
+# older wording, which announces a presence and never its end.
 MOTION_CLEAR_SECONDS = 20
 
 
@@ -51,6 +54,13 @@ class VD1Motion(VD1Entity, BinarySensorEntity):
                 self._on_motion,
             )
         )
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                _signal(SIGNAL_MOTION_CLEAR, self.coordinator.device_id),
+                self._on_clear,
+            )
+        )
 
     @callback
     def _on_motion(self, payload: dict) -> None:
@@ -61,6 +71,14 @@ class VD1Motion(VD1Entity, BinarySensorEntity):
         self._cancel_clear = async_call_later(
             self.hass, MOTION_CLEAR_SECONDS, self._clear
         )
+
+    @callback
+    def _on_clear(self, payload: dict) -> None:
+        """The device said the doorway emptied. Believe it, and drop the
+        fallback timer that was only ever a guess at this moment."""
+        if self._cancel_clear:
+            self._cancel_clear()
+        self._clear(None)
 
     @callback
     def _clear(self, _now) -> None:

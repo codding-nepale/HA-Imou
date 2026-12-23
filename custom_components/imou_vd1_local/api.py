@@ -170,33 +170,40 @@ class ImouCloud:
     async def async_set_message_callback(self, url: str) -> str:
         """Subscribe to the device's events; return the shape accepted.
 
-        What the cloud objects to was narrowed down by asking, in order,
-        every plausible wording and then the one request that cannot be
-        worded wrong. Turning the subscription *off* needs neither address
-        nor flags, and it was accepted — so this application may speak to
-        this endpoint. Turning it *on* was refused for the address below,
-        for the same address with its port spelled out, for four spellings
-        of the flags, and for a reserved address twenty characters long
-        that the whole internet can reach. Always "invalid parameter", and
-        always inside a tenth of a second, far too soon for anyone to have
-        tried reaching us.
+        ``basePush`` is the whole reason nothing used to arrive. It says
+        whether the messages of devices bound to the *consumer* Imou Life
+        account -- which is how a peephole someone owns is bound -- reach
+        this application at all, and the platform's default is "2",
+        meaning they do not. The subscription was therefore accepted, read
+        back as on, and delivered nothing: a silence indistinguishable
+        from a device that never detects anything. It is sent as "1" here,
+        the only value that asks for those devices' messages.
 
-        So it is not the address, nor its length, nor its host, nor the
-        flags: it is being allowed to turn it on at all. That is a setting
-        on the Imou developer console, not anything this code can word
-        differently. Two shapes are still offered, so that the day it is
-        granted, events start arriving without another release.
+        ``callbackFlag`` must carry ``capabilityEvent`` for a device that
+        speaks in capabilities, which this one does. ``alarm`` is asked
+        for as well, because the older alarm wording is what some
+        firmwares still send; an account whose console has it unticked
+        refuses the pair, so plainer shapes are tried in turn behind it.
         """
         last: Exception | None = None
-        # The console offers exactly two tick-boxes, Device Capability
-        # Messages and Device Status Messages, and the pair below is what
-        # they spell. "alarm" is offered nowhere, so it is tried second and
-        # only in case an older account still answers to it.
-        for flags in ("capabilityEvent,deviceStatus", "alarm,deviceStatus"):
+        # Widest first. Each later shape drops what an account may not have
+        # been granted, so one of them fits every console.
+        for flags in (
+            "capabilityEvent,deviceStatus,alarm",
+            "capabilityEvent,deviceStatus",
+            "alarm,deviceStatus",
+        ):
             try:
                 await self._client.async_request_api(
                     API_MESSAGE_CALLBACK_SET,
-                    {"status": "on", "callbackUrl": url, "callbackFlag": flags},
+                    {
+                        "status": "on",
+                        "callbackUrl": url,
+                        "callbackFlag": flags,
+                        # Without this the cloud keeps the messages of
+                        # app-bound devices to itself, and says nothing.
+                        "basePush": "1",
+                    },
                 )
             except Exception as exc:  # noqa: BLE001
                 _LOGGER.debug("VD1: callback flags %r refused: %s", flags, exc)
@@ -204,14 +211,14 @@ class ImouCloud:
                 continue
             return f"flags {flags}"
         raise ImouApiError(
-            f"{last} — and the cloud refuses to turn message push on whatever "
-            f"address it is offered, a reserved one included, while turning it "
-            f"off is accepted. So this is not about the address: no message "
-            f"type is subscribed for this application. On the Imou developer "
-            f"console (open.imoulife.com for everywhere outside China), under "
-            f"Message Push Service, tick both Device Capability Messages and "
+            f"{last} — the cloud refused every shape of the subscription, the "
+            f"plainest included. The address is not the question: turning the "
+            f"subscription off is accepted, so this application may speak to "
+            f"the endpoint. What is left is what the account has been granted. "
+            f"On the Imou developer console (open.imoulife.com outside China), "
+            f"under Message Push Service, tick Device Capability Messages and "
             f"Device Status Messages and save — the page says changes take "
-            f"five minutes — then restart Home Assistant"
+            f"five minutes — then reload the integration"
         )
 
     async def async_describe_message_callback(self) -> str:
