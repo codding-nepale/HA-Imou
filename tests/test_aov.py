@@ -804,7 +804,7 @@ async def test_a_peephole_that_only_takes_watching_says_so_before_trying(later):
     with pytest.raises(HomeAssistantError) as refusal:
         await switch.async_turn_off()
     said = str(refusal.value)
-    assert "no setting here but always-on video" in said
+    assert "cannot be taken out of always-on video" in said
     # And it must not offer a way back that this device does not have: the
     # refusal underneath says "choose a mode once and this switch can
     # return to it", which on a peephole that takes only always-on video
@@ -975,55 +975,9 @@ def persuadable(cloud, store, threshold=range(0, 101)):
     )
 
 
-async def test_the_threshold_is_put_above_the_charge(later):
-    """The whole reason the saving setting did nothing on its own.
-
-    `autoSave` says the peephole *may* fall back into saving; the
-    threshold is the battery level at which it does. The threshold sat
-    below the charge, so the condition it waits for was never met.
-    """
-    cloud, store = FakeCloud(mode=POWER_MODE_AOV), FakeStore(remembered=None)
-    switch = persuadable(cloud, store)
-    await switch.async_turn_off()
-    assert cloud.props == [(PROP_POWER_THRESHOLD, BATTERY), (PROP_POWER_AUTOSAVE, 1)]
 
 
-async def test_the_gentlest_threshold_that_works_is_the_one_chosen(later):
-    """It is the owner's setting being moved, not ours: no higher than
-    it has to go."""
-    cloud, store = FakeCloud(mode=POWER_MODE_AOV), FakeStore(remembered=None)
-    switch = persuadable(cloud, store, threshold={10, 50, 70, 90, 100})
-    await switch.async_turn_off()
-    assert cloud.props[0] == (PROP_POWER_THRESHOLD, 70)
 
-
-async def test_a_device_whose_thresholds_all_sit_below_gets_the_highest(later):
-    cloud, store = FakeCloud(mode=POWER_MODE_AOV), FakeStore(remembered=None)
-    switch = persuadable(cloud, store, threshold={10, 20, 30})
-    await switch.async_turn_off()
-    assert cloud.props[0] == (PROP_POWER_THRESHOLD, 30)
-
-
-async def test_the_threshold_goes_first_and_then_the_permission(later):
-    """Order matters: permission to save while the threshold is still
-    below the charge is permission to do nothing."""
-    cloud, store = FakeCloud(mode=POWER_MODE_AOV), FakeStore(remembered=None)
-    switch = persuadable(cloud, store)
-    await switch.async_turn_off()
-    assert [name for name, _ in cloud.props] == [
-        PROP_POWER_THRESHOLD,
-        PROP_POWER_AUTOSAVE,
-    ]
-
-
-async def test_what_was_there_first_is_written_down(later):
-    """So that turning always-on video back on gives the owner their own
-    settings back, instead of leaving ours behind for good."""
-    cloud, store = FakeCloud(mode=POWER_MODE_AOV), FakeStore(remembered=None)
-    cloud.values = {PROP_POWER_THRESHOLD: 20, PROP_POWER_AUTOSAVE: 0}
-    switch = persuadable(cloud, store)
-    await switch.async_turn_off()
-    assert store.levers == {PROP_POWER_THRESHOLD: 20, PROP_POWER_AUTOSAVE: 0}
 
 
 async def test_turning_it_back_on_puts_the_owners_settings_back_first(later):
@@ -1038,6 +992,43 @@ async def test_turning_it_back_on_puts_the_owners_settings_back_first(later):
     assert cloud.sets == [POWER_MODE_AOV]
     # And nothing is left to put back a second time.
     assert store.levers == {}
+
+
+async def test_turning_it_on_with_nothing_remembered_writes_nothing_back(later):
+    """The rescue is for the one release that moved those settings. On a
+    device that never ran it there is nothing to put back, and nothing is
+    written -- not to the peephole, and not to the store either."""
+    cloud, store = FakeCloud(mode=SAVING), FakeStore()
+    switch = switch_with(cloud, store)
+    await switch.async_turn_on()
+    assert cloud.props == []
+    assert store.lever_writes == []
+
+
+async def test_the_saving_settings_are_never_written_to_get_out(later):
+    """Tried on the real peephole, and the reason it is gone.
+
+    Putting `saveThreshold` above the charge with `autoSave` on was
+    accepted by the cloud -- no error, nothing refused -- and the mode
+    still read always-on video forty-five seconds later, and after that.
+    A setting that is accepted and does nothing is worse than a refusal,
+    because it looks like it worked. The device is left alone now and the
+    switch says so instead.
+    """
+    cloud, store = FakeCloud(mode=POWER_MODE_AOV), FakeStore(remembered=None)
+    switch = switch_with_levers(
+        cloud,
+        store,
+        {
+            PROP_POWER_MODE: {POWER_MODE_AOV},
+            PROP_POWER_AUTOSAVE: {0, 1},
+            PROP_POWER_THRESHOLD: set(range(0, 101)),
+        },
+    )
+    with pytest.raises(HomeAssistantError):
+        await switch.async_turn_off()
+    assert cloud.props == []
+    assert store.lever_writes == []
 
 
 async def test_a_peephole_that_declares_neither_is_not_touched(later):

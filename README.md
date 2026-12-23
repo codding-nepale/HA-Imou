@@ -162,22 +162,21 @@ What you can choose there:
   > the mode follows from that. Where a device offers it, that is what
   > gets used, and the mode it reports back is the one shown here.
   >
-  > The VD1 does not offer it — it declares no action at all in the
-  > power domain — so there is a third door, and it is the device's own.
-  > `power.mode.autoSave` says the peephole *may* fall back into a
-  > saving mode; `power.mode.saveThreshold` is the battery level at
-  > which it does. Setting the first alone changes nothing, which is
-  > exactly what happened here for a week: the threshold sat below the
-  > charge, so the condition it waits for was never met. Put the
-  > threshold above the charge and the condition is true now. The device
-  > still decides, as it always did — this only tells it the truth about
-  > when. **Both settings are read and written down before they are
-  > moved, and put back when always-on video is turned on again**, in
-  > that order, because restoring the threshold last would entitle the
-  > peephole to drop straight back out.
+  > **A VD1 has neither door.** It accepts the single value 10 in its
+  > power mode and declares no action at all in the power domain. A third
+  > way was tried on a real one — making the device's own condition for
+  > saving power true, by putting `power.mode.saveThreshold` above the
+  > charge with `power.mode.autoSave` on. The cloud accepted both
+  > settings without complaint and the mode did not move, then or after.
+  > It is not attempted any more: a setting that is accepted and does
+  > nothing is worse than a refusal, because it looks like it worked.
   >
-  > Nothing is written on a hunch: only settings the peephole declares,
-  > and only values it says it takes.
+  > So on such a device the switch shows the mode — which the peephole
+  > does change by itself — and refuses to turn off with a sentence
+  > saying why, rather than writing settings that do nothing. For what
+  > it is worth, Imou's own Home Assistant integration offers no control
+  > over the power mode on any device: its capability map carries the
+  > battery level and nothing else of the power domain.
   >
   > If it declares no way out at all, the switch says so and names what
   > it does declare — both the settings and the actions — instead of
