@@ -1,10 +1,9 @@
-"""Ce qu'une heure éveillée coûte à la batterie : une fourchette, ou rien.
+"""What an awake hour costs the battery: a range, or nothing at all.
 
-Cet écran est justement celui qui met en garde contre un danger : il n'a pas
-le droit de mentir. Tant que les relevés ne suffisent pas à le dire, la
-fonction ne donne aucun chiffre — un intervalle passé à dormir n'est jamais
-une mesure de ce que coûte l'éveil, et un soubresaut de la jauge n'est jamais
-un bout de la fourchette.
+This screen is the very one that warns of a danger, so it has no right to
+lie. As long as the readings are not enough to say, the function gives no
+figure at all -- an interval spent asleep is never a measurement of what
+being awake costs, and a jolt of the gauge is never one end of the range.
 """
 
 from __future__ import annotations
@@ -24,21 +23,21 @@ from custom_components.imou_vd1_local.estimate import (
 
 START = datetime(2026, 12, 20, 8, 0, tzinfo=dt_util.UTC)
 HOUR = 3600.0
-HALF = MIN_AWAKE_SECONDS  # la demi-heure éveillée minimale d'un intervalle
-# Un intervalle ordinaire : un pour cent perdu sur une demi-heure d'éveil
-# continu, soit 2 %/h.
+HALF = MIN_AWAKE_SECONDS  # the half-hour an interval must be awake for
+# An ordinary interval: one percent lost over half an hour awake from end
+# to end, which is 2 %/h.
 PLAIN = (1, HALF, HALF)
 
 
 def readings(*steps: tuple[float, int, float]) -> list[tuple[datetime, int, float]]:
-    """(secondes écoulées, pourcentage restant, secondes éveillées cumulées)."""
+    """(seconds elapsed, percent left, awake seconds counted so far)."""
     return [(START + timedelta(seconds=s), level, awake) for s, level, awake in steps]
 
 
 def run(
     *intervals: tuple[int, float, float], start: int = 100
 ) -> list[tuple[datetime, int, float]]:
-    """Des relevés construits d'intervalles (chute, éveil, temps écoulé)."""
+    """Readings built out of intervals (fall, awake time, time elapsed)."""
     steps: list[tuple[float, int, float]] = [(0.0, start, 0.0)]
     when = awake = 0.0
     level = start
@@ -112,7 +111,7 @@ def test_a_reading_that_did_not_move_is_not_a_nil_cost():
     assert got == (2.0, 2.0)
 
 
-# -- un intervalle endormi n'est pas une mesure de l'éveil ---------------------
+# -- a sleeping interval is not a measurement of being awake -------------------
 
 
 def test_a_fall_across_a_long_sleep_is_not_charged_to_the_awake_minutes():
@@ -161,7 +160,7 @@ def test_observations_are_counted_after_the_gates_not_before():
     assert battery_cost(run(*[PLAIN] * 4, *[(1, 0, HALF)] * 4)) is None
 
 
-# -- un soubresaut de la jauge n'est pas un bout de la fourchette --------------
+# -- a jolt of the gauge is not one end of the range ---------------------------
 
 
 def test_a_gauge_that_steps_many_points_at_once_does_not_own_the_high_end():
@@ -206,7 +205,7 @@ def test_the_range_is_drawn_from_the_recent_observations():
     assert steep_then(10) == (2.0, 10.0)  # one is still inside the window
 
 
-# -- ce qui est montré ---------------------------------------------------------
+# -- what is shown -------------------------------------------------------------
 
 
 def test_a_fall_too_small_for_one_decimal_is_shown_finer_not_rounded_away():

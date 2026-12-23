@@ -384,6 +384,87 @@ Then, in both cases:
 2. *Settings → Devices & Services → Add Integration* → Imou VD1.
 3. Enter App ID, App Secret, pick the data center, then the VD1.
 
+## Contributing
+
+Pull requests and issues are welcome. The most useful help, in order: a
+push your peephole really sends that this end does not act on, a model
+of Imou camera that behaves differently from a VD1, and wording in a
+language you actually speak.
+
+This project is MIT licensed — see [LICENSE](LICENSE) — and what you
+send is taken under the same terms, so there is nothing to sign and
+nobody has to wonder what they gave away.
+
+### Reporting something
+
+Say which Home Assistant you are on, which Imou model, and what the
+device was doing at the time — awake, asleep, or in always-on video.
+That last one decides more than anything else: a peephole in a saving
+mode analyses nothing and reports nothing, so "motion never fires" has
+two completely different causes depending on it.
+
+**Two things must not be pasted.** The stream address carries an access
+token in its path (`/api/imou_vd1_local/<token>`), and the webhook
+address is the only thing standing between your doorway and a stranger
+with a `curl` command. Both turn up in logs. Redact them, or quote the
+line the integration wrote itself — it strikes its own addresses out
+before logging them, and says `<stream>` where the token was. Your
+device id, App ID and App Secret are not ours to see either.
+
+### What is where
+
+| File | What it does |
+| --- | --- |
+| `api.py` | Every cloud call, and what each refusal means |
+| `local_stream.py` | The ffmpeg pipeline, its waking and its going back to sleep |
+| `camera.py`, `hls.py`, `http_view.py`, `turn.py` | How the picture reaches a browser, an assistant, or HomeKit |
+| `coordinator.py` | What the cloud says about the device, every half hour |
+| `push.py` | What arrives on the webhook, and what is let through |
+| `recorder.py` | One clip, continuous segments, and the battery observation |
+| `estimate.py` | The battery figure, and every reason not to print one |
+| `retention.py` | What gets deleted, by age and by size |
+| `trigger.py` | Recording on what you picked, and holding the peephole ready |
+| `store.py` | The recording settings, kept apart from the config entry |
+| `panel.py` + `frontend/panel.js` | The sidebar page and everything on it |
+| `switch.py`, `select.py`, `sensor.py`, `binary_sensor.py`, `button.py` | The entities the device itself offers |
+| `translations/*.json` | Fifteen languages, plus `strings.json` for the source |
+
+The page carries its own wording in `panel.js`, in English and French,
+because Home Assistant gives a custom panel no way to ship backend
+translations to the browser. Both halves must stay the same size and
+say the same thing.
+
+### Running it from a clone
+
+Copy or symlink `custom_components/imou_vd1_local` into your Home
+Assistant's `config/custom_components/`, restart, and add the
+integration.
+
+The page and the dashboard helper are fetched with `?v=<version>`, so
+**bump `PANEL_VERSION` in `panel.py` or `FRONTEND_VERSION` in
+`__init__.py`** whenever you touch `frontend/`. Otherwise the browser
+keeps the old file and your change simply does not appear.
+
+### Tests
+
+```
+python -m venv .venv && .venv/bin/pip install -r requirements_test.txt
+.venv/bin/python -m pytest tests/ -q
+```
+
+They run without a peephole, without an Imou account and without a
+network.
+
+One house rule, learned the hard way: **after writing a test, break the
+code it covers and watch it fail.** Four tests on this branch passed
+while defending nothing — each one looked right, and each was found
+only by mutating the code under it. A test that cannot fail is worse
+than no test, because it is counted.
+
+The other rule is about words. Comments say *why*, not what the line
+already says, and nothing claims more than was actually measured. If a
+figure is a guess, the comment says it is a guess.
+
 ## License
 
 MIT — see [LICENSE](LICENSE). Builds on `pyimouapi` (MIT, Imou team),

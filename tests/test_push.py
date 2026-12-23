@@ -348,6 +348,22 @@ async def test_address_check_is_answered_in_silence(post, body, caplog) -> None:
     assert "not acted on" not in caplog.text
 
 
+async def test_a_signed_push_about_another_peephole_is_still_none_of_ours(
+    post, caplog
+) -> None:
+    """The device is asked first, signature or not.
+
+    A valid signature says the platform sent it, not that it concerns us --
+    and one with no device named at all used to get through the door on its
+    signature alone, because the sorting downstream only drops a device that
+    disagrees, never a device that is missing.
+    """
+    await post(_signed({**MOTION, "deviceId": "ANOTHERDEVICE"}))
+    await post(_signed({k: v for k, v in MOTION.items() if k != "deviceId"}, nonce="n-3"))
+    assert post.motions == []
+    assert "not acted on" in caplog.text
+
+
 async def test_signature_is_checked_when_there_is_one(post) -> None:
     good = _signed(MOTION)
     await post(good)

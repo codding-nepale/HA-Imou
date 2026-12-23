@@ -1,8 +1,9 @@
-"""Flux de configuration : App ID + App Secret, comme l'intégration officielle.
+"""Config flow: App ID + App Secret, as in the official integration.
 
-L'utilisateur ne saisit que ses identifiants Open Platform. L'intégration
-découvre le VD1, récupère et déchiffre son mot de passe local, propose l'IP
-détectée, et désactive le TLS (indispensable à l'accès local en clair).
+The user types nothing but their Open Platform credentials. The integration
+finds the VD1, fetches and decrypts its local password, offers the IP it
+detected, and turns TLS off -- which local plaintext access cannot do
+without.
 """
 
 from __future__ import annotations
@@ -47,7 +48,7 @@ _LOGGER = logging.getLogger(__name__)
 
 
 class VD1ConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Config flow de l'intégration Imou VD1 (local)."""
+    """Config flow for the Imou VD1 (local) integration."""
 
     VERSION = 1
 
@@ -224,7 +225,7 @@ class VD1ConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class VD1OptionsFlow(OptionsFlow):
-    """Options : délai de veille, plafond de réveils."""
+    """Options: how long before sleep, and the ceiling on wake-ups."""
 
     def __init__(self, config_entry) -> None:
         self._entry = config_entry
@@ -269,10 +270,9 @@ class VD1OptionsFlow(OptionsFlow):
                         CONF_MAX_WAKES_PER_HOUR, DEFAULT_MAX_WAKES_PER_HOUR
                     ),
                 ): vol.All(vol.Coerce(int), vol.Range(min=1, max=120)),
-                # Relais TURN Cloudflare, facultatif : sans lui, un Echo Show
-                # qui n'est pas sur le reseau de Home Assistant ne peut
-                # atteindre aucune des adresses proposees. Laisser vide pour
-                # s'en passer.
+                # The Cloudflare TURN relay, optional: without it, an Echo
+                # Show that is not on Home Assistant's own network can reach
+                # none of the addresses offered. Leave empty to do without.
                 vol.Optional(
                     CONF_TURN_KEY_ID,
                     default=options.get(CONF_TURN_KEY_ID, ""),

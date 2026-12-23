@@ -1,16 +1,17 @@
-"""Réception des événements Imou par webhook push (sonnette, mouvement).
+"""Imou events as they arrive, by push webhook (doorbell, motion).
 
-La plateforme signe les requêtes de son API, pas ses envois : aucun format
-documenté ne porte de bloc `system`, et ceux reçus n'en ont pas. Ce qui garde
-l'adresse est donc l'identifiant de webhook non devinable, puis l'appareil et
-l'application que l'envoi nomme. Si une signature est présente malgré tout,
-elle est vérifiée, et un envoi mal signé n'est pas traité. L'URL publique de Home Assistant (p. ex. Cloudflare) doit être
-joignable depuis Internet.
+The platform signs the requests made to its API, not the ones it sends: no
+documented format carries a `system` block, and the ones that do arrive have
+none. So what guards the address is the webhook id, which cannot be guessed,
+and then the device and the application a push names. A signature that is
+there anyway is checked, and a badly signed push is not acted on. Home
+Assistant's public URL (Cloudflare, say) has to be reachable from the
+internet.
 
-Le catalogue v2 du VD1 n'expose pas d'événement « bouton » : le msgType exact
-de la sonnette n'est pas connu d'avance. On dispatche le mouvement sur les
-types connus, la sonnette sur les types plausibles, et on journalise tout
-type inconnu pour qu'il soit identifié en conditions réelles.
+The VD1's v2 catalogue exposes no "button" event: the doorbell's exact
+msgType is not known in advance. Motion is dispatched on the types we know,
+the doorbell on the plausible ones, and any unknown type is logged so it can
+be identified in real conditions.
 """
 
 from __future__ import annotations
@@ -43,11 +44,11 @@ _LOGGER = logging.getLogger(__name__)
 SIGNAL_MOTION = f"{DOMAIN}_motion"
 SIGNAL_MOTION_CLEAR = f"{DOMAIN}_motion_clear"
 
-# Ce que la signature ne couvre pas, il faut le couvrir autrement. Elle
-# porte sur l'heure, le nonce et le secret, pas sur le contenu : une
-# signature valide interceptee une fois servirait sinon a forger n'importe
-# quel evenement, indefiniment. D'ou une fenetre, large parce que deux
-# horloges ne sont jamais d'accord, et un seul usage par nonce.
+# What the signature does not cover has to be covered some other way. It
+# is over the time, the nonce and the secret, not over what is being said:
+# a valid signature caught once would otherwise forge any event at all, for
+# ever. Hence a window -- wide, because two clocks never agree -- and one
+# single use per nonce.
 PUSH_WINDOW = 900.0
 NONCES_KEPT = 4096
 _seen: dict[str, float] = {}
@@ -111,7 +112,7 @@ def _signal(base: str, device_id: str) -> str:
 async def async_register_push(
     hass: HomeAssistant, entry: ConfigEntry, cloud, coordinator
 ) -> None:
-    """Enregistre le webhook et déclare son URL au cloud Imou."""
+    """Register the webhook and tell the Imou cloud its URL."""
     device_id = coordinator.device_id
     app_id = entry.data.get(CONF_APP_ID, "")
     app_secret = entry.data[CONF_APP_SECRET]
@@ -235,15 +236,24 @@ def _may_be_acted_on(
     OpenAPI. None of the push formats Imou documents carries one, and neither
     do the pushes that really arrive, so requiring it turned every event away.
 
-    Without a signature, what guards the address is the webhook id, which
-    cannot be guessed. A push must also name this device, and this application
-    whenever it names one (the documented capability messages leave it out).
-    A signature that is there anyway still has to be right.
+    **The webhook id is the whole of the protection here, so treat it as the
+    secret it is.** Say that plainly rather than let the signature below read
+    as a guarantee: a forger who knows the address simply leaves the `system`
+    block out, and the check never runs. It is kept because a genuine signed
+    push should still be held to it, replay included -- not because it keeps
+    anyone out. This is the same bargain every webhook integration in Home
+    Assistant makes; what it costs is that the address must not be shared,
+    and that it is worth changing if it ever is.
+
+    The device is checked first and always, signature or not: a push about
+    another peephole is none of our business however it was signed. Then the
+    application, whenever the push names one (the documented capability
+    messages leave it out).
     """
-    if "system" in payload:
-        return _signed_by_the_platform(payload, app_secret)
     if _device_named_by(payload) != device_id:
         return False
+    if "system" in payload:
+        return _signed_by_the_platform(payload, app_secret)
     named = payload.get("appId")
     return named is None or str(named) == app_id
 

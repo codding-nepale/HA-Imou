@@ -1,4 +1,4 @@
-"""Magasin des réglages d'enregistrement."""
+"""The store the recording settings are kept in."""
 
 from __future__ import annotations
 
@@ -45,13 +45,13 @@ async def test_keep_marks_survive_a_reload(hass):
 
 
 async def test_writing_a_setting_does_not_touch_the_config_entry(hass, entry):
-    # Écrire un réglage ne doit pas recharger l'intégration : une
-    # entrée modifiée prévient son écouteur, qui recharge, et un
-    # enregistrement en cours mourrait avec elle.
+    # Writing a setting must not reload the integration: an entry that
+    # changes tells its listener, which reloads, and a recording under way
+    # would die with it.
     listener = AsyncMock()
     entry.add_update_listener(listener)
 
-    # Témoin : l'écouteur entend bien une vraie modification des options.
+    # A control: the listener really does hear a true change of options.
     hass.config_entries.async_update_entry(entry, options={"cooldown_seconds": 11})
     await hass.async_block_till_done()
     assert listener.await_count == 1
@@ -63,5 +63,5 @@ async def test_writing_a_setting_does_not_touch_the_config_entry(hass, entry):
     await store.async_keep(entry.entry_id, "2026-12-20/12-04-11.mp4", True)
     await hass.async_block_till_done()
 
-    assert listener.await_count == 1  # pas rappelé
+    assert listener.await_count == 1  # not called again
     assert dict(entry.options) == before

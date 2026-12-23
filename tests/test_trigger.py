@@ -1,5 +1,5 @@
-"""Le déclencheur interne : ce qu'il enregistre, ce qu'il refuse d'enregistrer,
-et ce qu'il tient éveillé — jamais plus longtemps qu'on ne le lui a demandé."""
+"""The built-in trigger: what it records, what it refuses to record, and
+what it holds awake -- never for longer than it was asked to."""
 
 from __future__ import annotations
 
@@ -133,7 +133,7 @@ class FakeRecorder:
         return "a clip"
 
     async def async_stop(self) -> bool:
-        # Comme le vrai : il arrête la boucle avant le clip en cours.
+        # Like the real one: it stops the loop before the running clip.
         self.stops += 1
         await self.async_stop_continuous()
         self.finish.set()
@@ -162,10 +162,10 @@ class FakeRecorder:
 
 @pytest.fixture
 def listed(hass):
-    """La liste des flux que tient le composant « stream » de HA.
+    """The list of streams Home Assistant's ``stream`` component keeps.
 
-    ``create_stream`` y ajoute ce qu'il fabrique, et HA la parcourt à
-    l'extinction : un flux qu'on y laisse est un cadavre qu'elle visite.
+    ``create_stream`` adds whatever it makes to it, and Home Assistant
+    walks the list at shutdown: a stream left there is a corpse it visits.
     """
     return hass.data.setdefault(STREAM_DOMAIN, {}).setdefault(ATTR_STREAMS, [])
 
@@ -178,7 +178,7 @@ def warm(monkeypatch, listed):
     def open_stream(self, url):
         stream = FakeWarmStream(url)
         opened.append(stream)
-        listed.append(stream)  # ce que fait create_stream
+        listed.append(stream)  # what create_stream does
         return stream
 
     monkeypatch.setattr(VD1Trigger, "_open_stream", open_stream)
@@ -187,7 +187,7 @@ def warm(monkeypatch, listed):
 
 @pytest.fixture
 def runtime(hass, entry):
-    """Le pipeline partagé, là où le reste de l'intégration va le chercher."""
+    """The shared pipeline, where the rest of the integration looks for it."""
     prewarms: list[dict] = []
 
     async def async_prewarm(timeout=None, grace=None):
@@ -205,10 +205,10 @@ def runtime(hass, entry):
 
 @pytest.fixture
 async def made(hass, entry, runtime, warm):
-    """Le déclencheur, le moteur qu'il commande, et le magasin qu'il relit.
+    """The trigger, the engine it drives, and the store it reads back.
 
-    ``listen()`` retient le désabonnement et le rend à la fin : une minuterie
-    qui survit à un test est exactement le défaut qu'on veut voir ici.
+    ``listen()`` keeps the unsubscribe and hands it back at the end: a
+    timer that outlives a test is exactly the fault we want to see here.
     """
     store = VD1Store(hass)
     await store.async_load()
@@ -225,8 +225,8 @@ async def made(hass, entry, runtime, warm):
     while stops:
         stops.pop()()
     await trigger.async_release()
-    # Un clip tenu ouvert par le faux moteur doit se refermer avant la fin :
-    # une tâche qui survit au test est le défaut qu'on vient y chercher.
+    # A clip the fake engine is holding open has to close before the end:
+    # a task that outlives the test is the fault we came here to look for.
     recorder.finish.set()
     for clip in list(trigger._clips):
         await clip
@@ -234,7 +234,7 @@ async def made(hass, entry, runtime, warm):
 
 
 async def chosen(store, entry, **changes) -> None:
-    """Ce que la page écrit quand on choisit « enregistrer sur ceci »."""
+    """What the page writes when "record on this" is chosen."""
     await store.async_set(
         entry.entry_id,
         {"enabled": True, "trigger_entity": MOTION, "trigger_to": "on", **changes},
@@ -246,7 +246,7 @@ async def arrive(hass, entity: str, state: str) -> None:
     await hass.async_block_till_done()
 
 
-# -- ce qui déclenche, et ce qui ne déclenche pas ------------------------------
+# -- what sets off a recording, and what does not ------------------------------
 
 
 async def test_nothing_is_recorded_while_disabled(hass, made, entry):
@@ -260,8 +260,8 @@ async def test_nothing_is_recorded_while_disabled(hass, made, entry):
 async def test_nothing_is_recorded_until_a_trigger_has_been_chosen(
     hass, made, entry
 ):
-    # L'installation ne choisit rien : qui ne veut pas d'enregistrement n'a
-    # qu'à ne rien toucher.
+    # Setting up chooses nothing: whoever wants no recording need only
+    # touch nothing.
     recorder, store = made.recorder, made.store
     await store.async_set(entry.entry_id, {"enabled": True})
     made.listen()
@@ -270,9 +270,9 @@ async def test_nothing_is_recorded_until_a_trigger_has_been_chosen(
 
 
 async def test_an_entity_with_no_state_chosen_records_nothing(hass, made, entry):
-    # La page peut très bien être à moitié remplie : l'entité choisie, l'état
-    # pas encore. Un clip par changement d'état viderait la batterie en une
-    # soirée, et personne ne l'a demandé.
+    # The page may well be half filled in: the entity chosen, the state
+    # not yet. A clip for every state change would drain the battery in a
+    # single evening, and nobody asked for that.
     recorder, store = made.recorder, made.store
     await store.async_set(
         entry.entry_id, {"enabled": True, "trigger_entity": MOTION}
@@ -290,9 +290,9 @@ async def test_reaching_the_chosen_state_records(hass, made, entry):
     await arrive(hass, MOTION, "off")
     assert recorder.records == []
     await arrive(hass, MOTION, "on")
-    # Rien d'autre que « enregistre » : la durée est au magasin, que le
-    # moteur lit lui-même, et la répéter ici ferait deux sources pour un
-    # seul réglage.
+    # Nothing but "record": the length belongs to the store, which the
+    # engine reads itself, and repeating it here would make two sources
+    # for one setting.
     assert recorder.records == [None]
 
 
@@ -319,10 +319,10 @@ async def test_another_entity_reaching_that_state_records_nothing(
 async def test_the_trigger_entity_going_away_records_nothing(
     hass, made, entry, caplog
 ):
-    # Une entité retirée est un changement d'état comme un autre, le nouvel
-    # état en moins. Le bus avale ce qu'on lui lève à la figure : la trace
-    # dans le journal est tout ce qui resterait d'un judas qui n'enregistre
-    # plus rien.
+    # An entity that is removed is a state change like any other, minus
+    # the new state. The bus swallows whatever is thrown in its face: the
+    # line in the log is all that would be left of a peephole that
+    # records nothing any more.
     recorder, store = made.recorder, made.store
     await chosen(store, entry)
     made.listen()
@@ -337,12 +337,12 @@ async def test_the_skip_condition_prevents_the_recording(hass, made, entry):
     trigger, recorder, store = made.trigger, made.recorder, made.store
     await chosen(store, entry, skip_entity=DOOR, skip_when="on")
     made.listen()
-    await arrive(hass, DOOR, "on")  # quelqu'un est déjà au judas
+    await arrive(hass, DOOR, "on")  # somebody is already at the peephole
     await arrive(hass, MOTION, "on")
     assert recorder.records == []
-    # Et pas de tâche du tout : c'est le contrôle de `_on_state` qui tient
-    # celui-ci, pas la relecture de `_record`. Les deux se ressemblent, et
-    # supprimer le second rouvrirait la fenêtre du même souffle.
+    # And no task at all: it is the check in `_on_state` that holds this
+    # one back, not the re-read in `_record`. The two look alike, and
+    # deleting the second would reopen the window in the same breath.
     assert trigger._clips == set()
     await arrive(hass, DOOR, "off")
     await arrive(hass, MOTION, "off")
@@ -353,9 +353,9 @@ async def test_the_skip_condition_prevents_the_recording(hass, made, entry):
 async def test_a_skip_entity_with_no_state_chosen_prevents_nothing(
     hass, made, entry
 ):
-    # L'exception à moitié remplie n'excepte rien : la page offre l'entité et
-    # l'état séparément, et tout bloquer entre les deux serait un judas muet
-    # sans que rien ne le dise.
+    # A half-filled exception excepts nothing: the page offers the entity
+    # and the state separately, and blocking everything in between would
+    # be a peephole gone silent with nothing to say why.
     recorder, store = made.recorder, made.store
     await chosen(store, entry, skip_entity=DOOR)
     made.listen()
@@ -373,15 +373,15 @@ async def test_the_skip_condition_cuts_a_recording_that_has_begun(
     made.listen()
     await arrive(hass, MOTION, "on")
     await recorder.running.wait()
-    await arrive(hass, DOOR, "on")  # quelqu'un arrive pendant le clip
+    await arrive(hass, DOOR, "on")  # somebody arrives during the clip
     assert recorder.stops == 1
 
 
 async def test_the_skip_condition_leaves_continuous_recording_alone(
     hass, made, entry
 ):
-    # Couper le continu, c'est l'éteindre pour de bon : personne n'a demandé
-    # cela en disant « ne pas enregistrer si quelqu'un est là ».
+    # Cutting continuous recording short is switching it off for good:
+    # nobody asked for that by saying "do not record if somebody is here".
     recorder, store = made.recorder, made.store
     await chosen(store, entry, skip_entity=DOOR, skip_when="on", continuous=True)
     recorder.hold = True
@@ -395,11 +395,11 @@ async def test_the_skip_condition_leaves_continuous_recording_alone(
 async def test_an_exception_arriving_in_the_same_breath_stops_the_clip(
     hass, made, entry
 ):
-    # Les deux rappels sont des `callback`, et le bus les enchaîne sans
-    # rendre la main : un capteur de mouvement et un contact de porte dans
-    # le même rapport Zigbee sont tous deux vus avant que la tâche du clip
-    # n'ait commencé. Couper là ne coupe rien -- le moteur n'a pas encore de
-    # clip à arrêter -- et celui-ci irait au bout de sa durée.
+    # Both handlers are `callback`s, and the bus runs them one after the
+    # other without giving control back: a motion sensor and a door
+    # contact in the same Zigbee report are both seen before the clip's
+    # task has begun. Cutting there cuts nothing -- the engine has no clip
+    # to stop yet -- and this one would run its full length.
     recorder, store = made.recorder, made.store
     await chosen(store, entry, skip_entity=DOOR, skip_when="on")
     await arrive(hass, DOOR, "off")
@@ -418,13 +418,13 @@ async def test_the_skip_entity_moving_elsewhere_cuts_nothing(hass, made, entry):
     made.listen()
     await arrive(hass, MOTION, "on")
     await recorder.running.wait()
-    await arrive(hass, DOOR, "unavailable")  # un changement, pas l'état visé
+    await arrive(hass, DOOR, "unavailable")  # a change, not the state aimed at
     assert recorder.stops == 0
 
 
 async def test_finished_clips_are_not_kept(hass, made, entry):
-    # Sans quoi l'ensemble grossit d'une tâche par clip pour la vie de
-    # l'entrée, et chaque exception les parcourt toutes.
+    # Otherwise the set grows by one task per clip for the life of the
+    # entry, and every skip condition walks through all of them.
     trigger, recorder, store = made.trigger, made.recorder, made.store
     await chosen(store, entry)
     made.listen()
@@ -465,23 +465,23 @@ async def test_changing_the_trigger_entity_moves_the_listener(hass, made, entry)
     made.listen()
     await arrive(hass, MOTION, "on")
     assert len(recorder.records) == 1
-    # La page écrit le réglage ; l'intégration n'est pas rechargée.
+    # The page writes the setting; the integration is not reloaded.
     await store.async_set(entry.entry_id, {"trigger_entity": OTHER})
     await arrive(hass, MOTION, "off")
     await arrive(hass, MOTION, "on")
-    assert len(recorder.records) == 1  # l'ancienne entité ne dit plus rien
+    assert len(recorder.records) == 1  # the old entity says nothing now
     await arrive(hass, OTHER, "on")
     assert len(recorder.records) == 2
 
 
-# -- enregistrer sans attendre d'être déclenché --------------------------------
+# -- recording without waiting to be set off -----------------------------------
 
 
 async def test_continuous_recording_follows_its_switch(
     hass, made, entry, freezer
 ):
-    # L'interrupteur portait son avertissement de batterie, le README sa
-    # section, le magasin sa valeur -- et rien ne démarrait la boucle.
+    # The switch carried its battery warning, the README its section, the
+    # store its value -- and nothing started the loop.
     recorder, store = made.recorder, made.store
     freezer.move_to("2026-12-22 08:00:00+00:00")
     made.listen()
@@ -533,9 +533,9 @@ async def test_switching_off_the_whole_thing_stops_the_loop(
 async def test_a_loop_stopped_from_elsewhere_is_started_again(
     hass, made, entry, freezer
 ):
-    # `stop_record` arrête ce qui enregistre, boucle comprise. Un
-    # interrupteur resté allumé pendant que rien n'enregistre est un
-    # interrupteur qui ment : le réglage est la consigne permanente.
+    # `stop_record` stops whatever is recording, the loop included. A
+    # switch left on while nothing records is a switch that lies: the
+    # setting is the standing instruction.
     recorder, store = made.recorder, made.store
     freezer.move_to("2026-12-22 08:00:00+00:00")
     await chosen(store, entry, continuous=True)
@@ -544,7 +544,7 @@ async def test_a_loop_stopped_from_elsewhere_is_started_again(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert recorder.looping is True
-    await recorder.async_stop()  # ce que fait l'action stop_record
+    await recorder.async_stop()  # what the stop_record action does
     assert recorder.looping is False
     freezer.tick(11)
     async_fire_time_changed(hass)
@@ -555,7 +555,7 @@ async def test_a_loop_stopped_from_elsewhere_is_started_again(
 async def test_a_quiet_tick_asks_nothing_of_the_loop(hass, made, entry, freezer):
     recorder, store = made.recorder, made.store
     freezer.move_to("2026-12-22 08:00:00+00:00")
-    await chosen(store, entry)  # continu éteint, et jamais allumé
+    await chosen(store, entry)  # continuous off, and never switched on
     made.listen()
     for _ in range(3):
         freezer.tick(11)
@@ -576,8 +576,8 @@ async def test_continuous_and_hold_ready_live_side_by_side(
     await hass.async_block_till_done()
     assert recorder.looping is True
     assert len(warm) == 1
-    # Un seul maintien compté : les segments paient le leur depuis
-    # l'enregistreur, et la boucle n'en ouvre pas un second.
+    # One hold counted and no more: the segments pay for theirs from
+    # inside the recorder, and the loop does not open a second one.
     assert (recorder.began, recorder.ended, recorder.holds) == (1, 0, 1)
 
 
@@ -598,7 +598,7 @@ async def test_releasing_stops_the_loop_before_letting_the_pipeline_go(
     assert recorder.holds == 0
 
 
-# -- tenir prêt ----------------------------------------------------------------
+# -- holding ready -------------------------------------------------------------
 
 
 async def test_hold_ready_keeps_the_pipeline_warm_while_on(
@@ -607,18 +607,18 @@ async def test_hold_ready_keeps_the_pipeline_warm_while_on(
     trigger = made.trigger
     freezer.move_to("2026-12-21 08:00:00+00:00")
     await trigger.async_hold_ready(True)
-    assert len(runtime.prewarms) == 1  # tout de suite, pas au premier tic
-    # Lancé sans attendre : un renouvellement qui bloquerait le temps d'un
-    # démarrage à froid serait un renouvellement que le suivant attend.
+    assert len(runtime.prewarms) == 1  # at once, not at the first tick
+    # Started without waiting: a renewal that blocked for as long as a
+    # cold start takes would be a renewal the next one waits behind.
     assert runtime.prewarms[0] == {"timeout": 0, "grace": 30.0}
-    # Et un flux Home Assistant vivant : c'est lui qui tient vraiment le
-    # judas debout, et son tampon HLS est le pré-enregistrement.
+    # And a live Home Assistant stream: that is what really keeps the
+    # peephole on its feet, and its HLS buffer is the pre-roll.
     assert len(warm) == 1
     assert warm[0].providers == ["hls"]
     assert warm[0].started == 1
     assert warm[0].url == MAIN_URL
-    # Dix secondes, bien à l'intérieur des trente que dure un préchauffage.
-    # Les deux nombres sont écrits : un test qui les relit ne les tient pas.
+    # Ten seconds, well inside the thirty a prewarm lasts. Both numbers
+    # are written out: a test that reads them back does not hold them.
     assert HOLD_RENEW == timedelta(seconds=10)
     assert PREWARM_GRACE == 30.0
     freezer.tick(11)
@@ -629,7 +629,7 @@ async def test_hold_ready_keeps_the_pipeline_warm_while_on(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert len(runtime.prewarms) == 3
-    # Un seul flux : demander deux fois ne rouvre rien.
+    # One stream only: asking twice reopens nothing.
     await trigger.async_hold_ready(True)
     assert len(warm) == 1
     assert len(runtime.prewarms) == 3
@@ -650,8 +650,8 @@ async def test_hold_ready_stops_renewing_when_switched_off(
     freezer.tick(120)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
-    # Pas un préchauffage de plus : un maintien qui survit à son extinction
-    # est le pire défaut que cette fonction puisse avoir.
+    # Not one prewarm more: a hold that outlives being switched off is
+    # the worst fault this function could have.
     assert len(runtime.prewarms) == 2
     assert len(warm) == 1
 
@@ -711,8 +711,8 @@ async def test_unloading_drops_the_listener_and_the_hold(
 async def test_the_held_stream_is_offered_to_whoever_records(
     hass, made, entry, warm
 ):
-    # C'est l'objet, pas l'adresse, qui porte le tampon : un enregistrement
-    # ouvrant son propre flux n'aura jamais de pré-enregistrement.
+    # It is the object, not the address, that carries the buffer: a
+    # recording that opens its own stream will never have a pre-roll.
     trigger = made.trigger
     assert warm_stream(hass, entry.entry_id) is None
     await trigger.async_hold_ready(True)
@@ -725,10 +725,11 @@ async def test_the_held_stream_is_offered_to_whoever_records(
 async def test_a_held_stream_with_nothing_buffered_yet_is_not_offered(
     hass, made, entry, warm
 ):
-    # Le flux vient d'ouvrir : `recv()` attend le segment *suivant*, pas
-    # celui qui serait déjà là, et sans minuterie. Un clip qu'on y enverrait
-    # resterait planté, son `finally` ne tournerait jamais, le maintien ne
-    # serait jamais décompté et la page dirait « enregistre » à jamais.
+    # The stream has only just opened: `recv()` waits for the *next*
+    # segment, not the one that may already be there, and with no timeout.
+    # A clip sent to it would sit there stuck, its `finally` would never
+    # run, the hold would never be counted back down, and the page would
+    # say "recording" for ever.
     trigger = made.trigger
     await trigger.async_hold_ready(True)
     assert warm[0].started == 1
@@ -750,9 +751,9 @@ async def test_a_held_stream_whose_output_has_gone_is_not_offered(
 
 
 async def test_the_hold_is_counted_from_end_to_end(hass, made, warm):
-    # Le compte du moteur est ce qui transforme des secondes éveillées en
-    # un coût par heure : un début sans fin banque des heures où rien
-    # n'enregistrait, et le chiffre lit « bon marché ».
+    # The engine's count is what turns awake seconds into a cost per
+    # hour: a beginning with no end banks hours in which nothing was
+    # recording, and the figure reads "cheap".
     trigger, recorder = made.trigger, made.recorder
     assert (recorder.began, recorder.ended, recorder.holds) == (0, 0, 0)
     await trigger.async_hold_ready(True)
@@ -785,9 +786,9 @@ async def test_a_hold_whose_stream_will_not_start_is_not_left_counted(
 async def test_a_cancel_while_the_hold_starts_leaves_nothing_behind(
     hass, made, entry, warm, listed, monkeypatch
 ):
-    # Un cancel est une BaseException : aucun `except Exception` ne le voit.
-    # Le flux fabriqué juste avant lirait le judas tant que vit le
-    # processus, et plus personne n'aurait de quoi l'arrêter.
+    # A cancel is a BaseException: no `except Exception` sees it. The
+    # stream made just before would read the peephole for as long as the
+    # process lives, with nobody left holding anything that stops it.
     trigger, recorder = made.trigger, made.recorder
     reached = asyncio.Event()
 
@@ -820,11 +821,11 @@ async def test_a_cancel_while_the_hold_starts_leaves_nothing_behind(
 async def test_a_second_cancel_cannot_cut_the_teardown_in_half(
     hass, made, entry, warm, listed, monkeypatch
 ):
-    # Le démontage est lui-même en plein `await` quand un second cancel
-    # arrive. Coupé là, il a déjà lâché `_warm`, déjà vidé l'étagère et
-    # déjà décompté le maintien -- pendant que le flux lit toujours, fil
-    # vivant. Un maintien fuité dont les livres disent qu'il n'existe pas,
-    # et le chiffre lit « bon marché » une fois de plus.
+    # The teardown is itself in the middle of an `await` when a second
+    # cancel arrives. Cut there, it has already let `_warm` go, already
+    # emptied the shelf and already counted the hold back down -- while
+    # the stream reads on, thread alive. A leaked hold the books say does
+    # not exist, and the figure reads "cheap" once again.
     trigger, recorder = made.trigger, made.recorder
     reached = asyncio.Event()
     letting_go = asyncio.Event()
@@ -850,9 +851,9 @@ async def test_a_second_cancel_cannot_cut_the_teardown_in_half(
     monkeypatch.setattr(VD1Trigger, "_open_stream", open_stream)
     starting = hass.async_create_task(trigger.async_hold_ready(True))
     await reached.wait()
-    starting.cancel()  # le premier : il abandonne le démarrage
-    await letting_go.wait()  # le démontage a commencé
-    starting.cancel()  # le second : il ne doit pas l'emporter avec lui
+    starting.cancel()  # the first: it gives up the start
+    await letting_go.wait()  # the teardown has begun
+    starting.cancel()  # the second: it must not take that down with it
     with pytest.raises(asyncio.CancelledError):
         await starting
     allowed.set()
@@ -873,16 +874,16 @@ async def test_letting_go_clears_preload_so_the_worker_can_quit(
     assert stream.thread_alive is True
     assert listed == [stream]
     await trigger.async_hold_ready(False)
-    # Sans baisser le drapeau, `Stream.stop()` saute `_stop()` et le fil
-    # continue de lire le judas pour toujours -- mesuré sur les vraies
-    # classes, après `stop()` comme après `remove_provider()`.
+    # Without lowering the flag, `Stream.stop()` skips `_stop()` and the
+    # thread goes on reading the peephole for ever -- measured on the real
+    # classes, after `stop()` as after `remove_provider()`.
     assert stream.dynamic_stream_settings.preload_stream is False
     assert stream.removed == ["hls"]
     assert stream.cleaned == ["hls"]
     assert stream.stopped == 1
     assert stream.thread_alive is False
-    # Et plus de cadavre nulle part : ni dans la liste que HA parcourt à
-    # l'extinction, ni dans l'étagère où l'enregistreur vient regarder.
+    # And no corpse left anywhere: not in the list Home Assistant walks at
+    # shutdown, nor on the shelf where the recorder comes to look.
     assert listed == []
     assert hass.data[WARM_DATA] == {}
 
@@ -890,8 +891,9 @@ async def test_letting_go_clears_preload_so_the_worker_can_quit(
 async def test_letting_go_of_a_stream_whose_output_has_gone_still_stops_it(
     hass, made, warm
 ):
-    # La sortie a pu partir autrement. Personne n'a alors dit au fil de
-    # lecture de s'arrêter, et il lirait le judas tant que vit le processus.
+    # The output may have gone some other way. Nobody then told the
+    # reading thread to stop, and it would read the peephole for as long
+    # as the process lives.
     trigger = made.trigger
     await trigger.async_hold_ready(True)
     stream = warm[0]
@@ -905,19 +907,19 @@ async def test_letting_go_of_a_stream_whose_output_has_gone_still_stops_it(
 async def test_letting_go_while_a_clip_writes_leaves_the_clip_alone(
     hass, made, warm
 ):
-    # `Stream.stop()` vide les sorties sans dire `cleanup()` à aucune : la
-    # sortie du clip resterait dans `recv()` pour toujours, rien ne pouvant
-    # plus la réveiller.
+    # `Stream.stop()` empties the outputs without saying `cleanup()` to
+    # any of them: the clip's own output would stay inside `recv()` for
+    # ever, with nothing left that could wake it.
     trigger = made.trigger
     await trigger.async_hold_ready(True)
     stream = warm[0]
-    clip = stream.add_provider("recorder")  # ce qu'ajoute Stream.async_record
+    clip = stream.add_provider("recorder")  # what Stream.async_record adds
     await trigger.async_hold_ready(False)
     assert stream.removed == ["hls"]
     assert stream.stopped == 0
     assert stream.thread_alive is True
     assert stream.dynamic_stream_settings.preload_stream is False
-    # Le clip fini, sa propre minuterie ferme tout, drapeau baissé compris.
+    # The clip over, its own timer closes everything, flag down and all.
     await stream.remove_provider(clip)
     assert stream.stopped == 1
     assert stream.thread_alive is False
@@ -926,8 +928,9 @@ async def test_letting_go_while_a_clip_writes_leaves_the_clip_alone(
 async def test_two_holds_starting_at_once_open_one_stream(
     hass, made, runtime, warm, monkeypatch
 ):
-    # Celui qu'on oublierait continuerait de lire le pipeline pour toujours,
-    # et plus personne n'aurait de quoi rendormir le judas.
+    # The one that got forgotten would go on reading the pipeline for
+    # ever, and nobody would be left holding what puts the peephole back
+    # to sleep.
     trigger = made.trigger
     slow = asyncio.Event()
     opened = []
@@ -956,8 +959,8 @@ async def test_two_holds_starting_at_once_open_one_stream(
 async def test_releasing_while_a_hold_is_starting_still_lets_go(
     hass, made, runtime, warm
 ):
-    # Le déchargement tombe pendant qu'un maintien démarre : s'il part sans
-    # attendre, le flux s'ouvre derrière lui et plus rien ne le refermera.
+    # The unload lands while a hold is starting: if it leaves without
+    # waiting, the stream opens behind it and nothing will close it again.
     trigger = made.trigger
     slow = asyncio.Event()
 
@@ -980,10 +983,10 @@ async def test_releasing_while_a_hold_is_starting_still_lets_go(
 async def test_a_hold_that_cannot_start_never_prints_the_address(
     hass, made, entry, warm, monkeypatch, caplog
 ):
-    # L'adresse du flux porte le jeton d'accès de la vue : le journal de
-    # Home Assistant part où partent les journaux.
+    # The stream's address carries the live view's access token: Home
+    # Assistant's log goes where logs go.
     trigger, recorder = made.trigger, made.recorder
-    hass.data[DOMAIN].pop(entry.entry_id)  # plus de runtime : reste l'adresse
+    hass.data[DOMAIN].pop(entry.entry_id)  # no runtime: the address stays
 
     def explode(self, url):
         raise RuntimeError(f"nothing answers at {url}")
@@ -993,17 +996,17 @@ async def test_a_hold_that_cannot_start_never_prints_the_address(
     logged = " ".join(r.getMessage() for r in caplog.records)
     assert "a-secret-token" not in logged
     assert "<stream>" in logged
-    # Rien n'a été fabriqué, donc rien n'est dû.
+    # Nothing was made, so nothing is owed.
     assert (recorder.began, recorder.ended) == (0, 0)
 
 
 async def test_the_address_not_in_use_is_struck_out_too(
     hass, made, warm, monkeypatch, caplog
 ):
-    # Codec `copy` : l'adresse en service est celle des assistants, mais
-    # `stream_url` en est un préfixe strict et porte le même jeton. Une
-    # exception qui cite la base nue ne serait rayée par rien si l'on ne
-    # rayait que l'adresse en service.
+    # Codec `copy`: the address in use is the assistant one, but
+    # `stream_url` is a strict prefix of it and carries the same token. An
+    # exception quoting the bare base would be struck out by nothing if
+    # only the address in use were struck out.
     trigger = made.trigger
     monkeypatch.setattr(
         FakeRecorder, "source_url", lambda self: MAIN_URL + "/assistant"
@@ -1022,8 +1025,8 @@ async def test_the_address_not_in_use_is_struck_out_too(
 async def test_the_longer_address_is_struck_out_first(
     hass, made, warm, monkeypatch, caplog
 ):
-    # Rayées de la plus longue à la plus courte, sinon le préfixe mange la
-    # tête de l'autre et en laisse la queue pendre dans la ligne.
+    # Struck out from the longest to the shortest, or the prefix eats the
+    # head of the other one and leaves its tail hanging in the line.
     trigger = made.trigger
 
     def explode(self, url):
@@ -1053,9 +1056,9 @@ async def test_no_address_means_no_stream_and_nothing_counted(
 async def test_the_hold_asks_nothing_of_a_pipeline_that_has_gone(
     hass, made, entry, runtime, warm, caplog
 ):
-    # À la décharge, `hass.data[DOMAIN][entry_id]` est retiré avant que les
-    # rappels de déchargement ne tournent : le renouvellement tombe alors
-    # sur rien, et doit le traverser sans un mot.
+    # On unload, `hass.data[DOMAIN][entry_id]` is taken away before the
+    # unload callbacks run: the renewal then lands on nothing, and has to
+    # go through that without a word.
     trigger = made.trigger
     hass.data[DOMAIN].pop(entry.entry_id)
     await trigger.async_hold_ready(True)
@@ -1087,13 +1090,13 @@ async def test_the_held_stream_keeps_its_buffer_when_nobody_reads_it(
     )
     assert seen["url"] == "http://127.0.0.1/main"
     assert seen["label"] == DOMAIN
-    # Sans cela, la minuterie d'inactivité de la sortie HLS la retire au bout
-    # de trente secondes faute de lecteur, et le tampon d'où viendrait un
-    # pré-enregistrement s'en va avec elle.
+    # Without this, the HLS output's idle timer takes it away after thirty
+    # seconds for want of a reader, and the buffer a pre-roll would come
+    # from goes with it.
     assert seen["preload"] is True
 
 
-# -- l'arrivée -----------------------------------------------------------------
+# -- the arrival ---------------------------------------------------------------
 
 
 async def test_the_arrival_notice_says_nothing_is_recorded_yet(hass):
@@ -1104,8 +1107,8 @@ async def test_the_arrival_notice_says_nothing_is_recorded_yet(hass):
 
 
 async def test_an_arrival_that_cannot_be_remembered_is_not_said(hass, monkeypatch):
-    # Dite d'abord et retenue ensuite, la même notice reviendrait à chaque
-    # redémarrage pour toujours sur un `.storage` en lecture seule.
+    # Said first and remembered after, the same notice would come back at
+    # every restart for ever on a read-only `.storage`.
     async def refuse(self, data):
         raise OSError("read-only .storage")
 
@@ -1116,9 +1119,9 @@ async def test_an_arrival_that_cannot_be_remembered_is_not_said(hass, monkeypatc
 
 async def test_the_arrival_notice_is_shown_once_and_not_again(hass):
     assert await async_announce(hass) is True
-    pn.async_dismiss(hass, ARRIVAL_ID)  # l'utilisateur l'a lue et fermée
-    # Une deuxième entrée de configuration, puis un redémarrage : la marque
-    # est sur le disque, pas en mémoire.
+    pn.async_dismiss(hass, ARRIVAL_ID)  # the user read it and closed it
+    # A second config entry, then a restart: the mark is on the disk, not
+    # in memory.
     assert await async_announce(hass) is False
     assert await async_announce(hass) is False
     assert ARRIVAL_ID not in pn._async_get_or_create_notifications(hass)

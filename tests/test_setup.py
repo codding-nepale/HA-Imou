@@ -1,7 +1,7 @@
-"""L'installation réelle de l'entrée : ce qu'elle branche, ce qu'elle débranche.
+"""Setting the entry up for real: what it plugs in, what it unplugs.
 
-Rien n'est simulé ici de ce qui est mesuré : `async_setup_entry` et
-`async_unload_entry` sont appelées telles quelles, par Home Assistant.
+Nothing that is measured here is faked: `async_setup_entry` and
+`async_unload_entry` are called just as they are, by Home Assistant.
 """
 
 from __future__ import annotations
@@ -49,11 +49,11 @@ async def installed(hass, no_jpeg, tmp_path):
         options={"cooldown_seconds": 10},
     )
     entry.add_to_hass(hass)
-    # Deux des quatre dépendances déclarées ne peuvent pas s'installer ici :
-    # `frontend` veut le paquet `hass_frontend` et `ffmpeg` le paquet
-    # `haffmpeg`, qu'un dépôt sans étape de compilation n'embarque pas. On
-    # les déclare installées ; `http` et `stream`, eux, s'installent pour de
-    # bon et sont ceux dont ce fichier se sert.
+    # Two of the four declared dependencies cannot be set up here:
+    # `frontend` wants the `hass_frontend` package and `ffmpeg` the
+    # `haffmpeg` one, which a repository with no build step does not carry.
+    # We declare those two set up; `http` and `stream` do get set up for
+    # real, and they are the ones this file makes use of.
     hass.config.components.add("ffmpeg")
     hass.config.components.add("frontend")
     hass.config.media_dirs = {"local": str(tmp_path)}
@@ -62,7 +62,7 @@ async def installed(hass, no_jpeg, tmp_path):
         async_register_static_paths=AsyncMock(),
         server_port=8123,
     )
-    # Le modèle que le cloud rend, réduit à ce que les plateformes lisent.
+    # The model the cloud hands back, cut down to what the platforms read.
     device = SimpleNamespace(
         device_id="DEV1",
         device_name="Door Bell",
@@ -87,8 +87,8 @@ async def installed(hass, no_jpeg, tmp_path):
         patch(
             "custom_components.imou_vd1_local.api.ImouCloud.async_close", AsyncMock()
         ),
-        # Sans ca, la plateforme « switch » demande au cloud s'il sait
-        # changer de mode d'alimentation -- et ouvre une vraie socket.
+        # Without this, the switch platform asks the cloud whether it can
+        # change the power mode -- and opens a real socket.
         patch(
             "custom_components.imou_vd1_local.api.ImouCloud.async_supports_power_mode",
             AsyncMock(return_value=False),
@@ -105,7 +105,7 @@ async def installed(hass, no_jpeg, tmp_path):
 
 
 def recorder_of(hass, entry):
-    """L'enregistreur que l'installation a fabriqué pour cette entrée."""
+    """The recorder that setting the entry up made for it."""
     return hass.data[f"{DOMAIN}_recording"]["recorders"][entry.entry_id]
 
 
@@ -114,11 +114,11 @@ def settings_store(hass, entry):
 
 
 def listeners(hass) -> int:
-    """Combien d'abonnés aux changements d'état porte le bus."""
+    """How many state-change listeners the bus carries."""
     return hass.bus.async_listeners().get(EVENT_STATE_CHANGED, 0)
 
 
-# -- ce que l'installation branche ---------------------------------------------
+# -- what setting up plugs in --------------------------------------------------
 
 
 async def test_setup_puts_the_trigger_on_the_bus_and_the_page_in_the_sidebar(
@@ -128,8 +128,8 @@ async def test_setup_puts_the_trigger_on_the_bus_and_the_page_in_the_sidebar(
     assert installed.entry_id in hass.data[DOMAIN]
     assert hass.data.get(PANEL_REGISTERED) is True
     recorder = recorder_of(hass, installed)
-    # Et rien n'enregistre : l'installation ne choisit pas pour
-    # l'utilisateur, et le monde peut bien bouger devant la porte.
+    # And nothing records: setting up does not choose for the user, and
+    # the world may move about in front of the door all it likes.
     with patch.object(
         type(recorder), "async_record", AsyncMock(return_value=None)
     ) as record:
@@ -145,9 +145,9 @@ async def test_setup_puts_the_trigger_on_the_bus_and_the_page_in_the_sidebar(
 async def test_a_setting_saved_while_running_takes_effect_with_no_reload(
     hass, installed, freezer
 ):
-    # Tout l'intérêt du magasin à part : écrire un réglage ne touche pas à
-    # l'entrée, donc ne recharge pas l'intégration, donc ne coupe pas le
-    # direct que quelqu'un regarde.
+    # The whole point of the store being apart: writing a setting does not
+    # touch the entry, so it does not reload the integration, so it does
+    # not cut off the live view somebody is watching.
     recorder = recorder_of(hass, installed)
     store = settings_store(hass, installed)
     with patch.object(
@@ -157,7 +157,7 @@ async def test_a_setting_saved_while_running_takes_effect_with_no_reload(
             installed.entry_id,
             {"enabled": True, "trigger_entity": MOTION, "trigger_to": "on"},
         )
-        assert installed.state is ConfigEntryState.LOADED  # rien n'a rechargé
+        assert installed.state is ConfigEntryState.LOADED  # nothing reloaded
         hass.states.async_set(MOTION, "off")
         await hass.async_block_till_done()
         hass.states.async_set(MOTION, "on")
@@ -172,7 +172,7 @@ async def test_setup_says_hello_once_and_never_again(hass, installed):
     assert await async_announce(hass) is False
 
 
-# -- ce que le déchargement débranche ------------------------------------------
+# -- what unloading unplugs ----------------------------------------------------
 
 
 async def test_unload_takes_the_listener_the_timer_and_the_hold_with_it(
@@ -188,13 +188,13 @@ async def test_unload_takes_the_listener_the_timer_and_the_hold_with_it(
         patch.object(
             VD1Trigger, "_open_stream", lambda self, url: _held(opened, url)
         ),
-        # Le préchauffage parle au vrai judas, qui n'est pas là.
+        # The prewarm talks to the real peephole, which is not here.
         patch.object(VD1Stream, "async_prewarm", AsyncMock(return_value=True)),
     ):
         freezer.tick(11)
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
-        assert len(opened) == 1  # le judas est tenu éveillé
+        assert len(opened) == 1  # the peephole is held awake
         assert hass.data[WARM_DATA][installed.entry_id] is opened[0]
         assert recorder._holds == 1
 
@@ -203,14 +203,14 @@ async def test_unload_takes_the_listener_the_timer_and_the_hold_with_it(
         await hass.async_block_till_done()
 
     assert installed.state is ConfigEntryState.NOT_LOADED
-    # L'abonnement, la minuterie, le flux tenu, l'étagère et le compte.
+    # The listener, the timer, the held stream, the shelf and the count.
     assert listeners(hass) == before - 1
     assert opened[0].stopped == 1
     assert hass.data[WARM_DATA] == {}
     assert recorder._holds == 0
     assert installed.entry_id not in hass.data[DOMAIN]
-    # Et plus un tic : une minuterie survivante tiendrait un appareil sur
-    # batterie éveillé sans plus personne pour le relâcher.
+    # And not one tick more: a timer left running would hold a device on
+    # battery awake with nobody left to let it go.
     prewarms = len(opened)
     freezer.tick(120)
     async_fire_time_changed(hass)
@@ -239,8 +239,9 @@ async def test_unload_stops_the_segment_loop(hass, installed, freezer):
 async def test_a_state_change_during_the_unload_starts_nothing(
     hass, installed, freezer
 ):
-    # Le runtime part en tête de `async_unload_entry`, et plusieurs `await`
-    # le séparent du moment où l'abonnement quitte le bus.
+    # The runtime is taken away in the first line of `async_unload_entry`,
+    # and several `await`s separate that from the moment the listener
+    # leaves the bus.
     recorder = recorder_of(hass, installed)
     store = settings_store(hass, installed)
     await store.async_set(
@@ -249,8 +250,8 @@ async def test_a_state_change_during_the_unload_starts_nothing(
     )
     hass.states.async_set(MOTION, "off")
     await hass.async_block_till_done()
-    # Ce que fait la première ligne de `async_unload_entry`, remis en place
-    # ensuite pour que le vrai déchargement de la fin du test aboutisse.
+    # What the first line of `async_unload_entry` does, put back after so
+    # that the real unload at the end of the test goes through.
     runtime = hass.data[DOMAIN].pop(installed.entry_id)
     try:
         with patch.object(
@@ -265,7 +266,7 @@ async def test_a_state_change_during_the_unload_starts_nothing(
 
 
 def _held(opened: list, url: str):
-    """Un flux Home Assistant pour de faux, mais tenu pour de vrai."""
+    """A Home Assistant stream in make-believe, but held for real."""
     stream = SimpleNamespace(
         url=url,
         stopped=0,

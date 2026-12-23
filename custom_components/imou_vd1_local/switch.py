@@ -13,10 +13,19 @@ from homeassistant.helpers.event import async_call_later
 
 from homeassistant.exceptions import HomeAssistantError
 
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+
 from . import VD1Runtime
-from .const import DOMAIN, NAMED_CAPABILITIES, POWER_MODE_AOV
+from .const import (
+    DOMAIN,
+    NAMED_CAPABILITIES,
+    POWER_MODE_AOV,
+    POWER_MODE_DATA,
+    SIGNAL_POWER_MODE,
+)
 from .coordinator import STATE
 from .entity import VD1Entity
+from .push import _signal
 from .recorder import async_recorder_for
 from .store import VD1Store
 
@@ -161,7 +170,20 @@ class VD1AovSwitch(VD1Entity, SwitchEntity):
         self._mode = mode
         if mode != POWER_MODE_AOV:
             await self._store.async_remember_mode(self._entry_id, mode)
+        self._publish()
         self.async_write_ha_state()
+
+    def _publish(self) -> None:
+        """Leave the mode where the motion sensor can see it, and say so.
+
+        Outside always-on video the peephole watches nothing, so motion is
+        not "clear" -- it is unmeasured, and the sensor says so rather than
+        reporting a quiet doorway it never looked at.
+        """
+        self.hass.data.setdefault(POWER_MODE_DATA, {})[self._entry_id] = self._mode
+        async_dispatcher_send(
+            self.hass, _signal(SIGNAL_POWER_MODE, self.coordinator.device_id)
+        )
 
     async def _write(self, mode: int) -> None:
         """Set the mode, waking the peephole once if it was asleep.
@@ -189,6 +211,7 @@ class VD1AovSwitch(VD1Entity, SwitchEntity):
         # and a read a fraction of a second later still answers with the
         # old mode -- so the switch sprang back the instant it was pressed.
         self._mode = mode
+        self._publish()
         self.async_write_ha_state()
         # Ask again once the device has had time, and say so if it did not
         # do what it was told. Optimism that is never checked is a lie.

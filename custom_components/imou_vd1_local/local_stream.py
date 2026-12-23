@@ -56,12 +56,12 @@ PATH = "/live/realmonitor.xav?channel=1&subtype=0&method=0"
 URI = "/live/realmonitor.xav?channel=1&subtype=0"
 FRAME_MARKER = 0x24
 FRAME_HEADER = 6
-# L'appareil annonce 30 s ; on entretient deux fois plus souvent, parce
-# qu'un entretien perdu coute la session entiere et qu'il ne coute rien.
+# The device announces 30 s; upkeep goes out twice as often, because one
+# that goes astray costs the whole session and sending it costs nothing.
 KEEPALIVE = 15.0
-# Octets en attente d'ecriture vers ffmpeg avant de cesser de l'alimenter.
-# Au-dela, on continue de vider la socket sans rien lui donner : c'est ce
-# qui empeche le judas de nous couper.
+# Bytes waiting to be written to ffmpeg before we stop feeding it. Past
+# this, the socket keeps being emptied but nothing is handed on: that is
+# what stops the peephole cutting us off.
 WRITE_BACKLOG_MAX = 4 * 1024 * 1024
 QUEUE_MAX = 256  # ~chunks buffered per subscriber before dropping (live)
 FFMPEG_LOG_TAIL = 20  # stderr lines kept, shown only if ffmpeg dies badly
@@ -482,9 +482,9 @@ class VD1Stream:
           browsers), scaled to `scale` ("W:H" or None for native). VAAPI if
           /dev/dri is present, else software libx264 (CRF 23). Watching only.
         """
-        # Les bornes de sonde sont decisives : par defaut ffmpeg analyse 5 s
-        # d'entree avant d'ecrire quoi que ce soit, ce qui mange a lui seul un
-        # cinquieme du budget de 30 s du worker de Home Assistant.
+        # The probe bounds decide the matter: left alone, ffmpeg analyses 5 s
+        # of input before writing anything at all, which on its own eats a
+        # sixth of the 30 s budget of Home Assistant's worker.
         base = [
             "ffmpeg", "-hide_banner", "-loglevel", "warning",
             # igndts as well as genpts: when the peephole hangs up and we

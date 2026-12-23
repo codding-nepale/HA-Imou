@@ -1,7 +1,7 @@
-"""Magasin des reglages d'enregistrement, a part des options de l'entree.
+"""Where the recording settings live, apart from the entry's options.
 
-Ecrire un reglage ici ne touche pas a la config entry : l'integration n'est
-donc pas rechargee.
+Writing a setting here does not touch the config entry, so the integration
+is not reloaded.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 
 
 class VD1Store:
-    """Reglages et marques « a garder », par entree de configuration."""
+    """Settings and "keep" marks, one set per config entry."""
 
     def __init__(self, hass: HomeAssistant) -> None:
         self._store: Store[dict[str, Any]] = Store(hass, STORE_VERSION, STORE_KEY)
@@ -78,11 +78,11 @@ class VD1Store:
         await self._save()
 
     def mode_before_aov(self, entry_id: str) -> int | None:
-        """La facon dont l'appareil depensait sa batterie avant qu'on la change.
+        """How the device was spending its battery before we changed it.
 
-        Retenue parce qu'eteindre « video permanente » doit rendre l'appareil
-        a ce qu'il etait, et non a une valeur choisie ici : la table d'Imou en
-        compte neuf, et rien ne dit laquelle le proprietaire avait voulue.
+        Remembered because turning always-on video off has to give the device
+        back what it was, and not a value chosen here: Imou's table holds nine
+        of them, and nothing says which one the owner had wanted.
         """
         return self._modes.get(entry_id)
 

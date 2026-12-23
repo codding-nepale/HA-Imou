@@ -221,7 +221,7 @@
       error: "Une erreur est survenue : {message}",
       last_error: "Le dernier enregistrement a échoué le {time} : {message}",
       unavailable: "Home Assistant n'a pas chargé « {name} » : cette partie ne peut pas être affichée. Rechargez la page ou ouvrez d'abord un tableau de bord.",
-      // les clips
+      // the clips
       clips_total_one: "{count} clip, {size}",
       clips_total_other: "{count} clips, {size}",
       no_clips: "Rien n'a encore été enregistré.",
@@ -242,7 +242,7 @@
       size_gigabytes: "{value} Go",
       duration_seconds: "{seconds} s",
       duration_minutes: "{minutes} min {seconds} s",
-      // les réglages
+      // the settings
       save: "Enregistrer les réglages",
       saved: "Réglages enregistrés.",
       set_enabled: "Enregistrer tout seul",

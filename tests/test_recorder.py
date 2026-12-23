@@ -1,5 +1,5 @@
-"""Le moteur d'enregistrement : un spectateur comme un autre, jamais une
-deuxieme session, et jamais un echec passe sous silence."""
+"""The recording engine: a viewer like any other, never a second session,
+and never a failure passed over in silence."""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ FOLDER = "dev1"
 
 
 class FakeOutput:
-    """La sortie HLS d'un flux tenu prêt : ce qui porte le tampon.
+    """The HLS output of a stream held ready: what carries the buffer.
 
     ``last_segment`` is something rather than a Segment because nothing asks
     what it holds -- only whether there is one, which is the same question as
@@ -337,11 +337,11 @@ async def test_continuous_records_segment_after_segment_until_stopped(
     assert rec.status()["recording"] is False
 
 
-# -- ce qu'un maintien éveillé coûte à la batterie -----------------------------
+# -- what a hold awake costs the battery ---------------------------------------
 
 
 def battery_at(runtime, level) -> None:
-    """Ce que la dernière interrogation du cloud a laissé, sans rien réveiller."""
+    """What the last cloud poll left behind, without waking anything."""
     runtime.coordinator.data = SimpleNamespace(
         device_name="Door Bell", sensors={"battery": {STATE: level}}
     )
@@ -349,7 +349,7 @@ def battery_at(runtime, level) -> None:
 
 @pytest.fixture
 def clips_hold_the_clock(monkeypatch, freezer):
-    """Des clips qui tiennent l'appareil éveillé le temps qu'ils durent."""
+    """Clips that hold the device awake for as long as they last."""
 
     async def clip(self, video_path, duration=30, lookback=5):
         freezer.tick(duration)
@@ -362,7 +362,7 @@ def clips_hold_the_clock(monkeypatch, freezer):
 
 
 def hold_for(rec, runtime, freezer, seconds, level) -> None:
-    """Un maintien éveillé de la durée dite, sans passer par un clip."""
+    """A hold awake of the length given, without going through a clip."""
     battery_at(runtime, level)
     rec.hold_began()
     freezer.tick(seconds)
@@ -501,7 +501,7 @@ async def test_a_clock_that_went_backwards_does_not_bank_awake_seconds(
     assert rec._awake == 0.0
 
 
-# -- plusieurs maintiens à la fois ---------------------------------------------
+# -- several holds at once -----------------------------------------------------
 
 
 async def test_a_clip_inside_a_hold_is_one_stretch_of_awake_time(
@@ -564,11 +564,11 @@ async def test_a_hold_that_never_ends_is_settled_by_the_sweep(
     assert rec.status()["battery_cost"] == [2.0, 2.0]
 
 
-# -- le flux déjà tenu prêt, et les secondes d'avance qu'il porte -------------
+# -- the stream already held ready, and the seconds of lead it carries --------
 
 
 def held_ready(hass, rec, behaviour, *, buffered: bool = True) -> FakeStream:
-    """Un flux déjà tenu prêt, avec ou sans tampon à offrir."""
+    """A stream already held ready, with or without a buffer to give."""
     stream = FakeStream("http://127.0.0.1/held", behaviour)
     stream.hls = FakeOutput() if buffered else None
     hass.data.setdefault(trigger_module.WARM_DATA, {})[rec._entry_id] = stream
@@ -665,11 +665,11 @@ async def test_an_estimate_that_misbehaves_does_not_take_the_page_with_it(
     assert status["recording"] is False and status["missed"] == 0
 
 
-# -- à quoi le dossier des clips est accroché ---------------------------------
+# -- what the clip folder is hung on ------------------------------------------
 
 
 def recorder_for(hass, store, entry_id, device_id, device_name):
-    """Un enregistreur sur son propre judas, avec son propre identifiant."""
+    """A recorder on its own peephole, with its own identifier."""
     runtime = SimpleNamespace(
         stream=SimpleNamespace(async_prewarm=AsyncMock(return_value=True)),
         stream_url="http://127.0.0.1/main",
@@ -730,7 +730,7 @@ async def test_no_media_folder_is_said_in_words_not_in_a_stack_trace(rec, hass):
         rec.root()
 
 
-# -- ce que l'échec d'un enregistrement a le droit de répéter -----------------
+# -- what a failed recording is allowed to repeat -----------------------------
 
 
 async def test_a_missed_recording_never_repeats_the_stream_address(
@@ -753,7 +753,7 @@ async def test_a_missed_recording_never_repeats_the_stream_address(
         assert reason.count("<stream>") == 2
 
 
-# -- l'enregistreur d'une entrée, et ce qu'il advient d'un rechargement -------
+# -- an entry's recorder, and what becomes of it on a reload ------------------
 
 
 async def test_the_recorder_of_an_entry_is_made_once_and_kept(hass, runtime, entry):

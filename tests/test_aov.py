@@ -1,9 +1,9 @@
-"""Le mode « video permanente », depuis Home Assistant.
+"""The "always-on video" mode, from Home Assistant.
 
-C'est le reglage qui decide si le judas regarde la porte ou dort, et il ne
-se touchait jusqu'ici que depuis l'application Imou. Il se paie en batterie,
-donc chaque cas ci-dessous verifie non seulement qu'on peut l'allumer, mais
-qu'on peut revenir en arriere -- et a quoi.
+This is the setting that decides whether the peephole watches the door or
+sleeps, and until now it could only be touched from the Imou app. It is
+paid for in battery, so every case below checks not only that it can be
+switched on, but that it can be put back -- and put back to what.
 """
 
 from __future__ import annotations
@@ -15,17 +15,22 @@ from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.imou_vd1_local import switch as switch_module
 from custom_components.imou_vd1_local.api import ImouCloud, _int_at
-from custom_components.imou_vd1_local.const import POWER_MODE_AOV, PROP_POWER_MODE
+from custom_components.imou_vd1_local.binary_sensor import VD1Motion
+from custom_components.imou_vd1_local.const import (
+    POWER_MODE_AOV,
+    POWER_MODE_DATA,
+    PROP_POWER_MODE,
+)
 from custom_components.imou_vd1_local.store import VD1Store
 from custom_components.imou_vd1_local.switch import VD1AovSwitch
 
 DEVICE = "7G0ABC1DEF23456"
 ENTRY = "une-entree"
-# Une valeur quelconque de la table d'Imou qui n'est pas AOV.
+# Any value at all from Imou's table that is not AOV.
 SAVING = 2
 
 
-# -- lire une reponse de propriete ---------------------------------------- #
+# -- reading a property answer -------------------------------------------- #
 
 
 @pytest.mark.parametrize(
@@ -48,7 +53,7 @@ def test_the_mode_is_found_whatever_shape_it_arrives_in(answer):
         {"properties": {}},
         {"properties": {PROP_POWER_MODE: None}},
         {"properties": {PROP_POWER_MODE: "pas un nombre"}},
-        # Un booleen est un entier en Python, et ne serait pas un mode.
+        # A boolean is an integer in Python, and would not be a mode.
         {"properties": {PROP_POWER_MODE: True}},
         "pas un objet",
     ],
@@ -57,7 +62,7 @@ def test_what_is_not_a_mode_is_not_read_as_one(answer):
     assert _int_at(answer, PROP_POWER_MODE) is None
 
 
-# -- le cloud -------------------------------------------------------------- #
+# -- the cloud ------------------------------------------------------------- #
 
 
 class FakeClient:
@@ -80,10 +85,10 @@ def cloud_with(answer=None, fail_first=False) -> ImouCloud:
 
 
 async def test_a_device_that_will_not_say_is_taken_as_unable():
-    """Le silence se lit « non ».
+    """Silence reads as "no".
 
-    Proposer l'interrupteur a un judas qui refuserait chaque pression serait
-    pire que ne rien proposer du tout.
+    Offering the switch to a peephole that would refuse every press would
+    be worse than offering nothing at all.
     """
     cloud = cloud_with(fail_first=True)
     assert await cloud.async_supports_power_mode(DEVICE) is False
@@ -108,12 +113,12 @@ async def test_the_mode_is_written_as_a_property():
 
 
 def test_the_value_that_means_watching_is_the_documented_one():
-    """Dix, lu dans la table d'Imou. Ecrit ici pour qu'une relecture
-    distraite ne le remplace pas par un autre entier plausible."""
+    """Ten, read off Imou's table. Written out here so that a distracted
+    reading cannot swap it for some other plausible integer."""
     assert POWER_MODE_AOV == 10
 
 
-# -- l'interrupteur -------------------------------------------------------- #
+# -- the switch ------------------------------------------------------------ #
 
 
 class FakeStore:
@@ -150,15 +155,14 @@ class FakeCloud:
 
 
 async def _nothing(self) -> None:
-    """Le `async_will_remove_from_hass` du parent, qui n'a rien a dire ici."""
+    """The parent's `async_will_remove_from_hass`, which says nothing here."""
 
 
 class Later:
-    """La confirmation differee, retenue au lieu d'etre posee sur une boucle.
+    """The deferred confirmation, held back instead of put on a loop.
 
-    Elle n'est pas simulee par un faux : c'est elle qui a fait replonger
-    l'interrupteur, donc les tests la declenchent eux-memes et regardent ce
-    qu'elle fait.
+    It is not stood in for by a fake: it is the thing that made the switch
+    fall back, so the tests set it off themselves and watch what it does.
     """
 
     def __init__(self, monkeypatch) -> None:
@@ -187,8 +191,17 @@ def later(monkeypatch) -> Later:
     return Later(monkeypatch)
 
 
+@pytest.fixture(autouse=True)
+def _no_dispatcher(monkeypatch):
+    """The switch tells the motion sensor when the mode moves; here there is
+    no bus to tell it on, and that is not what these tests are about."""
+    monkeypatch.setattr(
+        switch_module, "async_dispatcher_send", lambda *_args, **_kw: None
+    )
+
+
 def switch_with(cloud: FakeCloud, store: FakeStore) -> VD1AovSwitch:
-    """L'entite sans Home Assistant autour : seule sa logique est en jeu."""
+    """The entity with no Home Assistant around: only its logic is at play."""
     made = VD1AovSwitch.__new__(VD1AovSwitch)
     made.coordinator = SimpleNamespace(device_id=DEVICE)
     made._runtime = SimpleNamespace(cloud=cloud)
@@ -196,13 +209,14 @@ def switch_with(cloud: FakeCloud, store: FakeStore) -> VD1AovSwitch:
     made._entry_id = ENTRY
     made._mode = None
     made._confirming = None
-    made.hass = None
+    # Just enough Home Assistant for the shelf the motion sensor reads.
+    made.hass = SimpleNamespace(data={})
     made.async_write_ha_state = lambda: None
     return made
 
 
 async def test_an_unknown_mode_is_not_said_to_be_off():
-    """Tant que rien n'a ete lu, l'interrupteur ne pretend rien."""
+    """As long as nothing has been read, the switch claims nothing."""
     switch = switch_with(FakeCloud(), FakeStore())
     assert switch.is_on is None
 
@@ -216,8 +230,8 @@ async def test_reading_remembers_the_mode_to_come_back_to():
 
 
 async def test_reading_a_device_already_watching_remembers_nothing():
-    """Sinon on noterait « video permanente » comme l'etat a restaurer, et
-    l'eteindre le rallumerait."""
+    """Otherwise "always-on video" would be noted down as the state to put
+    back, and switching it off would switch it on again."""
     cloud, store = FakeCloud(mode=POWER_MODE_AOV), FakeStore()
     switch = switch_with(cloud, store)
     await switch._read()
@@ -236,37 +250,38 @@ async def test_switching_on_asks_for_the_documented_mode(later):
 async def test_switching_off_puts_back_what_the_device_was_in(later):
     cloud, store = FakeCloud(mode=SAVING), FakeStore()
     switch = switch_with(cloud, store)
-    await switch._read()  # retient SAVING
+    await switch._read()  # remembers SAVING
     await switch.async_turn_on()
     await switch.async_turn_off()
     assert cloud.sets == [POWER_MODE_AOV, SAVING]
 
 
-# -- le defaut signale : l'interrupteur ne restait pas allume ------------- #
+# -- the reported fault: the switch did not stay on ----------------------- #
 
 
 class SlowToObey(FakeCloud):
-    """Un appareil qui prend l'ordre et met du temps a l'appliquer.
+    """A device that takes the order and is slow to carry it out.
 
-    C'est le cas normal d'un judas sur batterie, et la documentation d'Imou
-    le dit : « une ecriture qui expire ne signifie pas qu'elle a echoue ».
+    This is the ordinary case for a peephole on battery, and Imou's own
+    documentation says as much: "a write that times out does not mean it
+    failed".
     """
 
     async def async_power_mode(self, _device_id: str) -> int | None:
-        return SAVING  # toujours l'ancien mode, tant qu'il n'a pas obei
+        return SAVING  # still the old mode, for as long as it has not obeyed
 
 
 async def test_the_switch_stays_on_when_the_device_is_slow_to_obey(later):
-    """Le defaut vecu : relire dans la foulee ramenait l'ancien mode, et
-    l'interrupteur retombait a l'instant meme ou on le pressait."""
+    """The fault as lived: reading back straight away brought home the old
+    mode, and the switch fell back the very moment it was pressed."""
     switch = switch_with(SlowToObey(), FakeStore())
     await switch.async_turn_on()
     assert switch.is_on is True
 
 
 async def test_an_order_the_device_never_carried_out_is_not_pretended(later):
-    """L'optimisme qu'on ne verifie jamais est un mensonge : la confirmation
-    differee doit dire la verite si l'appareil n'a pas obei."""
+    """Optimism that is never checked is a lie: the deferred confirmation
+    has to tell the truth when the device did not obey."""
     switch = switch_with(SlowToObey(), FakeStore())
     await switch.async_turn_on()
     assert switch.is_on is True
@@ -291,10 +306,10 @@ async def test_a_second_press_does_not_leave_two_confirmations_pending(later):
 
 
 async def test_leaving_cancels_the_confirmation(later, monkeypatch):
-    """Une minuterie qui survit au retrait de l'entite irait ecrire l'etat
-    d'un objet que Home Assistant a deja oublie."""
-    # Le parent n'a rien a faire ici et demande un hass : on le neutralise
-    # pour que ce soit bien la methode sous test qui s'execute.
+    """A timer that outlives the removal of the entity would go and write
+    the state of an object Home Assistant has already forgotten."""
+    # The parent has nothing to do here and wants a hass: we take it out
+    # of the way so that what runs is really the method under test.
     monkeypatch.setattr(
         switch_module.VD1Entity,
         "async_will_remove_from_hass",
@@ -313,19 +328,19 @@ async def test_leaving_cancels_the_confirmation(later, monkeypatch):
 
 
 async def test_an_answer_that_says_nothing_leaves_what_we_had(later):
-    """L'autre moitie du defaut : une lecture muette remettait l'etat a
-    « inconnu », ce que Home Assistant montre comme eteint."""
+    """The other half of the fault: a silent read put the state back to
+    "unknown", which Home Assistant shows as off."""
     cloud = FakeCloud(mode=SAVING)
     switch = switch_with(cloud, FakeStore())
     await switch.async_turn_on()
-    cloud.mode = None  # le cloud repond sans donner de mode
+    cloud.mode = None  # the cloud answers without giving a mode
     await switch._read()
     assert switch.is_on is True
 
 
 async def test_switching_off_with_nothing_remembered_says_so():
-    """Neuf modes existent chez Imou ; en choisir un au hasard serait
-    decider a la place du proprietaire. On le dit plutot que de deviner."""
+    """Imou has nine modes; picking one at random would be deciding in the
+    owner's place. We say so rather than guess."""
     cloud, store = FakeCloud(mode=POWER_MODE_AOV), FakeStore(remembered=None)
     switch = switch_with(cloud, store)
     with pytest.raises(HomeAssistantError) as refusal:
@@ -335,8 +350,8 @@ async def test_switching_off_with_nothing_remembered_says_so():
 
 
 async def test_a_sleeping_peephole_is_woken_once_and_then_obeys(later):
-    """Un judas dort presque tout le temps : le premier refus est attendu,
-    pas une panne."""
+    """A peephole sleeps nearly all the time: the first refusal is what we
+    expect, not a failure."""
     cloud, store = FakeCloud(mode=SAVING, refuse_first=True), FakeStore()
     switch = switch_with(cloud, store)
     await switch.async_turn_on()
@@ -361,12 +376,61 @@ async def test_a_refusal_that_survives_the_wake_is_reported():
         await switch.async_turn_on()
 
 
-# -- le magasin ------------------------------------------------------------ #
+# -- what the motion sensor makes of it ------------------------------------ #
+
+
+def motion_with(mode: int | None, online: bool = True) -> VD1Motion:
+    """The motion sensor with no Home Assistant around it either."""
+    made = VD1Motion.__new__(VD1Motion)
+    made.coordinator = SimpleNamespace(device_id=DEVICE, last_update_success=online)
+    made._entry_id = ENTRY
+    made.hass = SimpleNamespace(
+        data={POWER_MODE_DATA: {ENTRY: mode}} if mode is not None else {}
+    )
+    return made
+
+
+def test_motion_is_unavailable_while_the_peephole_is_not_watching():
+    """Outside always-on video the device analyses nothing, so nothing can
+    ever set this sensor. Left available it would sit at "Clear" for ever --
+    which reads as "nobody came" when the truth is that nobody looked, and
+    an automation written against it would quietly never fire."""
+    assert motion_with(SAVING).available is False
+
+
+def test_motion_is_available_once_the_peephole_watches():
+    assert motion_with(POWER_MODE_AOV).available is True
+
+
+def test_an_unknown_mode_does_not_hide_the_sensor():
+    """Nothing read yet, or a device that will not say. Hiding it on
+    ignorance would be the same mistake in the other direction."""
+    assert motion_with(None).available is True
+
+
+def test_a_device_that_is_not_answering_is_unavailable_whatever_its_mode():
+    """The reason the base class gives still stands above this one."""
+    assert motion_with(POWER_MODE_AOV, online=False).available is False
+
+
+async def test_the_switch_leaves_the_mode_where_the_sensor_reads_it(later):
+    """The two entities never speak; they share one shelf. If the switch
+    stopped putting the mode there, the sensor would go back to claiming a
+    quiet doorway it never looked at."""
+    switch = switch_with(FakeCloud(mode=SAVING), FakeStore())
+    await switch._read()
+    assert switch.hass.data[POWER_MODE_DATA][ENTRY] == SAVING
+
+    await switch.async_turn_on()
+    assert switch.hass.data[POWER_MODE_DATA][ENTRY] == POWER_MODE_AOV
+
+
+# -- the store ------------------------------------------------------------- #
 
 
 async def test_the_remembered_mode_survives_a_restart(hass):
-    """Sans cela, redemarrer Home Assistant pendant que le judas veille
-    rendrait l'interrupteur impossible a eteindre."""
+    """Without this, restarting Home Assistant while the peephole is
+    watching would leave the switch impossible to turn off."""
     store = VD1Store(hass)
     await store.async_load()
     assert store.mode_before_aov(ENTRY) is None
@@ -378,8 +442,8 @@ async def test_the_remembered_mode_survives_a_restart(hass):
 
 
 async def test_an_old_store_without_the_bucket_simply_has_none(hass):
-    """Les sauvegardes ecrites avant que ce seau existe doivent se lire
-    sans migration."""
+    """Saves written before this bucket existed have to read back with no
+    migration."""
     store = VD1Store(hass)
     await store.async_load()
     await store.async_set(ENTRY, {"clip_seconds": 42})

@@ -1,4 +1,4 @@
-"""Constantes de l'intégration Imou VD1 (local)."""
+"""Constants for the Imou VD1 (local) integration."""
 
 from __future__ import annotations
 
@@ -25,13 +25,13 @@ DEFAULT_MAX_WAKES_PER_HOUR = 15
 CODEC_H264 = "h264"
 CODEC_COPY = "copy"
 DEFAULT_VIDEO_CODEC = CODEC_H264
-# Resolution de sortie du transcodage H.264. Par defaut : aucune reduction.
-# Mesure sur deux coeurs, a partir d'une capture reelle : 3,2x le temps reel
-# en pleine resolution contre 3,4x en 1080p -- le cout est le MEME, car le
-# goulot est le decodage HEVC du 2880x1620, et se passer du redimensionnement
-# compense l'encodage plus gros. Les assistants vocaux, qui exigent une
-# resolution standard, ont leur propre entite en 720p : cette option ne sert
-# donc qu'a menager un lecteur ou un reseau particulierement limite.
+# Output resolution of the H.264 transcode. By default, no reduction at all.
+# Measured on two cores from a real capture: 3.2x real time at full
+# resolution against 3.4x at 1080p -- the cost is the SAME, because the
+# bottleneck is decoding the 2880x1620 HEVC, and doing without the resize
+# pays for the bigger encode. Voice assistants, which insist on a standard
+# resolution, have their own entity in 720p: so this option is only there to
+# spare a player or a network that is particularly limited.
 RESOLUTIONS = {
     "full": None,
     "1080p": "1920:1080",
@@ -49,21 +49,22 @@ CLOUD_HOSTS = {
     "Chine": "openapi.lechange.cn",
 }
 
-# Endpoints cloud (appeles via async_request_api)
+# Cloud endpoints (called through async_request_api)
 API_DEVICES = "/openapi/v2/device.detail.page"
 API_WAKE = "/openapi/wakeUpDevice"
 API_PROPERTY_SET = "/openapi/v2/device.property.set"
 API_MESSAGE_CALLBACK_SET = "/openapi/setMessageCallback"
 
-# Etat appareil
+# Device status
 STATUS_ONLINE = "online"
 STATUS_SLEEP = "sleep"
 STATUS_OFFLINE = "offline"
 
-# Reseau local du VD1 (mesure 2026-11-28)
+# The VD1 on the local network (measured 2026-11-28)
 VIDEO_PORT = 8086
 LOCAL_USER = "admin"
-# Reglage a desactiver imperativement : avec TLS, le 8086 refuse le flux clair.
+# A setting that must be turned off without fail: with TLS on, 8086 refuses
+# the plaintext stream.
 PROP_TLS = "network.service.tls"
 
 # How the peephole spends its battery. Read and written like any other
@@ -77,167 +78,171 @@ PROP_POWER_MODE = "power.mode.mode"
 # the device's business, and this integration puts back whatever it found
 # rather than choosing one of them on the owner's behalf.
 POWER_MODE_AOV = 10
+# Where the mode last read is left for anything else that needs to know,
+# and the word sent when it moves. The motion sensor is the one that cares:
+# outside always-on video the peephole detects nothing at all, so a sensor
+# sitting there at "Clear" would be stating something nobody measured.
+POWER_MODE_DATA = f"{DOMAIN}_power_mode"
+SIGNAL_POWER_MODE = f"{DOMAIN}_power_mode_changed"
 
-# Intervalle de rafraichissement cloud (frugal : voir budget quota du design)
+# How often the cloud is polled (frugal: see the quota budget in the design)
 CLOUD_POLL_MINUTES = 30
 
-# Delai de reveil mesure (a couvrir par l'ecran de chargement). Mesure
-# reelle : 6 a 10 s. Vingt secondes laissent de la marge sans pouvoir, a
-# elles seules, epuiser le budget du lecteur.
+# How long waking up takes, measured, and what the loading screen has to
+# cover. Really 6 to 10 s. Twenty leaves room to spare without being able,
+# on its own, to exhaust the player's budget.
 WAKE_TIMEOUT = 20
-# Ouverture du flux local une fois le port la : deux connexions TCP et un
-# Digest, avec reprises.
+# Opening the local stream once the port is there: two TCP connections and
+# a Digest, with retries.
 CONNECT_TIMEOUT = 12
-# Au-dela, personne n'attend plus. Le worker de Home Assistant abandonne a
-# 30 s (stream.const.SOURCE_TIMEOUT) sur un silence, en journalisant un
-# opaque « Immediate exit requested » puis en reessayant sans fin. Mieux
-# vaut rendre la main avant lui, avec un 503 qui se lit.
-# Vingt-huit plutot que vingt-cinq : le worker abandonne a 30 s, et un 503
-# rendu trois secondes avant lui laisse encore le message lisible tout en
-# recuperant les secondes ou le judas se taisait encore. Renoncer coute cher :
-# le worker se replie ensuite 10 s, puis 20 s.
+# Past this, nobody is waiting any more. Home Assistant's worker gives up on
+# a silence at 30 s (stream.const.SOURCE_TIMEOUT), logging an opaque
+# "Immediate exit requested" and then retrying for ever. Better to hand back
+# before it does, with a 503 that can be read.
+# Twenty-eight rather than twenty-five: the worker gives up at 30 s, and a
+# 503 returned three seconds ahead of it still leaves the message legible
+# while recovering the seconds the peephole was still silent for. Giving up
+# is expensive: the worker then backs off 10 s, and then 20 s.
 FIRST_CHUNK_BUDGET = 28.0
-# Le judas envoie 10 images par seconde sans interruption. Dix secondes
-# sans un octet en sortie ne sont pas un creux : la source s'est tue, et
-# le pipeline doit etre demonte plutot que de figer l'image.
+# The peephole sends 10 pictures a second without a break. Ten seconds with
+# not one byte out is not a lull: the source has gone quiet, and the
+# pipeline should be torn down rather than freeze the picture.
 STALL_TIMEOUT = 10.0
-# Quand le judas raccroche de lui-meme, il refuse les connexions pendant
-# un moment avant de rouvrir. On insiste pendant ce laps plutot que de
-# demonter le direct : le spectateur voit une image figee quelques
-# secondes au lieu d'un flux mort.
+# When the peephole hangs up of its own accord, it turns connections away
+# for a while before it opens again. We keep trying across that spell
+# rather than tear the live view down: the viewer sees a frozen picture
+# for a few seconds instead of a dead stream.
 RECONNECT_BUDGET = 90.0
-# Pause entre deux tentatives de reprise.
+# Pause between two attempts to get back in.
 RECONNECT_PAUSE = 2.0
-# Le judas emet une image cle toutes les ~4 s. Au-dela de cette attente,
-# mieux vaut alimenter ffmpeg avec ce qu'on a que de tout jeter : il se
-# remet seul d'une entree en plein groupe d'images, bruyamment mais
-# surement, alors qu'un garde qui ne s'ouvre jamais fige le direct.
+# The peephole emits a keyframe every ~4 s. Past this wait, better to feed
+# ffmpeg what we have than throw it all away: it recovers on its own from
+# an entry in the middle of a group of pictures, noisily but surely,
+# whereas a gate that never opens freezes the live view.
 KEYFRAME_WAIT_MAX = 6.0
-# Apres une reprise, ffmpeg doit retrouver une image cle avant de sortir
-# quoi que ce soit : lui laisser le temps plutot que de le tuer en plein
-# travail, tout en gardant une borne pour le cas ou il ne reviendrait pas.
+# After getting back in, ffmpeg has to find a keyframe again before it will
+# emit anything: give it the time rather than kill it in the middle of its
+# work, while keeping a bound for the case where it never comes back.
 RECONNECT_GRACE = 25.0
-# Le judas ferme sa session a 60 s pile, deux fois le KeepLive-Time qu'il
-# annonce, et il refuse ensuite les connexions plusieurs minutes. Plutot
-# que de subir la coupure, on ouvre la session suivante avant qu'elle
-# tombe et on bascule dessus : l'alimentation de ffmpeg ne s'interrompt
-# jamais, donc l'image non plus.
+# The peephole closes its session at 60 s exactly, twice the KeepLive-Time
+# it announces, and then turns connections away for minutes. Rather than
+# suffer the cut, the next session is opened before this one falls and the
+# feed switches to it: ffmpeg is never left unfed, so the picture never
+# stops either.
 SESSION_RENEW = 45.0
-# Le judas emet une image cle toutes les ~3,9 s. En basculant sur une
-# session fraiche au hasard du flux, le decodeur n'a rien d'exploitable
-# jusqu'a la suivante : c'est le gel de quatre a cinq secondes observe a
-# chaque relais. On laisse donc la nouvelle session murir jusqu'a son
-# image cle pendant que l'ancienne continue d'alimenter.
+# The peephole emits a keyframe every ~3.9 s. Switching to a fresh session
+# at an arbitrary point in the stream leaves the decoder nothing it can use
+# until the next one: that is the four-to-five-second freeze seen at every
+# handover. So the new session is left to run up to its keyframe while the
+# old one keeps feeding.
 PRIME_TIMEOUT = 10.0
-# Si la session de releve n'a montre aucune image cle, on la jette et on
-# retente vite : il reste quelques secondes avant la coupure, et basculer
-# sans image cle rend le gel qu'on vient d'eliminer.
+# If the relieving session showed no keyframe, it is dropped and another
+# asked for soon: a few seconds remain before the cut, and switching
+# without a keyframe hands back the very freeze this was meant to remove.
 RENEW_RETRY = 4.0
 
-# --- Budget de demarrage a froid -------------------------------------------
-# Le worker de Home Assistant n'accorde que 30 s a av.open() au total
-# (stream.const.SOURCE_TIMEOUT), go2rtc est encore plus strict. Or le demarrage
-# a froid (reveil cloud + connexion Digest locale + sonde d'entree de ffmpeg)
-# consomme l'essentiel de ce budget : le consommateur abandonne avant le
-# premier octet, avec « Immediate exit requested ». D'ou le prechauffage.
-PREWARM_TIMEOUT = 45.0  # attente max dans stream_source() avant de rendre l'URL
-PREWARM_GRACE = 30.0  # duree pendant laquelle le flux reste chaud ensuite
-# Un assistant vocal, lui, n'attend pas du tout. Mesure sur l'installation
-# reelle : repondre a InitializeCameraStreams prenait 3,1 s, entierement
-# passees a attendre le prechauffage, et l'Echo Show n'allait jamais chercher
-# le flux ensuite. On ne bloque donc plus : le prechauffage demarre, l'URL
-# part aussitot, et le flux monte pendant que l'assistant s'y connecte --
-# le lecteur HLS, lui, dispose de 30 s.
+# --- Cold-start budget -----------------------------------------------------
+# Home Assistant's worker gives av.open() 30 s in total
+# (stream.const.SOURCE_TIMEOUT), and go2rtc is stricter still. The cold start
+# (cloud wake-up + local Digest connection + ffmpeg's input probe) eats most
+# of that budget: the consumer gives up before the first byte, with
+# "Immediate exit requested". Hence the warm-up.
+PREWARM_TIMEOUT = 45.0  # longest stream_source() waits before handing the URL
+PREWARM_GRACE = 30.0  # how long the stream stays hot afterwards
+# A voice assistant, for its part, does not wait at all. Measured on the real
+# installation: answering InitializeCameraStreams took 3.1 s, every bit of it
+# spent waiting on the warm-up, and the Echo Show never went for the stream
+# afterwards. So nothing blocks any more: the warm-up starts, the URL goes
+# out at once, and the stream comes up while the assistant connects to it --
+# the HLS player, for its part, has 30 s.
 PREWARM_ASSISTANT_TIMEOUT = 0.0
-# Mesure du 20/12 sur trois demarrages : douze secondes et demie entre le clic
-# et la premiere image, dont 5,6 s de reveil radio et 4,2 s a attendre
-# l'image cle que le judas emet toutes les quatre secondes. Dix de ces douze
-# secondes sont du materiel, et aucun reglage ne les enleve : la seule facon
-# de rendre un clic instantane est que le judas soit deja debout quand il
-# arrive. D'ou la preparation -- elle monte toute la chaine a l'avance et la
-# tient prete le temps ci-dessous, puis la relache. Faute de spectateur le
-# judas se rendort de lui-meme, et rien ne reste allume par megarde.
+# Measured on 20/12 across three starts: twelve and a half seconds between
+# the click and the first picture, of which 5.6 s of radio wake-up and 4.2 s
+# waiting on the keyframe the peephole emits every four seconds. Ten of those
+# twelve seconds are hardware, and no setting takes them away: the only way
+# to make a click instant is for the peephole to be up already when it
+# arrives. Hence preparing -- it brings the whole chain up in advance and
+# holds it ready for the time below, then lets go. With no viewer the
+# peephole goes back to sleep by itself, and nothing is left on by mistake.
 PREPARE_GRACE = 30.0
-# L'action portee par la camera elle-meme, et le drapeau qui dit a
-# l'interface que s'attarder dessus sert a quelque chose. Voir
+# The action carried by the camera itself, and the flag that tells the
+# interface that lingering over it is worth something. See
 # frontend/prepare.js.
 SERVICE_PREPARE = "prepare"
 ATTR_PREPARES = "prepares_the_live_view"
-# Et l'attente, racontee au fil de l'eau : une image se telecharge une
-# fois et se fige, ces trois-la empruntent la connexion deja ouverte.
+# And the wait, told as it goes: a picture downloads once and then sits
+# still, whereas these three travel down the connection already open.
 ATTR_WARMING = "warming_up"
 ATTR_PERCENT = "warm_up_percent"
 ATTR_PHASE = "warm_up_phase"
-# Ce que stream_source() a le droit de faire attendre l'interface. Home
-# Assistant n'accorde que 10 s a cet appel -- CAMERA_STREAM_SOURCE_TIMEOUT,
-# applique dans camera/entity.py autour de « await self.stream_source() » --
-# et au-dela la commande websocket echoue sur « Timeout getting stream
-# source ». Mesure du 11/12 : le prechauffage, borne a 45 s, depassait
-# systematiquement ; l'interface reessayait, et les 30 a 40 s observees
-# etaient une suite d'echecs, pas un chargement lent. Deux secondes suffisent
-# a rendre la main instantanement quand le judas est deja reveille ; le reste
-# de l'attente appartient au worker de Home Assistant, qui dispose de ses
-# propres 30 s (stream.const.SOURCE_TIMEOUT) pendant que la vue retient la
-# connexion jusqu'au premier octet.
+# How long stream_source() may keep the interface waiting. Home Assistant
+# gives that call 10 s -- CAMERA_STREAM_SOURCE_TIMEOUT, applied in
+# camera/entity.py around "await self.stream_source()" -- and past that the
+# websocket command fails on "Timeout getting stream source". Measured on
+# 11/12: the warm-up, bounded at 45 s, overran every single time; the
+# interface retried, and the 30 to 40 s seen were a run of failures, not a
+# slow load. Two seconds are enough to hand back instantly when the peephole
+# is awake already; the rest of the wait belongs to Home Assistant's worker,
+# which has 30 s of its own (stream.const.SOURCE_TIMEOUT) while the view
+# holds the connection until the first byte.
 #
-# Huit secondes, et non deux : les deux budgets s'additionnent, puisque le
-# prechauffage demarre des cet appel et que l'horloge du worker ne part
-# qu'ensuite. A deux secondes, la tolerance totale retombait a 30 s -- or la
-# mesure du 11/12 a montre le judas restant muet 19 s apres avoir accepte le
-# PLAY, la video arrivant 2 s apres que la vue eut renonce, ce qui declenchait
-# une reprise a 10 puis 20 s et portait l'attente a 51 s. A huit, la tolerance
-# atteint 36 s sans jamais approcher le plafond de 10 s.
+# Eight seconds, and not two: the two budgets add up, since the warm-up
+# starts with this very call and the worker's clock only starts afterwards.
+# At two seconds the total tolerance fell back to 30 s -- and the 11/12
+# measurement showed the peephole staying silent 19 s after accepting the
+# PLAY, the video arriving 2 s after the view had given up, which set off a
+# retry at 10 s and then 20 s and took the wait to 51 s. At eight, the
+# tolerance reaches 36 s without ever coming near the 10 s ceiling.
 PREWARM_VIEW_TIMEOUT = 8.0
-# Sonde du port local. Un judas endormi ne refuse pas la connexion, il ne
-# repond pas du tout : on paie donc le delai en entier, a chaque demarrage a
-# froid. Or sur un reseau local une connexion qui aboutit prend quelques
-# millisecondes. Une sonde trop courte ne peut pas faire depenser un reveil a
-# tort : c'est l'etat renvoye par le cloud qui l'autorise, pas cette sonde.
+# Probe of the local port. A sleeping peephole does not refuse the
+# connection, it does not answer at all: so the whole delay is paid, on every
+# cold start. And on a local network a connection that succeeds takes a few
+# milliseconds. A probe that is too short cannot spend a wake-up by mistake:
+# what allows one is the status the cloud returns, not this probe.
 PORT_PROBE_TIMEOUT = 0.6
-# Pas de scrutation pendant le reveil. Avec l'ancienne sonde de 2 s suivie
-# d'une pause de 0,5 s, on pouvait constater l'ouverture du port jusqu'a
-# 2,5 s apres qu'elle a eu lieu.
+# The polling step during the wake-up. With the old 2 s probe followed by a
+# 0.5 s pause, the port's opening could go unnoticed for as long as 2.5 s
+# after it had happened.
 PORT_POLL_INTERVAL = 0.3
 
-# Bornes de la sonde d'entree ffmpeg. Mesure sur une capture reelle du judas
-# (2880x1620, HEVC, 10 i/s) : 6,6 s -> 1,9 s avant le premier octet. Des
-# valeurs plus serrees font demarrer avant l'image cle et abiment les
-# premieres trames (« Could not find ref with POC 0 »).
-PROBE_ANALYZEDURATION = "1000000"  # microsecondes
-PROBE_SIZE = "500000"  # octets
+# Bounds on ffmpeg's input probe. Measured on a real capture from the
+# peephole (2880x1620, HEVC, 10 pictures a second): 6.6 s -> 1.9 s before
+# the first byte. Tighter values start before the keyframe and spoil the
+# first frames ("Could not find ref with POC 0").
+PROBE_ANALYZEDURATION = "1000000"  # microseconds
+PROBE_SIZE = "500000"  # bytes
 
-# --- Relais TURN (Cloudflare Realtime) --------------------------------------
-# L'Echo Show ne va plus chercher le HLS : mesure sur de nombreuses sessions,
-# il reclame une playlist, en recoit une valide -- une sonde lancee depuis le
-# reseau d'Amazon a Dublin a lu la playlist ET un segment MPEG-TS de 180 ko a
-# travers Cloudflare -- et ne la telecharge jamais. La vue en direct passe par
-# Alexa.RTCSessionController, donc par WebRTC. Or le media WebRTC est du
-# DTLS-SRTP vers une IP et un port : il ne traverse pas le tunnel HTTP, et
-# quand l'Echo est sur un autre sous-reseau, les candidats locaux sont
-# injoignables. Il faut un relais que les deux bouts atteignent.
+# --- TURN relay (Cloudflare Realtime) ---------------------------------------
+# The Echo Show no longer goes for the HLS: measured over many sessions, it
+# asks for a playlist, is given a valid one -- a probe run from Amazon's own
+# network in Dublin read the playlist AND a 180 kB MPEG-TS segment through
+# Cloudflare -- and never downloads it. The live view goes through
+# Alexa.RTCSessionController, so through WebRTC. And WebRTC media is
+# DTLS-SRTP to an IP and a port: it does not cross the HTTP tunnel, and when
+# the Echo is on another subnet the local candidates cannot be reached. What
+# is needed is a relay both ends can get to.
 TURN_CREDENTIAL_URL = (
     "https://rtc.live.cloudflare.com/v1/turn/keys/{key}"
     "/credentials/generate-ice-servers"
 )
-# Cloudflare ne delivre que des identifiants courts : la cle, elle, est
-# durable. Un jour de validite depasse de loin la plus longue visualisation.
+# Cloudflare hands out short-lived credentials only: the key itself lasts.
+# A day of validity goes far beyond the longest viewing.
 TURN_TTL = 86400
-# Renouveler deux heures avant l'echeance : il faut deux echecs consecutifs
-# pour se retrouver sans relais.
+# Renew two hours before expiry: it takes two failures in a row to end up
+# with no relay at all.
 TURN_RENEW_BEFORE = 7200
 TURN_RETRY = 300
 TURN_TIMEOUT = 15
 
 
-# --- Noms des capacites -----------------------------------------------------
-# Imou annonce ses capacites par des cles brutes -- « headerDetect », rendu
-# « Header Detect », qui ne dit rien a personne et dit meme faux : chez eux
-# c'est la detection de tete, pas celle de mouvement. Les cles ci-dessous sont
-# celles dont on connait le sens ; elles sont traduites dans les quinze
-# langues et Home Assistant choisit selon la langue de l'utilisateur. Toute
-# autre cle garde l'ancien repli, lisible faute d'etre juste : la bibliotheque
-# cree les entites d'apres ce que l'appareil annonce, et cette liste ne peut
-# donc pas etre exhaustive.
+# --- Capability names -------------------------------------------------------
+# Imou announces its capabilities as raw keys -- "headerDetect", rendered
+# "Header Detect", which says nothing to anyone and says it wrongly besides:
+# at Imou that is head detection, not motion. The keys below are the ones
+# whose meaning is known; they are translated into the fifteen languages and
+# Home Assistant picks by the user's own. Any other key keeps the old
+# fallback, readable for want of being right: the library creates the
+# entities from what the device announces, so this list cannot be exhaustive.
 NAMED_CAPABILITIES = frozenset(
     {
         "header_detect",
@@ -251,8 +256,8 @@ NAMED_CAPABILITIES = frozenset(
     }
 )
 
-# Enregistrement local : magasin des reglages (hors options de l'entree, pour
-# qu'ecrire un reglage ne recharge pas l'integration) et valeurs par defaut.
+# Local recording: where the settings live -- outside the entry's options, so
+# that writing one does not reload the integration -- and their defaults.
 STORE_KEY = "imou_vd1_local_recording"
 STORE_VERSION = 1
 DEFAULT_CLIP_SECONDS = 30
@@ -260,9 +265,9 @@ DEFAULT_SEGMENT_SECONDS = 600
 DEFAULT_KEEP_DAYS = 14
 DEFAULT_KEEP_GIGABYTES = 5
 RETRY_AFTER = 30.0
-# Les deux actions d'enregistrement, portees par la camera elle-meme, et
-# l'evenement qui dit qu'un clip n'a pas pu etre ecrit : qui veut etre
-# prevenu y branche une automatisation.
+# The two recording actions, carried by the camera itself, and the event
+# that says a clip could not be written: anyone who wants to be told hangs
+# an automation off it.
 SERVICE_RECORD = "record"
 SERVICE_STOP_RECORD = "stop_record"
 EVENT_RECORDING_FAILED = "imou_vd1_local_recording_failed"
