@@ -200,6 +200,45 @@ async def test_a_wide_span_is_reported_as_its_two_bounds():
     }
 
 
+async def test_a_specs_block_sent_as_a_list_is_still_read():
+    """What a real VD1 answers.
+
+    The documentation shows ``specs`` as an object; the peephole sends a
+    list, and reading it as an object took the whole report down with an
+    AttributeError -- on the one call written to be run when nothing else
+    explains itself.
+    """
+    cloud = cloud_with(
+        listing(dataType={"type": "enum", "specs": [{"list": [{"value": "10"}]}]})
+    )
+    levers = await cloud.async_power_levers(DEVICE)
+    assert levers[PROP_POWER_MODE] == {POWER_MODE_AOV}
+    report = await cloud.async_capability_report(DEVICE)
+    assert report["properties"][PROP_POWER_MODE]["accepts"] == [POWER_MODE_AOV]
+
+
+async def test_one_unreadable_property_does_not_lose_the_others():
+    """The report is read when nothing else explains itself, so it is the
+    last thing that should fail outright."""
+    cloud = cloud_with(
+        {
+            "data": {
+                "capabilities": [
+                    {
+                        "properties": [
+                            {"propertyId": "power.odd", "dataType": "not an object"},
+                            {"propertyId": PROP_POWER_MODE, "accessMode": "rw"},
+                        ]
+                    }
+                ]
+            }
+        }
+    )
+    report = await cloud.async_capability_report(DEVICE)
+    assert PROP_POWER_MODE in report["properties"]
+    assert report["properties"]["power.odd"] == {"unreadable": True}
+
+
 async def test_the_report_says_what_each_property_takes():
     cloud = cloud_with(enum(SAVING, POWER_MODE_AOV))
     report = await cloud.async_capability_report(DEVICE)

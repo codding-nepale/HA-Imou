@@ -65,21 +65,57 @@ def _capability_shape(answer: Any) -> dict[str, Any]:
     """A capability list reduced to what a human needs to read it."""
     found: dict[str, Any] = {}
     for prop in _properties_of(answer):
-        specs = (prop.get("dataType") or {}).get("specs") or {}
-        # Asked once, and a range is reported as its two bounds rather than
-        # spelled out: a report is for reading, and nobody reads a million
-        # numbers.
-        values = _values_in(specs)
-        span = _span_in(specs)
-        accepts: Any = sorted(values) if values else None
-        if accepts is None and span is not None:
-            accepts = {"min": span[0], "max": span[1]}
-        found[str(prop["propertyId"])] = {
+        try:
+            found.update(_one_property(prop))
+        except Exception as exc:  # noqa: BLE001
+            # One odd entry must not take the whole report down with it.
+            # This call is read when nothing else explains itself, so it
+            # is the last thing that should fail.
+            _LOGGER.debug("VD1: a capability could not be read: %s", exc)
+            found[str(prop.get("propertyId"))] = {"unreadable": True}
+    return {"properties": dict(sorted(found.items()))}
+
+
+def _one_property(prop: dict[str, Any]) -> dict[str, Any]:
+    """One line of the report: what it is, and what it takes."""
+    specs = _specs_of(prop)
+    # Asked once, and a range is reported as its two bounds rather than
+    # spelled out: a report is for reading, and nobody reads a million
+    # numbers.
+    values = _values_in(specs)
+    span = _span_in(specs)
+    accepts: Any = sorted(values) if values else None
+    if accepts is None and span is not None:
+        accepts = {"min": span[0], "max": span[1]}
+    return {
+        str(prop["propertyId"]): {
             "writable": "w" in str(prop.get("accessMode") or "rw"),
             "accepts": accepts,
             "name": prop.get("name"),
         }
-    return {"properties": dict(sorted(found.items()))}
+    }
+
+
+def _specs_of(prop: dict[str, Any]) -> dict[str, Any]:
+    """A property's constraint block, whichever shape it arrived in.
+
+    The documentation shows an object. A real VD1 answers with a *list* --
+    which crashed the capability report outright, on the one call written
+    to be run when nothing else explains itself. Entries are merged left to
+    right so the first mention of a key wins, which is the harmless reading
+    when a device sends several.
+    """
+    specs = (prop.get("dataType") or {}).get("specs")
+    if isinstance(specs, dict):
+        return specs
+    if isinstance(specs, list):
+        merged: dict[str, Any] = {}
+        for entry in specs:
+            if isinstance(entry, dict):
+                for key, value in entry.items():
+                    merged.setdefault(key, value)
+        return merged
+    return {}
 
 
 def _span_in(specs: dict[str, Any]) -> tuple[int, int] | None:
@@ -122,7 +158,7 @@ def _writable_values(answer: Any, property_id: str) -> set[int] | None:
             continue
         if "w" not in str(prop.get("accessMode") or "rw"):
             return None
-        return _values_in((prop.get("dataType") or {}).get("specs") or {})
+        return _values_in(_specs_of(prop))
     return None
 
 
