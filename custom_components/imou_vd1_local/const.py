@@ -97,6 +97,11 @@ POWER_MODES_KNOWN = frozenset({0, 2, 3, 5, 6, 7, 8, 10, 14})
 # machine's memory at setup, on a number this side chose to believe.
 # Nothing in the power domain has more than a handful of settings.
 MAX_SPELLED_SPAN = 256
+# How long a name coming from the cloud may be before the report keeps
+# only its beginning. The capability report is written to be pasted into
+# a bug thread, and a free-form field somebody else fills in should not
+# be copied out whole and unread.
+MAX_LABEL = 80
 PROP_POWER_VLOG = "power.mode.vlog"
 PROP_POWER_AUTOSAVE = "power.mode.autoSave"
 POWER_LEVERS = (PROP_POWER_MODE, PROP_POWER_VLOG, PROP_POWER_AUTOSAVE)

@@ -29,6 +29,7 @@ from .const import (
     API_PROPERTY_SET,
     API_WAKE,
     LOCAL_USER,
+    MAX_LABEL,
     MAX_SPELLED_SPAN,
     POWER_LEVERS,
     POWER_MODES_KNOWN,
@@ -53,10 +54,8 @@ def _whole(value: Any) -> int | None:
 
 def _properties_of(answer: Any):
     """Every property a capability list names, whatever shape it arrived in."""
-    if not isinstance(answer, dict):
-        return
-    for capability in (answer.get("data") or answer).get("capabilities") or []:
-        for prop in (capability or {}).get("properties") or []:
+    for capability in _capabilities_of(answer):
+        for prop in capability.get("properties") or []:
             if isinstance(prop, dict) and prop.get("propertyId"):
                 yield prop
 
@@ -73,7 +72,79 @@ def _capability_shape(answer: Any) -> dict[str, Any]:
             # is the last thing that should fail.
             _LOGGER.debug("VD1: a capability could not be read: %s", exc)
             found[str(prop.get("propertyId"))] = {"unreadable": True}
-    return {"properties": dict(sorted(found.items()))}
+    return {
+        "properties": dict(sorted(found.items())),
+        # A capability is not only its settings. Some things a device will
+        # not let you *set* it can still be told to *do* -- and reading
+        # only the settings is how this integration spent an evening
+        # certain that leaving always-on video was impossible, when the
+        # list it never read may say otherwise.
+        "services": _services_of(answer),
+        "events": _events_of(answer),
+    }
+
+
+def _capabilities_of(answer: Any):
+    """Every capability block, through whichever wrapper it arrived in.
+
+    Nothing here trusts the shape it is given. This device has already
+    answered with a list where a dict was expected, and that one surprise
+    took the whole report down -- the report being what gets read when
+    nothing else explains itself.
+    """
+    if not isinstance(answer, dict):
+        return
+    inner = answer.get("data")
+    blocks = (inner if isinstance(inner, dict) else answer).get("capabilities")
+    if not isinstance(blocks, list):
+        return
+    for capability in blocks:
+        if isinstance(capability, dict):
+            yield capability
+
+
+def _label(value: Any) -> str | None:
+    """A human-readable name, kept short.
+
+    These reports are pasted into bug threads, so a free-form field the
+    cloud fills in is not copied out whole and unseen.
+    """
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if len(value) <= MAX_LABEL:
+        return value or None
+    return value[:MAX_LABEL] + "..."
+
+
+def _services_of(answer: Any) -> dict[str, Any]:
+    """Every action the device says it can be told to perform."""
+    found: dict[str, Any] = {}
+    for capability in _capabilities_of(answer):
+        for service in capability.get("services") or []:
+            if not isinstance(service, dict) or not service.get("serviceId"):
+                continue
+            inputs = [
+                str(field.get("field"))
+                for field in service.get("inputData") or []
+                if isinstance(field, dict) and field.get("field")
+            ]
+            found[str(service["serviceId"])] = {
+                "name": _label(service.get("name")),
+                "takes": inputs or None,
+            }
+    return dict(sorted(found.items()))
+
+
+def _events_of(answer: Any) -> dict[str, Any]:
+    """Every event the device says it can send -- which is also the list of
+    what motion could ever arrive as."""
+    found: dict[str, Any] = {}
+    for capability in _capabilities_of(answer):
+        for event in capability.get("events") or []:
+            if isinstance(event, dict) and event.get("eventId"):
+                found[str(event["eventId"])] = _label(event.get("name"))
+    return dict(sorted(found.items()))
 
 
 def _one_property(prop: dict[str, Any]) -> dict[str, Any]:
@@ -384,6 +455,20 @@ class ImouCloud:
             _raise_for_code(exc)
             raise ImouApiError(str(exc)) from exc
         return _capability_shape(answer)
+
+    async def async_properties(
+        self, device_id: str, names: tuple[str, ...]
+    ) -> dict[str, int | None]:
+        """Read several properties in one call, each or None if unsaid."""
+        try:
+            answer = await self._client.async_request_api(
+                API_PROPERTY_GET,
+                {"deviceId": device_id, "properties": list(names)},
+            )
+        except Exception as exc:  # noqa: BLE001
+            _raise_for_code(exc)
+            raise ImouApiError(str(exc)) from exc
+        return {name: _int_at(answer, name) for name in names}
 
     async def async_power_mode(self, device_id: str) -> int | None:
         """The mode the device is in, or None if it will not say."""

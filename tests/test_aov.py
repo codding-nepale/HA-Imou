@@ -239,6 +239,144 @@ async def test_one_unreadable_property_does_not_lose_the_others():
     assert report["properties"]["power.odd"] == {"unreadable": True}
 
 
+async def test_the_report_lists_what_the_device_can_be_told_to_do():
+    """A capability is not only its settings.
+
+    Reading only the properties is how an evening went by certain that
+    leaving always-on video was impossible: the peephole accepts a single
+    value for its power mode, so nothing could be *set*. The list of
+    actions, never read until now, is where a device says what it can be
+    *told*.
+    """
+    cloud = cloud_with(
+        {
+            "data": {
+                "capabilities": [
+                    {
+                        "capabilityId": "power.mode",
+                        "properties": [],
+                        "services": [
+                            {
+                                "serviceId": "power.mode.switch",
+                                "name": "supply state switch",
+                                "inputData": [{"field": "mode"}, {"field": "delay"}],
+                            }
+                        ],
+                        "events": [
+                            {"eventId": "power.mode.changed", "name": "mode changed"}
+                        ],
+                    }
+                ]
+            }
+        }
+    )
+    report = await cloud.async_capability_report(DEVICE)
+    assert report["services"]["power.mode.switch"] == {
+        "name": "supply state switch",
+        "takes": ["mode", "delay"],
+    }
+    assert report["events"]["power.mode.changed"] == "mode changed"
+
+
+async def test_an_action_that_takes_nothing_still_appears():
+    cloud = cloud_with(
+        {
+            "data": {
+                "capabilities": [
+                    {"services": [{"serviceId": "power.sleep.wake", "name": "wake"}]}
+                ]
+            }
+        }
+    )
+    report = await cloud.async_capability_report(DEVICE)
+    assert report["services"] == {"power.sleep.wake": {"name": "wake", "takes": None}}
+
+
+async def test_a_device_with_no_actions_says_so_rather_than_breaking():
+    cloud = cloud_with(enum(POWER_MODE_AOV))
+    report = await cloud.async_capability_report(DEVICE)
+    assert report["services"] == {}
+    assert report["events"] == {}
+
+
+async def test_an_action_without_a_name_to_call_it_by_is_left_out():
+    cloud = cloud_with(
+        {"data": {"capabilities": [{"services": [{"name": "sans identifiant"}, 12]}]}}
+    )
+    report = await cloud.async_capability_report(DEVICE)
+    assert report["services"] == {}
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        # The shape that already took this report down once, in the field.
+        {"data": ["pas un objet"]},
+        {"data": {"capabilities": "pas une liste"}},
+        # Not merely the wrong shape: a thing there is no way to walk.
+        {"data": {"capabilities": 7}},
+        {"data": {"capabilities": [None, 7, "texte"]}},
+        {"capabilities": {"ni comme ceci": True}},
+        [],
+        None,
+    ],
+)
+async def test_an_answer_of_the_wrong_shape_does_not_take_the_report_down(answer):
+    """The report is what gets read when nothing else explains itself, so
+    it is the last thing that should fail."""
+    cloud = cloud_with(answer)
+    report = await cloud.async_capability_report(DEVICE)
+    assert report == {"properties": {}, "services": {}, "events": {}}
+
+
+async def test_a_name_from_the_cloud_is_not_pasted_out_whole():
+    """These reports are pasted into bug threads. A free-form field filled
+    in elsewhere does not get copied out unread."""
+    cloud = cloud_with(
+        {
+            "data": {
+                "capabilities": [
+                    {
+                        "services": [{"serviceId": "x", "name": "a" * 500}],
+                        "events": [{"eventId": "y", "name": "b" * 500}],
+                    }
+                ]
+            }
+        }
+    )
+    report = await cloud.async_capability_report(DEVICE)
+    assert report["services"]["x"]["name"] == "a" * 80 + "..."
+    assert report["events"]["y"] == "b" * 80 + "..."
+
+
+async def test_a_name_that_is_not_text_is_simply_absent():
+    cloud = cloud_with(
+        {"data": {"capabilities": [{"services": [{"serviceId": "x", "name": 12}]}]}}
+    )
+    report = await cloud.async_capability_report(DEVICE)
+    assert report["services"]["x"]["name"] is None
+
+
+async def test_several_properties_are_read_in_one_call():
+    """One call rather than one per setting: the daily quota on this
+    account has already been reached once."""
+    cloud = cloud_with(
+        {"properties": {PROP_POWER_MODE: 10, PROP_POWER_AUTOSAVE: 1}}
+    )
+    said = await cloud.async_properties(DEVICE, (PROP_POWER_MODE, PROP_POWER_AUTOSAVE))
+    assert said == {PROP_POWER_MODE: 10, PROP_POWER_AUTOSAVE: 1}
+    assert len(cloud._client.calls) == 1
+    # And the one call asked for all of them, not just the first.
+    _api, body = cloud._client.calls[0]
+    assert body["properties"] == [PROP_POWER_MODE, PROP_POWER_AUTOSAVE]
+
+
+async def test_a_setting_the_device_did_not_mention_reads_as_unknown():
+    cloud = cloud_with({"properties": {PROP_POWER_MODE: 10}})
+    said = await cloud.async_properties(DEVICE, (PROP_POWER_MODE, PROP_POWER_AUTOSAVE))
+    assert said[PROP_POWER_AUTOSAVE] is None
+
+
 async def test_the_report_says_what_each_property_takes():
     cloud = cloud_with(enum(SAVING, POWER_MODE_AOV))
     report = await cloud.async_capability_report(DEVICE)
