@@ -44,6 +44,10 @@ _LOGGER = logging.getLogger(__name__)
 SIGNAL_MOTION = f"{DOMAIN}_motion"
 SIGNAL_MOTION_CLEAR = f"{DOMAIN}_motion_clear"
 
+# The subscription flag a capability device needs. Without it the
+# cloud sends this application nothing, whatever the device does.
+CAPABILITY_FLAG = "capabilityEvent"
+
 # What the signature does not cover has to be covered some other way. It
 # is over the time, the nonce and the secret, not over what is being said:
 # a valid signature caught once would otherwise forge any event at all, for
@@ -205,6 +209,23 @@ async def async_register_push(
             "(URL withheld from the log)",
             shape,
         )
+        # Succeeding on the fallback is not success. A peephole speaks in
+        # capability events, and the cloud sends those only to an
+        # application subscribed to them -- so an account that accepted
+        # only the old "alarm" wording will be sent nothing at all, and
+        # will look exactly like a device that never detects anything.
+        # That silence cost weeks once. It does not get to be silent.
+        if CAPABILITY_FLAG not in shape:
+            _LOGGER.warning(
+                "VD1: the cloud would not subscribe this application to "
+                "device capability messages (%s was refused), so motion "
+                "events will not arrive however the peephole is set. On "
+                "the Imou developer console (open.imoulife.com outside "
+                "China), under Message Push Service, tick Device "
+                "Capability Messages, save, wait five minutes, then "
+                "reload this integration",
+                CAPABILITY_FLAG,
+            )
     except Exception as exc:  # noqa: BLE001
         current = await cloud.async_describe_message_callback()
         _LOGGER.warning(
@@ -359,8 +380,11 @@ def _dispatch(
     elif msg_type in MOTION_TYPES or "motion" in low or "detect" in low or legacy_motion:
         async_dispatcher_send(hass, _signal(SIGNAL_MOTION, device_id), payload)
     else:
-        # Keys only, never values: a push may carry URLs or tokens.
-        _LOGGER.info(
+        # Said out loud, not at info: a push that arrived and was dropped
+        # is the one thing an operator chasing silence has to see, and the
+        # default log level never shows info. Keys only, never values: a
+        # push may carry URLs or tokens.
+        _LOGGER.warning(
             "VD1: unhandled push msgType=%r, fields=%s",
             msg_type,
             sorted(payload)[:12],

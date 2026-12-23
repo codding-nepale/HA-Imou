@@ -13,7 +13,7 @@ from __future__ import annotations
 import hashlib
 import time
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -298,6 +298,49 @@ async def post(hass, hass_client_no_auth):
     _post.motions = motions
     _post.status = coordinator.apply_push_status
     return _post
+
+
+async def test_a_push_that_was_dropped_is_said_out_loud(post, caplog) -> None:
+    """A message that arrived and was let fall is the one thing an operator
+    chasing silence has to see, and the default level never shows info."""
+    caplog.set_level("WARNING")
+    await post({**MOTION, "msgType": "something.else.happened"})
+    assert post.motions == []
+    assert "unhandled push" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("shape", "warned"),
+    [("flags alarm,deviceStatus", True), ("flags capabilityEvent,alarm", False)],
+    ids=["fell-back", "got-capability-events"],
+)
+async def test_falling_back_to_the_old_wording_is_not_success(
+    hass, caplog, shape, warned
+) -> None:
+    """The subscription was accepted, so nothing looked wrong -- while the
+    cloud had agreed to send only a wording this peephole never uses. It
+    looks exactly like a device that never detects anything, and it cost
+    weeks once.
+    """
+    caplog.set_level("WARNING")
+    assert await async_setup_component(hass, "webhook", {})
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_APP_ID: APP_ID,
+            CONF_APP_SECRET: APP_SECRET,
+            "webhook_id": "another-webhook-id",
+        },
+    )
+    entry.add_to_hass(hass)
+    cloud = AsyncMock()
+    cloud.async_set_message_callback = AsyncMock(return_value=shape)
+    coordinator = SimpleNamespace(device_id=DEVICE_ID, apply_push_status=Mock())
+    # The cloud needs somewhere public to push to before it is asked at all.
+    with patch.object(push, "get_url", return_value="https://example.invalid"):
+        await push.async_register_push(hass, entry, cloud, coordinator)
+
+    assert ("Device Capability Messages" in caplog.text) is warned
 
 
 @pytest.mark.parametrize(
