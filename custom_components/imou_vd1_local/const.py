@@ -130,7 +130,29 @@ MAX_SPELLED_SPAN = 256
 MAX_LABEL = 80
 PROP_POWER_VLOG = "power.mode.vlog"
 PROP_POWER_AUTOSAVE = "power.mode.autoSave"
-POWER_LEVERS = (PROP_POWER_MODE, PROP_POWER_VLOG, PROP_POWER_AUTOSAVE)
+PROP_POWER_THRESHOLD = "power.mode.saveThreshold"
+POWER_LEVERS = (
+    PROP_POWER_MODE,
+    PROP_POWER_VLOG,
+    PROP_POWER_AUTOSAVE,
+    PROP_POWER_THRESHOLD,
+)
+# The last way out, for a peephole that will not be told its mode.
+#
+# A VD1 accepts one value in `power.mode.mode` and offers no action in
+# the power domain, so it cannot be ordered into another mode. What it
+# does do is change mode by itself: `autoSave` says it may fall back
+# into saving, and `saveThreshold` is the battery level at which it
+# does. Setting `autoSave` alone did nothing, and the reason is plain
+# once the numbers are side by side -- the threshold sat below the
+# battery, so the condition it waits for was never met.
+#
+# Put the threshold above the charge and the condition is met now. The
+# device decides, as it always did; this only tells it the truth about
+# when. Both settings are read and written down before they are moved,
+# and put back when always-on video is turned on again.
+PERSUADE_WITH = (PROP_POWER_THRESHOLD, PROP_POWER_AUTOSAVE)
+AUTOSAVE_ON = 1
 # These two are still read, because what a device declares is worth
 # saying when it refuses. They are no longer *written* to get out of
 # always-on video: `autoSave` only tells the peephole it may drop back

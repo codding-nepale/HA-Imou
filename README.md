@@ -157,14 +157,27 @@ What you can choose there:
   > was. **A VD1 accepts exactly one value there — always-on video —**
   > so that door does not open.
   >
-  > The one that does open is not a setting at all. `power.mode.switch`
-  > is an *action*: it says which supply the peephole is living on, and
-  > the mode follows from that. While the device believes it is on an
-  > adapter, always-on video is the only mode it is allowed — which is
-  > exactly why the setting looked immovable. Told that it is back on
-  > its battery, it picks a mode and reports which one, and that is the
-  > mode shown here. Nothing is asked on a hunch: only actions the
-  > peephole itself declares.
+  > The second door is an *action* rather than a setting:
+  > `power.mode.switch` says which supply the peephole is living on, and
+  > the mode follows from that. Where a device offers it, that is what
+  > gets used, and the mode it reports back is the one shown here.
+  >
+  > The VD1 does not offer it — it declares no action at all in the
+  > power domain — so there is a third door, and it is the device's own.
+  > `power.mode.autoSave` says the peephole *may* fall back into a
+  > saving mode; `power.mode.saveThreshold` is the battery level at
+  > which it does. Setting the first alone changes nothing, which is
+  > exactly what happened here for a week: the threshold sat below the
+  > charge, so the condition it waits for was never met. Put the
+  > threshold above the charge and the condition is true now. The device
+  > still decides, as it always did — this only tells it the truth about
+  > when. **Both settings are read and written down before they are
+  > moved, and put back when always-on video is turned on again**, in
+  > that order, because restoring the threshold last would entitle the
+  > peephole to drop straight back out.
+  >
+  > Nothing is written on a hunch: only settings the peephole declares,
+  > and only values it says it takes.
   >
   > If it declares no way out at all, the switch says so and names what
   > it does declare — both the settings and the actions — instead of

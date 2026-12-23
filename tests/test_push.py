@@ -103,6 +103,56 @@ async def test_a_refused_shape_is_followed_by_a_plainer_one(monkeypatch, cloud):
     assert "capabilityEvent" in shape
 
 
+async def test_a_slot_already_taken_is_given_up_and_asked_for_again(
+    monkeypatch, cloud
+):
+    """What the live account actually did.
+
+    The plainest shape was accepted at one reload and refused at the next,
+    thirteen minutes later, with the registration still reading as on in
+    between. A slot that is already taken is not an invalid parameter,
+    whatever the code says -- so it is let go, then asked for again.
+    """
+    seen: list[dict] = []
+
+    async def refuse_until_let_go(api: str, body: dict):
+        cloud._client.calls.append((api, dict(body)))
+        seen.append(body)
+        if body.get("status") == "off":
+            return {}
+        if not any(b.get("status") == "off" for b in seen):
+            raise RuntimeError("OP1003:Invalid parameter")
+        return {}
+
+    monkeypatch.setattr(cloud._client, "async_request_api", refuse_until_let_go)
+    shape = await cloud.async_set_message_callback("https://example.invalid/hook")
+    assert "capabilityEvent" in shape
+    # It was let go exactly once, and only after everything else had failed.
+    offs = [b for b in seen if b.get("status") == "off"]
+    assert len(offs) == 1
+    assert seen.index(offs[0]) == 3
+
+
+async def test_a_subscription_that_works_is_never_let_go(cloud):
+    """The dangerous half. Giving up a working subscription to take it
+    again would leave a window where the peephole reports to nobody."""
+    await cloud.async_set_message_callback("https://example.invalid/hook")
+    assert all(body.get("status") != "off" for _api, body in cloud._client.calls)
+
+
+async def test_a_refusal_that_survives_letting_go_is_reported(monkeypatch, cloud):
+    async def always_refuse(api: str, body: dict):
+        cloud._client.calls.append((api, dict(body)))
+        if body.get("status") == "off":
+            return {}
+        raise RuntimeError("OP1003:Invalid parameter")
+
+    monkeypatch.setattr(cloud._client, "async_request_api", always_refuse)
+    with pytest.raises(Exception) as refusal:
+        await cloud.async_set_message_callback("https://example.invalid/hook")
+    assert "given up" in str(refusal.value)
+
+
 # ===========================================================================
 # What a push is turned into, asked of the sorting itself
 # ===========================================================================

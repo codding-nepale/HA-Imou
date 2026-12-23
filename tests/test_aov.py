@@ -23,6 +23,7 @@ from custom_components.imou_vd1_local.const import (
     POWER_MODES_KNOWN,
     PROP_POWER_AUTOSAVE,
     PROP_POWER_MODE,
+    PROP_POWER_THRESHOLD,
     PROP_POWER_VLOG,
     SERVICE_POWER_SUPPLY,
     SUPPLY_ON_BATTERY,
@@ -34,6 +35,8 @@ DEVICE = "7G0ABC1DEF23456"
 ENTRY = "une-entree"
 # Any value at all from Imou's table that is not AOV.
 SAVING = 2
+# What the real peephole read while all this was being worked out.
+BATTERY = 65
 
 
 # -- reading a property answer -------------------------------------------- #
@@ -512,9 +515,13 @@ async def test_the_report_carries_nothing_that_should_not_be_pasted():
 
 
 class FakeStore:
-    def __init__(self, remembered: int | None = None) -> None:
+    def __init__(
+        self, remembered: int | None = None, levers: dict[str, int] | None = None
+    ) -> None:
         self.remembered = remembered
         self.writes: list[int | None] = []
+        self.levers = dict(levers or {})
+        self.lever_writes: list[dict[str, int] | None] = []
 
     def mode_before_aov(self, _entry_id: str) -> int | None:
         return self.remembered
@@ -522,6 +529,15 @@ class FakeStore:
     async def async_remember_mode(self, _entry_id: str, mode: int | None) -> None:
         self.remembered = mode
         self.writes.append(mode)
+
+    def levers_before_aov(self, _entry_id: str) -> dict[str, int]:
+        return dict(self.levers)
+
+    async def async_remember_levers(
+        self, _entry_id: str, levers: dict[str, int] | None
+    ) -> None:
+        self.levers = dict(levers or {})
+        self.lever_writes.append(levers)
 
 
 class FakeCloud:
@@ -539,6 +555,8 @@ class FakeCloud:
         self.sets: list[int] = []
         self.props: list[tuple[str, int]] = []
         self.supplies: list[int] = []
+        # What the peephole says its power settings currently are.
+        self.values: dict[str, int] = {}
         self.wakes = 0
 
     async def async_switch_supply(self, _device_id: str, work: int) -> SupplyResult:
@@ -562,6 +580,11 @@ class FakeCloud:
 
     async def async_set_property(self, _device_id: str, name: str, value: int) -> None:
         self.props.append((name, value))
+
+    async def async_properties(
+        self, _device_id: str, names: tuple[str, ...]
+    ) -> dict[str, int | None]:
+        return {name: self.values.get(name) for name in names}
 
     async def async_wake(self, _device_id: str) -> None:
         self.wakes += 1
@@ -618,7 +641,9 @@ def switch_with(
 ) -> VD1AovSwitch:
     """The entity with no Home Assistant around: only its logic is at play."""
     made = VD1AovSwitch.__new__(VD1AovSwitch)
-    made.coordinator = SimpleNamespace(device_id=DEVICE)
+    made.coordinator = SimpleNamespace(
+        device_id=DEVICE, data=SimpleNamespace(battery=BATTERY)
+    )
     made._runtime = SimpleNamespace(cloud=cloud)
     made._store = store
     made._entry_id = ENTRY
@@ -933,6 +958,128 @@ async def test_the_mode_the_device_landed_in_is_what_gets_remembered(later):
     )
     await switch.async_turn_off()
     assert store.remembered == 7
+
+
+# -- persuading a peephole that will not be told ---------------------------- #
+
+
+def persuadable(cloud, store, threshold=range(0, 101)):
+    return switch_with_levers(
+        cloud,
+        store,
+        {
+            PROP_POWER_MODE: {POWER_MODE_AOV},
+            PROP_POWER_AUTOSAVE: {0, 1},
+            PROP_POWER_THRESHOLD: set(threshold),
+        },
+    )
+
+
+async def test_the_threshold_is_put_above_the_charge(later):
+    """The whole reason the saving setting did nothing on its own.
+
+    `autoSave` says the peephole *may* fall back into saving; the
+    threshold is the battery level at which it does. The threshold sat
+    below the charge, so the condition it waits for was never met.
+    """
+    cloud, store = FakeCloud(mode=POWER_MODE_AOV), FakeStore(remembered=None)
+    switch = persuadable(cloud, store)
+    await switch.async_turn_off()
+    assert cloud.props == [(PROP_POWER_THRESHOLD, BATTERY), (PROP_POWER_AUTOSAVE, 1)]
+
+
+async def test_the_gentlest_threshold_that_works_is_the_one_chosen(later):
+    """It is the owner's setting being moved, not ours: no higher than
+    it has to go."""
+    cloud, store = FakeCloud(mode=POWER_MODE_AOV), FakeStore(remembered=None)
+    switch = persuadable(cloud, store, threshold={10, 50, 70, 90, 100})
+    await switch.async_turn_off()
+    assert cloud.props[0] == (PROP_POWER_THRESHOLD, 70)
+
+
+async def test_a_device_whose_thresholds_all_sit_below_gets_the_highest(later):
+    cloud, store = FakeCloud(mode=POWER_MODE_AOV), FakeStore(remembered=None)
+    switch = persuadable(cloud, store, threshold={10, 20, 30})
+    await switch.async_turn_off()
+    assert cloud.props[0] == (PROP_POWER_THRESHOLD, 30)
+
+
+async def test_the_threshold_goes_first_and_then_the_permission(later):
+    """Order matters: permission to save while the threshold is still
+    below the charge is permission to do nothing."""
+    cloud, store = FakeCloud(mode=POWER_MODE_AOV), FakeStore(remembered=None)
+    switch = persuadable(cloud, store)
+    await switch.async_turn_off()
+    assert [name for name, _ in cloud.props] == [
+        PROP_POWER_THRESHOLD,
+        PROP_POWER_AUTOSAVE,
+    ]
+
+
+async def test_what_was_there_first_is_written_down(later):
+    """So that turning always-on video back on gives the owner their own
+    settings back, instead of leaving ours behind for good."""
+    cloud, store = FakeCloud(mode=POWER_MODE_AOV), FakeStore(remembered=None)
+    cloud.values = {PROP_POWER_THRESHOLD: 20, PROP_POWER_AUTOSAVE: 0}
+    switch = persuadable(cloud, store)
+    await switch.async_turn_off()
+    assert store.levers == {PROP_POWER_THRESHOLD: 20, PROP_POWER_AUTOSAVE: 0}
+
+
+async def test_turning_it_back_on_puts_the_owners_settings_back_first(later):
+    """In that order on purpose: with the threshold still above the
+    charge, the device would be entitled to drop straight back out."""
+    cloud, store = FakeCloud(mode=SAVING), FakeStore(
+        levers={PROP_POWER_THRESHOLD: 20, PROP_POWER_AUTOSAVE: 0}
+    )
+    switch = persuadable(cloud, store)
+    await switch.async_turn_on()
+    assert cloud.props == [(PROP_POWER_THRESHOLD, 20), (PROP_POWER_AUTOSAVE, 0)]
+    assert cloud.sets == [POWER_MODE_AOV]
+    # And nothing is left to put back a second time.
+    assert store.levers == {}
+
+
+async def test_a_peephole_that_declares_neither_is_not_touched(later):
+    """Nothing is written on a hunch: without both settings there is no
+    condition to make true, and the refusal says so."""
+    cloud, store = FakeCloud(mode=POWER_MODE_AOV), FakeStore(remembered=None)
+    switch = switch_with_levers(cloud, store, {PROP_POWER_MODE: {POWER_MODE_AOV}})
+    with pytest.raises(HomeAssistantError):
+        await switch.async_turn_off()
+    assert cloud.props == []
+
+
+async def test_a_peephole_with_a_threshold_but_no_permission_is_not_touched(later):
+    cloud, store = FakeCloud(mode=POWER_MODE_AOV), FakeStore(remembered=None)
+    switch = switch_with_levers(
+        cloud,
+        store,
+        {PROP_POWER_MODE: {POWER_MODE_AOV}, PROP_POWER_THRESHOLD: {100}},
+    )
+    with pytest.raises(HomeAssistantError):
+        await switch.async_turn_off()
+    assert cloud.props == []
+
+
+async def test_the_supply_action_is_preferred_over_persuading(later):
+    """Asking outright beats arranging for the device to decide."""
+    cloud, store = FakeCloud(mode=POWER_MODE_AOV, lands_in=SAVING), FakeStore(
+        remembered=None
+    )
+    switch = switch_with_levers(
+        cloud,
+        store,
+        {
+            PROP_POWER_MODE: {POWER_MODE_AOV},
+            PROP_POWER_AUTOSAVE: {0, 1},
+            PROP_POWER_THRESHOLD: {100},
+        },
+        services=(SERVICE_POWER_SUPPLY,),
+    )
+    await switch.async_turn_off()
+    assert cloud.supplies == [SUPPLY_ON_BATTERY]
+    assert cloud.props == []
 
 
 async def test_putting_the_mode_back_still_wins_where_it_is_offered(later):

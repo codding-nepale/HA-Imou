@@ -609,9 +609,52 @@ class ImouCloud:
         firmwares still send; an account whose console has it unticked
         refuses the pair, so plainer shapes are tried in turn behind it.
         """
+        shape, last = await self._try_every_shape(url)
+        if shape is not None:
+            return shape
+        # Every shape refused while a subscription is already registered.
+        # Seen on this account: the plainest shape accepted at one reload
+        # and refused thirteen minutes later, with the registration still
+        # reading as on in between. A slot that is already taken is not an
+        # invalid parameter, whatever the code says -- so it is given up
+        # first, and then asked for again.
+        _LOGGER.debug("VD1: every shape refused; letting the subscription go")
+        try:
+            await self._client.async_request_api(
+                API_MESSAGE_CALLBACK_SET, {"status": "off"}
+            )
+        except Exception as exc:  # noqa: BLE001
+            _LOGGER.debug("VD1: the subscription would not even be let go: %s", exc)
+        else:
+            shape, retried = await self._try_every_shape(url)
+            if shape is not None:
+                _LOGGER.warning(
+                    "VD1: the Imou subscription had to be let go and taken "
+                    "again before the cloud would accept it (%s)",
+                    shape,
+                )
+                return shape
+            last = retried or last
+        raise ImouApiError(
+            f"{last} — the cloud refused every shape of the subscription, the "
+            f"plainest included, and refused them again after the existing "
+            f"one was given up. What is left is what the account has been "
+            f"granted. "
+            f"On the Imou developer console (open.imoulife.com outside China), "
+            f"under Message Push Service, tick Device Capability Messages and "
+            f"Device Status Messages and save — the page says changes take "
+            f"five minutes — then reload the integration"
+        )
+
+    async def _try_every_shape(
+        self, url: str
+    ) -> tuple[str | None, Exception | None]:
+        """Ask for the subscription, widest shape first.
+
+        Each later shape drops what an account may not have been granted,
+        so one of them fits every console.
+        """
         last: Exception | None = None
-        # Widest first. Each later shape drops what an account may not have
-        # been granted, so one of them fits every console.
         for flags in (
             "capabilityEvent,deviceStatus,alarm",
             "capabilityEvent,deviceStatus",
@@ -633,17 +676,8 @@ class ImouCloud:
                 _LOGGER.debug("VD1: callback flags %r refused: %s", flags, exc)
                 last = exc
                 continue
-            return f"flags {flags}"
-        raise ImouApiError(
-            f"{last} — the cloud refused every shape of the subscription, the "
-            f"plainest included. The address is not the question: turning the "
-            f"subscription off is accepted, so this application may speak to "
-            f"the endpoint. What is left is what the account has been granted. "
-            f"On the Imou developer console (open.imoulife.com outside China), "
-            f"under Message Push Service, tick Device Capability Messages and "
-            f"Device Status Messages and save — the page says changes take "
-            f"five minutes — then reload the integration"
-        )
+            return f"flags {flags}", None
+        return None, last
 
     async def async_describe_message_callback(self) -> str:
         """What the cloud currently has registered, in a form safe to log.

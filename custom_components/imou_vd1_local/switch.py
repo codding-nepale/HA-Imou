@@ -18,12 +18,16 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from . import VD1Runtime
 from .api import PowerShape
 from .const import (
+    AUTOSAVE_ON,
     DOMAIN,
     NAMED_CAPABILITIES,
+    PERSUADE_WITH,
     POWER_MODE_AOV,
     POWER_MODE_DATA,
     POWER_MODE_NAMES,
+    PROP_POWER_AUTOSAVE,
     PROP_POWER_MODE,
+    PROP_POWER_THRESHOLD,
     SERVICE_POWER_SUPPLY,
     SIGNAL_POWER_MODE,
     SUPPLY_ON_BATTERY,
@@ -232,17 +236,29 @@ class VD1AovSwitch(VD1Entity, SwitchEntity):
         self.async_write_ha_state()
         # Ask again once the device has had time, and say so if it did not
         # do what it was told. Optimism that is never checked is a lie.
+        self._wait_and_look()
+
+    async def _confirm(self, _now) -> None:
+        self._confirming = None
+        await self._read()
+
+    def _wait_and_look(self) -> None:
+        """Ask again once the device has had time, whatever was changed.
+
+        A battery peephole has to be woken, hear the order and apply it;
+        asking in the same breath only ever gets the old answer back.
+        Optimism that is never checked is a lie.
+        """
         if self._confirming:
             self._confirming()
         self._confirming = async_call_later(
             self.hass, CONFIRM_SECONDS, self._confirm
         )
 
-    async def _confirm(self, _now) -> None:
-        self._confirming = None
-        await self._read()
-
     async def async_turn_on(self, **kwargs) -> None:
+        # The owner's settings first. With the threshold still above the
+        # charge, the device would be entitled to drop straight back out.
+        await self._restore_levers()
         await self._write(POWER_MODE_AOV)
 
     async def async_turn_off(self, **kwargs) -> None:
@@ -273,7 +289,113 @@ class VD1AovSwitch(VD1Entity, SwitchEntity):
             await self._switch_supply()
             return
 
+        if await self._persuade():
+            return
+
         raise HomeAssistantError(self._why_it_cannot_stop(before))
+
+    def _threshold_above_the_charge(self) -> int | None:
+        """The lowest declared threshold that still sits above the battery.
+
+        Above the charge, and the device's own condition for saving power
+        is already met; the highest value would do as well, but the gentlest
+        one that works is the one to pick -- it is the owner's setting being
+        moved, not ours.
+        """
+        allowed = sorted(self._levers.get(PROP_POWER_THRESHOLD, set()))
+        if not allowed:
+            return None
+        charge = self._battery()
+        if charge is None:
+            return allowed[-1]
+        above = [v for v in allowed if v >= charge]
+        return above[0] if above else allowed[-1]
+
+    def _battery(self) -> int | None:
+        device = self.coordinator.data
+        for name in ("battery", "battery_level"):
+            value = getattr(device, name, None)
+            if isinstance(value, bool):
+                continue
+            if isinstance(value, (int, float)):
+                return int(value)
+            if isinstance(value, str) and value.strip().isdigit():
+                return int(value)
+        return None
+
+    async def _persuade(self) -> bool:
+        """Make the device's own condition for saving power true now.
+
+        It will not be told its mode, so it is not told: the settings that
+        decide when it falls back into saving are moved instead, and the
+        device changes mode itself. Which is what it does anyway -- this
+        one has been seen in a mode it never accepted being set to.
+
+        What was there first is read and written down, so turning always-on
+        video back on restores the owner's settings rather than leaving
+        ours behind. Returns False if the device declares neither setting,
+        in which case nothing was touched and the caller says so.
+        """
+        threshold = self._threshold_above_the_charge()
+        if threshold is None or not self._levers.get(PROP_POWER_AUTOSAVE):
+            return False
+
+        device_id = self.coordinator.device_id
+        was = await self._runtime.cloud.async_properties(device_id, PERSUADE_WITH)
+        kept = {name: value for name, value in was.items() if value is not None}
+        if kept:
+            await self._store.async_remember_levers(self._entry_id, kept)
+        else:
+            # It would not say what its settings are. They are still moved
+            # -- that is what was asked for -- but it is said out loud that
+            # there is nothing to put back afterwards.
+            _LOGGER.warning(
+                "VD1: the peephole did not say what its power settings were, "
+                "so turning always-on video back on cannot restore them"
+            )
+
+        for name, value in ((PROP_POWER_THRESHOLD, threshold), (PROP_POWER_AUTOSAVE, AUTOSAVE_ON)):
+            await self._pull(name, value)
+        _LOGGER.debug(
+            "VD1: battery %s, threshold moved to %s and saving allowed",
+            self._battery(),
+            threshold,
+        )
+        # The mode is the device's to change now, and it takes its time.
+        # Nothing is claimed here: what the mode really is gets read.
+        await self._read()
+        self._wait_and_look()
+        return True
+
+    async def _pull(self, name: str, value: int) -> None:
+        """Write one of the power settings, waking the peephole as needed."""
+        device_id = self.coordinator.device_id
+        cloud = self._runtime.cloud
+        try:
+            await cloud.async_set_property(device_id, name, value)
+        except Exception as first:  # noqa: BLE001
+            _LOGGER.debug("VD1: first attempt at %s: %s", name, first)
+            try:
+                await cloud.async_wake(device_id)
+                await cloud.async_set_property(device_id, name, value)
+            except Exception as second:  # noqa: BLE001
+                raise HomeAssistantError(
+                    f"the peephole would not take {name}: {second}"
+                ) from second
+
+    async def _restore_levers(self) -> None:
+        """Put the owner's power settings back, before asking for the mode.
+
+        In that order on purpose: with the threshold still above the
+        charge, the device would be entitled to drop straight back out of
+        always-on video.
+        """
+        kept = self._store.levers_before_aov(self._entry_id)
+        for name in PERSUADE_WITH:
+            if name in kept:
+                await self._pull(name, kept[name])
+        if kept:
+            await self._store.async_remember_levers(self._entry_id, None)
 
     async def _switch_supply(self) -> None:
         """Put the peephole back on its battery, waking it if it is asleep.
@@ -320,11 +442,7 @@ class VD1AovSwitch(VD1Entity, SwitchEntity):
             self.async_write_ha_state()
         # Checked again once the device has had its time, like every other
         # change here. Optimism that is never checked is a lie.
-        if self._confirming:
-            self._confirming()
-        self._confirming = async_call_later(
-            self.hass, CONFIRM_SECONDS, self._confirm
-        )
+        self._wait_and_look()
 
     def _why_it_cannot_stop(self, before: int | None) -> str:
         """Say what the device offers, not merely that it refused.

@@ -43,6 +43,7 @@ class VD1Store:
         self._settings: dict[str, dict[str, Any]] = {}
         self._kept: dict[str, list[str]] = {}
         self._modes: dict[str, int] = {}
+        self._levers: dict[str, dict[str, int]] = {}
 
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
@@ -51,6 +52,7 @@ class VD1Store:
         # Absent from anything written before this existed, and a missing
         # bucket is simply an empty one: no migration to pay for.
         self._modes = data.get("modes", {})
+        self._levers = data.get("levers", {})
 
     def settings(self, entry_id: str) -> dict[str, Any]:
         return {**DEFAULT_SETTINGS, **self._settings.get(entry_id, {})}
@@ -93,7 +95,32 @@ class VD1Store:
             self._modes[entry_id] = int(mode)
         await self._save()
 
+    def levers_before_aov(self, entry_id: str) -> dict[str, int]:
+        """The power settings as they stood before we moved them.
+
+        A peephole that will not be told its mode has to be persuaded into
+        one instead, by moving the settings that decide when it saves
+        power. Those settings are the owner's, not ours: what they were is
+        written down first, so that turning always-on video back on puts
+        them back rather than leaving our values behind for good.
+        """
+        return dict(self._levers.get(entry_id) or {})
+
+    async def async_remember_levers(
+        self, entry_id: str, levers: dict[str, int] | None
+    ) -> None:
+        if not levers:
+            self._levers.pop(entry_id, None)
+        else:
+            self._levers[entry_id] = {str(k): int(v) for k, v in levers.items()}
+        await self._save()
+
     async def _save(self) -> None:
         await self._store.async_save(
-            {"settings": self._settings, "kept": self._kept, "modes": self._modes}
+            {
+                "settings": self._settings,
+                "kept": self._kept,
+                "modes": self._modes,
+                "levers": self._levers,
+            }
         )
