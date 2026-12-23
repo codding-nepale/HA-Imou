@@ -246,3 +246,16 @@ def test_every_operator_answers_in_single_precision(op, inputs):
     arrays = [np.array(values) for values in inputs]
     attrs = {"axis": 0} if op == "Concat" else {}
     assert OPS[op](*arrays, attrs=attrs).dtype == np.float32
+
+
+def test_clip_refuses_bounds_written_the_old_way():
+    # Before opset 11 the bounds were attributes. Passing over them would
+    # hand the input back unclipped.
+    with pytest.raises(ValueError, match="Clip: unsupported attribute 'max', 'min'"):
+        OPS["Clip"](_f32([9.0]), attrs={"min": 0.0, "max": 6.0})
+
+
+@pytest.mark.parametrize("op", sorted(OPS))
+def test_no_operator_passes_over_an_attribute_it_does_not_know(op):
+    with pytest.raises(ValueError, match=f"{op}: unsupported attribute 'surprise'"):
+        OPS[op](_f32([1.0]), attrs={"surprise": 1})

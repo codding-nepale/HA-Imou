@@ -4,7 +4,8 @@ Each entry of ``OPS`` takes a node's input arrays positionally, in the
 order ONNX lists them, then the node's attributes as ``attrs``. An
 optional input a model left out may be passed as ``None`` or not at all,
 so it is always one with a default. An attribute left out means what ONNX
-says it means.
+says it means. An attribute an operator does not act on is refused, since
+passing over it would give numbers that look right and are not.
 """
 
 from __future__ import annotations
@@ -20,16 +21,27 @@ Attrs = dict[str, Any]
 OPS: dict[str, Callable[..., np.ndarray]] = {}
 
 
-def _operator(name: str) -> Callable[[Callable[..., Any]], Callable[..., np.ndarray]]:
-    """File a function in ``OPS``, its answer brought to single precision.
+def _operator(
+    name: str, *honoured: str
+) -> Callable[[Callable[..., Any]], Callable[..., np.ndarray]]:
+    """File a function in ``OPS``, to be given only what it can act on.
 
-    numpy widens to double on the slightest excuse, which would double what
-    every later node has to hold and compute. It is seen to here, once, so
-    that no operator has to remember it.
+    ``honoured`` names the attributes it reads. Any other is an error: older
+    opsets wrote as attributes what are now inputs, a Clip's bounds among
+    them, and one the conversion missed must stop the model here.
+
+    Its answer is brought to single precision. numpy widens to double on the
+    slightest excuse, which would double what every later node has to hold
+    and compute. Both are seen to here, once, so that no operator has to
+    remember them.
     """
 
     def register(function: Callable[..., Any]) -> Callable[..., np.ndarray]:
         def run(*inputs: np.ndarray | None, attrs: Attrs) -> np.ndarray:
+            unknown = sorted(set(attrs).difference(honoured))
+            if unknown:
+                keys = ", ".join(map(repr, unknown))
+                raise ValueError(f"{name}: unsupported attribute {keys}")
             return np.asarray(function(*inputs, attrs=attrs), dtype=np.float32)
 
         OPS[name] = run
@@ -59,7 +71,7 @@ def _sigmoid(x: np.ndarray, *, attrs: Attrs) -> np.ndarray:
     return np.exp(-np.logaddexp(0, -x))
 
 
-@_operator("Softmax")
+@_operator("Softmax", "axis")
 def _softmax(x: np.ndarray, *, attrs: Attrs) -> np.ndarray:
     axis = attrs.get("axis", -1)
     # Taking the largest value off changes no ratio and keeps exp() in range,
@@ -88,12 +100,12 @@ def _div(a: np.ndarray, b: np.ndarray, *, attrs: Attrs) -> np.ndarray:
     return a / b
 
 
-@_operator("Concat")
+@_operator("Concat", "axis")
 def _concat(*inputs: np.ndarray, attrs: Attrs) -> np.ndarray:
     return np.concatenate(inputs, axis=attrs["axis"])
 
 
-@_operator("Reshape")
+@_operator("Reshape", "allowzero")
 def _reshape(x: np.ndarray, shape: np.ndarray, *, attrs: Attrs) -> np.ndarray:
     target = [int(size) for size in shape]
     # A zero stands for "as it was", unless the model says it means zero.
@@ -107,12 +119,12 @@ def _reshape(x: np.ndarray, shape: np.ndarray, *, attrs: Attrs) -> np.ndarray:
     return x.reshape(target)
 
 
-@_operator("Transpose")
+@_operator("Transpose", "perm")
 def _transpose(x: np.ndarray, *, attrs: Attrs) -> np.ndarray:
     return x.transpose(attrs.get("perm"))
 
 
-@_operator("Flatten")
+@_operator("Flatten", "axis")
 def _flatten(x: np.ndarray, *, attrs: Attrs) -> np.ndarray:
     axis = attrs.get("axis", 1)
     # Both sizes are spelled out: numpy cannot infer a -1 in an empty array.
@@ -160,7 +172,7 @@ def _slice(
 _PAD_MODES = ("constant", "edge", "reflect")
 
 
-@_operator("Pad")
+@_operator("Pad", "mode")
 def _pad(
     x: np.ndarray,
     pads: np.ndarray,
