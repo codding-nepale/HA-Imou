@@ -1,10 +1,10 @@
 """Réception des événements Imou par webhook push (sonnette, mouvement).
 
-La plateforme signe ses envois, du même geste que son API : une empreinte
-md5 de l'heure, du nonce et du secret de l'application. On la vérifie donc,
-et un envoi mal signé n'est pas traité. S'y ajoutent, en profondeur, un
-identifiant de webhook non devinable et un filtrage sur l'identifiant
-d'appareil. L'URL publique de Home Assistant (p. ex. Cloudflare) doit être
+La plateforme signe les requêtes de son API, pas ses envois : aucun format
+documenté ne porte de bloc `system`, et ceux reçus n'en ont pas. Ce qui garde
+l'adresse est donc l'identifiant de webhook non devinable, puis l'appareil et
+l'application que l'envoi nomme. Si une signature est présente malgré tout,
+elle est vérifiée, et un envoi mal signé n'est pas traité. L'URL publique de Home Assistant (p. ex. Cloudflare) doit être
 joignable depuis Internet.
 
 Le catalogue v2 du VD1 n'expose pas d'événement « bouton » : le msgType exact
@@ -30,6 +30,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.network import NoURLAvailableError, get_url
 
 from .const import (
+    CONF_APP_ID,
     CONF_APP_SECRET,
     DOMAIN,
     STATUS_OFFLINE,
@@ -51,6 +52,12 @@ NONCES_KEPT = 4096
 _seen: dict[str, float] = {}
 
 MOTION_TYPES = {"131330", "218103808", "motion", "humanDetect", "217"}
+
+# The older "alarm" subscription, which is the fallback when the current one
+# is refused, wraps every event of a device with a productId in one msgType
+# and says which event it was by number: motion, then person.
+LEGACY_EVENT_TYPE = "iotEvent"
+LEGACY_MOTION_EVENTS = {"32000", "33000"}
 
 # The callback is registered with callbackFlag="alarm,deviceStatus", so the
 # cloud already pushes status changes as they happen — no polling, no call
@@ -77,6 +84,7 @@ async def async_register_push(
 ) -> None:
     """Enregistre le webhook et déclare son URL au cloud Imou."""
     device_id = coordinator.device_id
+    app_id = entry.data.get(CONF_APP_ID, "")
     app_secret = entry.data[CONF_APP_SECRET]
     webhook_id = entry.data.get("webhook_id") or webhook.async_generate_id()
     if entry.data.get("webhook_id") != webhook_id:
@@ -96,14 +104,19 @@ async def async_register_push(
             # gets the callback registered.
             return Response(status=200)
 
-        if not _signed_by_the_platform(payload, app_secret):
+        if not isinstance(payload, dict) or not payload:
+            # The platform's check of the address, which arrives as `{}`.
+            return Response(status=200)
+
+        if not _may_be_acted_on(payload, app_id, app_secret, device_id):
             # Answer plainly all the same: the platform gives up on an
-            # address that stops returning 2xx, and an unsigned caller
-            # learns nothing from a 200 it was going to get anyway.
+            # address that stops returning 2xx, and a caller who has no
+            # business here learns nothing from a 200 it was going to get
+            # anyway.
             _LOGGER.warning(
-                "VD1: a push arrived that is not signed with this "
-                "application's secret, so it was not acted on. Fields "
-                "present: %s",
+                "VD1: a push arrived that is not for this device and "
+                "application, or whose signature is wrong, so it was not "
+                "acted on. Fields present: %s",
                 sorted(payload)[:12],
             )
             return Response(status=200)
@@ -173,17 +186,46 @@ async def async_register_push(
         )
 
 
+def _device_named_by(payload: dict[str, Any]) -> str:
+    """The device a push says it is about: `deviceId`, or `did` when older."""
+    body = payload.get("body")
+    return str(
+        payload.get("deviceId")
+        or payload.get("did")
+        or (body.get("deviceId") if isinstance(body, dict) else None)
+        or ""
+    )
+
+
+def _may_be_acted_on(
+    payload: dict[str, Any], app_id: str, app_secret: str, device_id: str
+) -> bool:
+    """True when a push is ours to act on.
+
+    The `system` block and its signature belong to the requests made *to* the
+    OpenAPI. None of the push formats Imou documents carries one, and neither
+    do the pushes that really arrive, so requiring it turned every event away.
+
+    Without a signature, what guards the address is the webhook id, which
+    cannot be guessed. A push must also name this device, and this application
+    whenever it names one (the documented capability messages leave it out).
+    A signature that is there anyway still has to be right.
+    """
+    if "system" in payload:
+        return _signed_by_the_platform(payload, app_secret)
+    if _device_named_by(payload) != device_id:
+        return False
+    named = payload.get("appId")
+    return named is None or str(named) == app_id
+
+
 def _signed_by_the_platform(payload: dict[str, Any], app_secret: str) -> bool:
-    """True when this push carries the platform's own signature.
+    """True when the signature this push carries is the platform's own.
 
     The same scheme the OpenAPI uses for its requests: an md5 of the time,
     the nonce and the application's secret, which only the platform and this
     instance know. The address itself is unguessable, but it travels in
     settings and in logs, and this is what makes knowing it insufficient.
-
-    A request with no `system` block is not treated as an event. The check
-    the platform makes before accepting an address arrives empty, so it must
-    not be read as a forgery -- there is simply nothing in it to act on.
 
     The signature covers the time, the nonce and the secret, but not what is
     being said. So one seen on the wire would otherwise forge any event, for
@@ -240,18 +282,14 @@ def _status_from(payload: dict[str, Any]) -> str | None:
             value = source.get(key)
             if isinstance(value, str) and value.lower() in STATUS_WORDS:
                 return STATUS_WORDS[value.lower()]
-    return None
+    # Device status messages have no status field: the msgType is the status.
+    return STATUS_WORDS.get(str(payload.get("msgType") or "").lower())
 
 
 def _dispatch(
     hass: HomeAssistant, coordinator, device_id: str, payload: dict[str, Any]
 ) -> None:
-    did = str(
-        payload.get("deviceId")
-        or payload.get("did")
-        or (payload.get("body") or {}).get("deviceId")
-        or ""
-    )
+    did = _device_named_by(payload)
     if did and did != device_id:
         return
 
@@ -268,7 +306,13 @@ def _dispatch(
         return
 
     low = msg_type.lower()
-    if msg_type in MOTION_TYPES or "motion" in low or "detect" in low:
+    content = payload.get("content")
+    legacy_motion = (
+        msg_type == LEGACY_EVENT_TYPE
+        and isinstance(content, dict)
+        and str(content.get("event")) in LEGACY_MOTION_EVENTS
+    )
+    if msg_type in MOTION_TYPES or "motion" in low or "detect" in low or legacy_motion:
         async_dispatcher_send(hass, _signal(SIGNAL_MOTION, device_id), payload)
     else:
         # Keys only, never values: a push may carry URLs or tokens.
