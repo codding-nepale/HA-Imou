@@ -176,6 +176,30 @@ def test_the_value_that_means_watching_is_the_documented_one():
     assert POWER_MODE_AOV == 10
 
 
+async def test_a_span_too_wide_to_spell_out_is_not_spelled_out():
+    """The bounds come from the cloud, and a whole 32-bit span is a legal
+    thing for it to name. Writing that one out would spend the machine's
+    memory at setup, on a number this side chose to believe."""
+    cloud = cloud_with(
+        listing(dataType={"type": "int", "specs": {"range": [0, 2147483647]}})
+    )
+    levers = await cloud.async_power_levers(DEVICE)
+    # No useful constraint, so the documented table stands -- and nothing
+    # the size of a telephone directory was built to find that out.
+    assert levers[PROP_POWER_MODE] == set(POWER_MODES_KNOWN)
+
+
+async def test_a_wide_span_is_reported_as_its_two_bounds():
+    cloud = cloud_with(
+        listing(dataType={"type": "int", "specs": {"range": [0, 2147483647]}})
+    )
+    report = await cloud.async_capability_report(DEVICE)
+    assert report["properties"][PROP_POWER_MODE]["accepts"] == {
+        "min": 0,
+        "max": 2147483647,
+    }
+
+
 async def test_the_report_says_what_each_property_takes():
     cloud = cloud_with(enum(SAVING, POWER_MODE_AOV))
     report = await cloud.async_capability_report(DEVICE)

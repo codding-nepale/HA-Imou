@@ -91,6 +91,12 @@ POWER_MODES_KNOWN = frozenset({0, 2, 3, 5, 6, 7, 8, 10, 14})
 # Always-on video is a time-lapse kept running, which is why `vlog` is
 # tried first; `autoSave` is the device's own willingness to drop back
 # into a saving mode.
+# How wide a declared range may be before it is spelled out value by
+# value. The bounds arrive from the cloud, and a whole 32-bit span is a
+# legal thing for it to name: writing that one out would spend the
+# machine's memory at setup, on a number this side chose to believe.
+# Nothing in the power domain has more than a handful of settings.
+MAX_SPELLED_SPAN = 256
 PROP_POWER_VLOG = "power.mode.vlog"
 PROP_POWER_AUTOSAVE = "power.mode.autoSave"
 POWER_LEVERS = (PROP_POWER_MODE, PROP_POWER_VLOG, PROP_POWER_AUTOSAVE)

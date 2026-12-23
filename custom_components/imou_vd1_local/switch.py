@@ -297,4 +297,16 @@ class VD1AovSwitch(VD1Entity, SwitchEntity):
                 raise HomeAssistantError(
                     f"the peephole would not take {name}: {second}"
                 ) from second
+        # The same delay a mode change is given, for the same reason: the
+        # device applies in its own time. What is read back is the *mode*,
+        # and this lever is not it -- a peephole may stop watching while
+        # its mode still answers always-on video. So the reading is taken
+        # as it comes and said as it is, rather than this side deciding
+        # what the lever must have done.
+        _LOGGER.debug("VD1: %s set to %s to leave always-on video", name, value)
         await self._read()
+        if self._confirming:
+            self._confirming()
+        self._confirming = async_call_later(
+            self.hass, CONFIRM_SECONDS, self._confirm
+        )

@@ -29,6 +29,7 @@ from .const import (
     API_PROPERTY_SET,
     API_WAKE,
     LOCAL_USER,
+    MAX_SPELLED_SPAN,
     POWER_LEVERS,
     POWER_MODES_KNOWN,
     PROP_POWER_MODE,
@@ -65,17 +66,42 @@ def _capability_shape(answer: Any) -> dict[str, Any]:
     found: dict[str, Any] = {}
     for prop in _properties_of(answer):
         specs = (prop.get("dataType") or {}).get("specs") or {}
-        allowed = sorted(_values_in(specs)) if _values_in(specs) else None
+        # Asked once, and a range is reported as its two bounds rather than
+        # spelled out: a report is for reading, and nobody reads a million
+        # numbers.
+        values = _values_in(specs)
+        span = _span_in(specs)
+        accepts: Any = sorted(values) if values else None
+        if accepts is None and span is not None:
+            accepts = {"min": span[0], "max": span[1]}
         found[str(prop["propertyId"])] = {
             "writable": "w" in str(prop.get("accessMode") or "rw"),
-            "accepts": allowed,
+            "accepts": accepts,
             "name": prop.get("name"),
         }
     return {"properties": dict(sorted(found.items()))}
 
 
+def _span_in(specs: dict[str, Any]) -> tuple[int, int] | None:
+    """The two bounds a specs block names, if it names a range at all."""
+    span = specs.get("range") or []
+    if len(span) != 2:
+        return None
+    low, high = _whole(span[0]), _whole(span[1])
+    if low is None or high is None or low > high:
+        return None
+    return low, high
+
+
 def _values_in(specs: dict[str, Any]) -> set[int]:
-    """The whole numbers a specs block allows, from its list or its range."""
+    """The whole numbers a specs block allows, from its list or its range.
+
+    A range is only spelled out while it is small. The bounds come from the
+    cloud, and ``[0, 2147483647]`` is a perfectly legal thing for it to say
+    -- spelling that one out would spend the machine's memory at setup, on
+    a number this side chose to believe. Past the cap the range is read as
+    no useful constraint at all, which is what a span that wide is.
+    """
     listed = {
         found
         for entry in specs.get("list") or []
@@ -83,12 +109,10 @@ def _values_in(specs: dict[str, Any]) -> set[int]:
     }
     if listed:
         return listed
-    span = specs.get("range") or []
-    if len(span) == 2:
-        low, high = _whole(span[0]), _whole(span[1])
-        if low is not None and high is not None and low <= high:
-            return set(range(low, high + 1))
-    return set()
+    span = _span_in(specs)
+    if span is None or span[1] - span[0] > MAX_SPELLED_SPAN:
+        return set()
+    return set(range(span[0], span[1] + 1))
 
 
 def _writable_values(answer: Any, property_id: str) -> set[int] | None:
