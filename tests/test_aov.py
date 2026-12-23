@@ -19,6 +19,7 @@ from custom_components.imou_vd1_local.binary_sensor import VD1Motion
 from custom_components.imou_vd1_local.const import (
     POWER_MODE_AOV,
     POWER_MODE_DATA,
+    POWER_MODES_KNOWN,
     PROP_POWER_MODE,
 )
 from custom_components.imou_vd1_local.store import VD1Store
@@ -84,6 +85,21 @@ def cloud_with(answer=None, fail_first=False) -> ImouCloud:
     return made
 
 
+def listing(**kwargs) -> dict:
+    """A capability list naming the power mode, shaped as Imou documents it."""
+    prop = {"propertyId": PROP_POWER_MODE, "accessMode": "rw", **kwargs}
+    return {"data": {"capabilities": [{"properties": [prop]}]}}
+
+
+def enum(*values: int) -> dict:
+    return listing(
+        dataType={
+            "type": "enum",
+            "specs": {"list": [{"value": str(v)} for v in values]},
+        }
+    )
+
+
 async def test_a_device_that_will_not_say_is_taken_as_unable():
     """Silence reads as "no".
 
@@ -91,17 +107,57 @@ async def test_a_device_that_will_not_say_is_taken_as_unable():
     be worse than offering nothing at all.
     """
     cloud = cloud_with(fail_first=True)
-    assert await cloud.async_supports_power_mode(DEVICE) is False
+    assert await cloud.async_power_modes(DEVICE) == set()
 
 
-async def test_a_device_that_lists_the_property_can_be_switched():
-    cloud = cloud_with({"capabilities": [{"id": PROP_POWER_MODE}]})
-    assert await cloud.async_supports_power_mode(DEVICE) is True
+async def test_a_device_that_lists_other_properties_offers_nothing():
+    cloud = cloud_with(
+        {
+            "data": {
+                "capabilities": [
+                    {"properties": [{"propertyId": "power.battery.level"}]}
+                ]
+            }
+        }
+    )
+    assert await cloud.async_power_modes(DEVICE) == set()
 
 
-async def test_a_device_that_lists_other_properties_cannot():
-    cloud = cloud_with({"capabilities": [{"id": "power.battery.level"}]})
-    assert await cloud.async_supports_power_mode(DEVICE) is False
+async def test_only_the_values_the_device_names_are_offered():
+    """The whole point of asking. A VD1 answers with one value, always-on
+    video, so the way back is not on offer -- which is exactly what the
+    cloud said in the refusal this came from: allowed range {"values":
+    ["10"]}. Finding that out from the refusal is finding out too late."""
+    cloud = cloud_with(enum(POWER_MODE_AOV))
+    assert await cloud.async_power_modes(DEVICE) == {POWER_MODE_AOV}
+
+
+async def test_a_device_that_names_several_offers_them_all():
+    cloud = cloud_with(enum(SAVING, POWER_MODE_AOV))
+    assert await cloud.async_power_modes(DEVICE) == {SAVING, POWER_MODE_AOV}
+
+
+async def test_a_range_is_read_as_the_values_it_spans():
+    cloud = cloud_with(listing(dataType={"type": "int", "specs": {"range": [0, 3]}}))
+    assert await cloud.async_power_modes(DEVICE) == {0, 1, 2, 3}
+
+
+async def test_a_property_that_cannot_be_written_offers_nothing():
+    """Read-only is not a switch, whatever values it would report."""
+    cloud = cloud_with(
+        listing(
+            accessMode="r",
+            dataType={"type": "enum", "specs": {"list": [{"value": "10"}]}},
+        )
+    )
+    assert await cloud.async_power_modes(DEVICE) == set()
+
+
+async def test_a_device_that_names_no_constraint_falls_back_to_the_table():
+    """It has not narrowed them; refusing on its silence would hide a
+    control that works."""
+    cloud = cloud_with(listing())
+    assert await cloud.async_power_modes(DEVICE) == set(POWER_MODES_KNOWN)
 
 
 async def test_the_mode_is_written_as_a_property():
@@ -200,13 +256,16 @@ def _no_dispatcher(monkeypatch):
     )
 
 
-def switch_with(cloud: FakeCloud, store: FakeStore) -> VD1AovSwitch:
+def switch_with(
+    cloud: FakeCloud, store: FakeStore, accepted: set[int] | None = None
+) -> VD1AovSwitch:
     """The entity with no Home Assistant around: only its logic is at play."""
     made = VD1AovSwitch.__new__(VD1AovSwitch)
     made.coordinator = SimpleNamespace(device_id=DEVICE)
     made._runtime = SimpleNamespace(cloud=cloud)
     made._store = store
     made._entry_id = ENTRY
+    made._accepted = {SAVING, POWER_MODE_AOV} if accepted is None else set(accepted)
     made._mode = None
     made._confirming = None
     # Just enough Home Assistant for the shelf the motion sensor reads.
@@ -346,6 +405,37 @@ async def test_switching_off_with_nothing_remembered_says_so():
     with pytest.raises(HomeAssistantError) as refusal:
         await switch.async_turn_off()
     assert "Imou" in str(refusal.value)
+    assert cloud.sets == []
+
+
+async def test_a_peephole_that_only_takes_watching_says_so_before_trying(later):
+    """The fault that produced this: a VD1 accepts one value for this
+    setting, so "off" has nowhere to go. Said here as a sentence, before
+    anything is sent, rather than coming back from the cloud as
+    `DV2004:Parameter power.mode.mode is invalid`.
+    """
+    cloud, store = FakeCloud(mode=POWER_MODE_AOV), FakeStore(remembered=None)
+    switch = switch_with(cloud, store, accepted={POWER_MODE_AOV})
+    with pytest.raises(HomeAssistantError) as refusal:
+        await switch.async_turn_off()
+    said = str(refusal.value)
+    assert "no setting here but always-on video" in said
+    # And it must not offer a way back that this device does not have: the
+    # refusal underneath says "choose a mode once and this switch can
+    # return to it", which on a peephole that takes only always-on video
+    # would be a promise nothing can keep.
+    assert "can return to it" not in said
+    assert cloud.sets == []
+
+
+async def test_a_mode_the_device_no_longer_takes_is_not_sent(later):
+    """Remembered, but refused since. Name what it does take rather than
+    push a value and let the cloud do the explaining."""
+    cloud, store = FakeCloud(mode=POWER_MODE_AOV), FakeStore(remembered=3)
+    switch = switch_with(cloud, store, accepted={SAVING, POWER_MODE_AOV})
+    with pytest.raises(HomeAssistantError) as refusal:
+        await switch.async_turn_off()
+    assert "2" in str(refusal.value)
     assert cloud.sets == []
 
 

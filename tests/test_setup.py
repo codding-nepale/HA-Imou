@@ -90,8 +90,8 @@ async def installed(hass, no_jpeg, tmp_path):
         # Without this, the switch platform asks the cloud whether it can
         # change the power mode -- and opens a real socket.
         patch(
-            "custom_components.imou_vd1_local.api.ImouCloud.async_supports_power_mode",
-            AsyncMock(return_value=False),
+            "custom_components.imou_vd1_local.api.ImouCloud.async_power_modes",
+            AsyncMock(return_value=set()),
         ),
         patch("custom_components.imou_vd1_local.panel.frontend"),
         patch("custom_components.imou_vd1_local.add_extra_js_url"),

@@ -29,11 +29,61 @@ from .const import (
     API_PROPERTY_SET,
     API_WAKE,
     LOCAL_USER,
+    POWER_MODES_KNOWN,
     PROP_POWER_MODE,
     PROP_TLS,
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _whole(value: Any) -> int | None:
+    """The whole number a value carries, or None if it is not one."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    try:
+        return int(str(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def _accepted_values(answer: Any, property_id: str) -> set[int]:
+    """What a capability list says may be written to one property.
+
+    The constraint sits under ``dataType.specs``: ``list`` for an enum, as
+    entries carrying a ``value``, or ``range`` as ``[min, max]``. A property
+    whose ``accessMode`` has no ``w`` cannot be written at all, whatever its
+    values say, and is reported as accepting none.
+
+    A property that is there but names no constraint falls back to the nine
+    values Imou's own table documents: the device has not narrowed them, and
+    refusing on its silence would hide a control that works.
+    """
+    if not isinstance(answer, dict):
+        return set()
+    for capability in (answer.get("data") or answer).get("capabilities") or []:
+        for prop in (capability or {}).get("properties") or []:
+            if (prop or {}).get("propertyId") != property_id:
+                continue
+            if "w" not in str(prop.get("accessMode") or "rw"):
+                return set()
+            specs = (prop.get("dataType") or {}).get("specs") or {}
+            listed = {
+                found
+                for entry in specs.get("list") or []
+                if (found := _whole((entry or {}).get("value"))) is not None
+            }
+            if listed:
+                return listed
+            span = specs.get("range") or []
+            if len(span) == 2:
+                low, high = _whole(span[0]), _whole(span[1])
+                if low is not None and high is not None and low <= high:
+                    return set(range(low, high + 1))
+            return set(POWER_MODES_KNOWN)
+    return set()
 
 
 def _int_at(answer: Any, key: str) -> int | None:
@@ -187,13 +237,18 @@ class ImouCloud:
 
     # --- how the device spends its battery ---------------------------- #
 
-    async def async_supports_power_mode(self, device_id: str) -> bool:
-        """Whether this device lets its power mode be read and written.
+    async def async_power_modes(self, device_id: str) -> set[int]:
+        """The power modes this device will actually accept being set to.
 
-        Asked rather than assumed: writing a property a device does not
-        have is refused with DV2003, and a switch that cannot work is
-        worse than no switch at all. A device that will not answer the
-        question is read as "no" -- the quiet side to be wrong on.
+        Asked rather than assumed, and asked for the *values* rather than
+        merely whether the property exists. A VD1 answers that only one is
+        allowed -- always-on video -- so it can be told to start watching
+        and never to stop, and a switch offering the way back promises
+        something the device refuses. Learning that from a refusal, after
+        the press, is finding out too late.
+
+        An empty set means no switch: the property is missing, read-only,
+        or the device would not say. The quiet side to be wrong on.
         """
         try:
             answer = await self._client.async_request_api(
@@ -201,8 +256,8 @@ class ImouCloud:
             )
         except Exception as exc:  # noqa: BLE001
             _LOGGER.debug("VD1: capability list refused: %s", exc)
-            return False
-        return PROP_POWER_MODE in str(answer)
+            return set()
+        return _accepted_values(answer, PROP_POWER_MODE)
 
     async def async_power_mode(self, device_id: str) -> int | None:
         """The mode the device is in, or None if it will not say."""

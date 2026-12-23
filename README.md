@@ -150,11 +150,17 @@ What you can choose there:
   > trigger is set. Detection runs only in always-on video, and that is
   > paid for in battery — weeks of life rather than months.
   >
-  > The **Always-on video** switch turns it on and off from here, on a
-  > device that says it has the setting. Switching it off puts back the
-  > mode the peephole was in, not one chosen for you; if it has only ever
-  > been seen watching, the switch says so instead of guessing, and you
-  > pick the mode you want once in the Imou app.
+  > The **Always-on video** switch turns it on from here, on a device
+  > that says it has the setting. Whether it can turn it *off* is the
+  > device's call, not ours: the integration asks which values it
+  > accepts, and **a VD1 answers with exactly one — always-on video**. So
+  > a peephole can be told to start watching and never to stop, and the
+  > switch says that plainly rather than letting the cloud refuse the
+  > press. Leaving always-on video is done in the Imou app; the switch
+  > follows.
+  >
+  > Where a device does accept more than one, switching off puts back the
+  > mode the peephole was in, not one chosen for you.
 
 - **An exception**: *do not record while **that** entity is **that** state*.
   It covers the case the peephole was bought for — something moves, but

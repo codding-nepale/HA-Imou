@@ -54,9 +54,12 @@ async def async_setup_entry(
     # that cannot be put into always-on video gets no switch at all,
     # rather than one that refuses every press.
     device_id = runtime.coordinator.device_id
-    if await runtime.cloud.async_supports_power_mode(device_id):
+    accepted = await runtime.cloud.async_power_modes(device_id)
+    if POWER_MODE_AOV in accepted:
         recorder = await async_recorder_for(hass, runtime, entry.entry_id)
-        entities.append(VD1AovSwitch(runtime, recorder.store, entry.entry_id))
+        entities.append(
+            VD1AovSwitch(runtime, recorder.store, entry.entry_id, accepted)
+        )
     async_add_entities(entities)
 
 
@@ -125,11 +128,18 @@ class VD1AovSwitch(VD1Entity, SwitchEntity):
     # when the entity arrives and after every write of our own.
     _attr_should_poll = False
 
-    def __init__(self, runtime: VD1Runtime, store: VD1Store, entry_id: str) -> None:
+    def __init__(
+        self,
+        runtime: VD1Runtime,
+        store: VD1Store,
+        entry_id: str,
+        accepted: set[int],
+    ) -> None:
         super().__init__(runtime.coordinator)
         self._runtime = runtime
         self._store = store
         self._entry_id = entry_id
+        self._accepted = set(accepted)
         self._attr_unique_id = f"{runtime.coordinator.device_id}_aov"
         self._mode: int | None = None
         self._confirming = None
@@ -229,11 +239,28 @@ class VD1AovSwitch(VD1Entity, SwitchEntity):
         await self._write(POWER_MODE_AOV)
 
     async def async_turn_off(self, **kwargs) -> None:
+        # Refused here rather than by the cloud, so what comes back is a
+        # sentence instead of DV2004. A VD1 accepts exactly one value for
+        # this setting, which means it can be told to start watching and
+        # never to stop -- there is no way back through this door.
+        if self._accepted and self._accepted <= {POWER_MODE_AOV}:
+            raise HomeAssistantError(
+                "this peephole accepts no setting here but always-on video, "
+                "so it cannot be told to stop watching from Home Assistant. "
+                "Change the mode in the Imou app; this switch will follow"
+            )
         before = self._store.mode_before_aov(self._entry_id)
         if before is None:
             raise HomeAssistantError(
                 "this peephole has only ever been seen watching, so there is "
                 "no earlier setting to put back. Choose the mode you want in "
                 "the Imou app once; after that this switch can return to it"
+            )
+        if self._accepted and before not in self._accepted:
+            raise HomeAssistantError(
+                f"the peephole was in mode {before} before, and no longer "
+                f"accepts it; it takes only "
+                f"{', '.join(str(m) for m in sorted(self._accepted))}. "
+                f"Change the mode in the Imou app; this switch will follow"
             )
         await self._write(before)

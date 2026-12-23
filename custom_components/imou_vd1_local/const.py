@@ -78,6 +78,11 @@ PROP_POWER_MODE = "power.mode.mode"
 # the device's business, and this integration puts back whatever it found
 # rather than choosing one of them on the owner's behalf.
 POWER_MODE_AOV = 10
+# The nine Imou's table documents, used only where a device names no
+# constraint of its own. A VD1 names one, and it holds a single value: the
+# peephole can be told to start watching and never to stop. Whatever the
+# catalogue says, the device's own answer wins.
+POWER_MODES_KNOWN = frozenset({0, 2, 3, 5, 6, 7, 8, 10, 14})
 # Where the mode last read is left for anything else that needs to know,
 # and the word sent when it moves. The motion sensor is the one that cares:
 # outside always-on video the peephole detects nothing at all, so a sensor
