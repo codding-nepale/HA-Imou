@@ -83,6 +83,22 @@ POWER_MODE_AOV = 10
 # peephole can be told to start watching and never to stop. Whatever the
 # catalogue says, the device's own answer wins.
 POWER_MODES_KNOWN = frozenset({0, 2, 3, 5, 6, 7, 8, 10, 14})
+
+# The other levers Imou's power domain documents. A VD1 will not leave
+# always-on video through its mode -- it accepts that one value and no
+# other -- so leaving has to go through something else, and the only
+# honest way to find out which is to ask the device what it declares.
+# Always-on video is a time-lapse kept running, which is why `vlog` is
+# tried first; `autoSave` is the device's own willingness to drop back
+# into a saving mode.
+PROP_POWER_VLOG = "power.mode.vlog"
+PROP_POWER_AUTOSAVE = "power.mode.autoSave"
+POWER_LEVERS = (PROP_POWER_MODE, PROP_POWER_VLOG, PROP_POWER_AUTOSAVE)
+# What each lever is asked for when leaving always-on video: stop the
+# time-lapse, or let the device save power again. Both are documented
+# settings and both can be put back, which is what makes trying them
+# reasonable where writing an undocumented value would not be.
+LEAVE_AOV_WITH = ((PROP_POWER_VLOG, 0), (PROP_POWER_AUTOSAVE, 1))
 # Where the mode last read is left for anything else that needs to know,
 # and the word sent when it moves. The motion sensor is the one that cares:
 # outside always-on video the peephole detects nothing at all, so a sensor
@@ -275,4 +291,6 @@ RETRY_AFTER = 30.0
 # an automation off it.
 SERVICE_RECORD = "record"
 SERVICE_STOP_RECORD = "stop_record"
+# Read-only, for the moment a control refuses and nobody can say why.
+SERVICE_CAPABILITIES = "capabilities"
 EVENT_RECORDING_FAILED = "imou_vd1_local_recording_failed"

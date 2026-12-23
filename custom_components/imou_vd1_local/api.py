@@ -29,6 +29,7 @@ from .const import (
     API_PROPERTY_SET,
     API_WAKE,
     LOCAL_USER,
+    POWER_LEVERS,
     POWER_MODES_KNOWN,
     PROP_POWER_MODE,
     PROP_TLS,
@@ -49,41 +50,73 @@ def _whole(value: Any) -> int | None:
         return None
 
 
+def _properties_of(answer: Any):
+    """Every property a capability list names, whatever shape it arrived in."""
+    if not isinstance(answer, dict):
+        return
+    for capability in (answer.get("data") or answer).get("capabilities") or []:
+        for prop in (capability or {}).get("properties") or []:
+            if isinstance(prop, dict) and prop.get("propertyId"):
+                yield prop
+
+
+def _capability_shape(answer: Any) -> dict[str, Any]:
+    """A capability list reduced to what a human needs to read it."""
+    found: dict[str, Any] = {}
+    for prop in _properties_of(answer):
+        specs = (prop.get("dataType") or {}).get("specs") or {}
+        allowed = sorted(_values_in(specs)) if _values_in(specs) else None
+        found[str(prop["propertyId"])] = {
+            "writable": "w" in str(prop.get("accessMode") or "rw"),
+            "accepts": allowed,
+            "name": prop.get("name"),
+        }
+    return {"properties": dict(sorted(found.items()))}
+
+
+def _values_in(specs: dict[str, Any]) -> set[int]:
+    """The whole numbers a specs block allows, from its list or its range."""
+    listed = {
+        found
+        for entry in specs.get("list") or []
+        if (found := _whole((entry or {}).get("value"))) is not None
+    }
+    if listed:
+        return listed
+    span = specs.get("range") or []
+    if len(span) == 2:
+        low, high = _whole(span[0]), _whole(span[1])
+        if low is not None and high is not None and low <= high:
+            return set(range(low, high + 1))
+    return set()
+
+
+def _writable_values(answer: Any, property_id: str) -> set[int] | None:
+    """What one property accepts, or None when it is absent or read-only."""
+    for prop in _properties_of(answer):
+        if str(prop["propertyId"]) != property_id:
+            continue
+        if "w" not in str(prop.get("accessMode") or "rw"):
+            return None
+        return _values_in((prop.get("dataType") or {}).get("specs") or {})
+    return None
+
+
 def _accepted_values(answer: Any, property_id: str) -> set[int]:
     """What a capability list says may be written to one property.
 
-    The constraint sits under ``dataType.specs``: ``list`` for an enum, as
-    entries carrying a ``value``, or ``range`` as ``[min, max]``. A property
-    whose ``accessMode`` has no ``w`` cannot be written at all, whatever its
-    values say, and is reported as accepting none.
-
-    A property that is there but names no constraint falls back to the nine
-    values Imou's own table documents: the device has not narrowed them, and
-    refusing on its silence would hide a control that works.
+    A property whose ``accessMode`` has no ``w`` cannot be written at all,
+    whatever its values say, and is reported as accepting none. One that is
+    there but names no constraint falls back to the values Imou's own table
+    documents: the device has not narrowed them, and refusing on its silence
+    would hide a control that works.
     """
-    if not isinstance(answer, dict):
+    values = _writable_values(answer, property_id)
+    if values is None:
         return set()
-    for capability in (answer.get("data") or answer).get("capabilities") or []:
-        for prop in (capability or {}).get("properties") or []:
-            if (prop or {}).get("propertyId") != property_id:
-                continue
-            if "w" not in str(prop.get("accessMode") or "rw"):
-                return set()
-            specs = (prop.get("dataType") or {}).get("specs") or {}
-            listed = {
-                found
-                for entry in specs.get("list") or []
-                if (found := _whole((entry or {}).get("value"))) is not None
-            }
-            if listed:
-                return listed
-            span = specs.get("range") or []
-            if len(span) == 2:
-                low, high = _whole(span[0]), _whole(span[1])
-                if low is not None and high is not None and low <= high:
-                    return set(range(low, high + 1))
-            return set(POWER_MODES_KNOWN)
-    return set()
+    if values:
+        return values
+    return set(POWER_MODES_KNOWN) if property_id == PROP_POWER_MODE else {0, 1}
 
 
 def _int_at(answer: Any, key: str) -> int | None:
@@ -237,7 +270,7 @@ class ImouCloud:
 
     # --- how the device spends its battery ---------------------------- #
 
-    async def async_power_modes(self, device_id: str) -> set[int]:
+    async def async_power_levers(self, device_id: str) -> dict[str, set[int]]:
         """The power modes this device will actually accept being set to.
 
         Asked rather than assumed, and asked for the *values* rather than
@@ -247,8 +280,14 @@ class ImouCloud:
         something the device refuses. Learning that from a refusal, after
         the press, is finding out too late.
 
-        An empty set means no switch: the property is missing, read-only,
-        or the device would not say. The quiet side to be wrong on.
+        Every lever the power domain documents is asked for, not only the
+        mode: a peephole that will not leave always-on video through its
+        mode may still leave it through another, and the only way to know
+        is what the device itself declares. What comes back is the writable
+        ones, each with the values it takes.
+
+        An empty mapping means no switch: nothing writable, or the device
+        would not say. The quiet side to be wrong on.
         """
         try:
             answer = await self._client.async_request_api(
@@ -256,8 +295,35 @@ class ImouCloud:
             )
         except Exception as exc:  # noqa: BLE001
             _LOGGER.debug("VD1: capability list refused: %s", exc)
-            return set()
-        return _accepted_values(answer, PROP_POWER_MODE)
+            return {}
+        return {
+            name: _accepted_values(answer, name)
+            for name in POWER_LEVERS
+            if _writable_values(answer, name) is not None
+        }
+
+    async def async_capability_report(self, device_id: str) -> dict[str, Any]:
+        """Everything the device says it can do, in a form safe to paste.
+
+        Read-only, and written for the moment a control refuses and nobody
+        can say why. A VD1 takes a single value for its power mode, so
+        always-on video cannot be left through that one; which property
+        does leave it is a question only the device can answer, and
+        guessing at the settings of somebody's front door is not a thing
+        to do.
+
+        What comes back is the shape, never the content: property names,
+        whether each may be written, and the values each accepts. No
+        device id, no address, no token -- so it can be pasted as it is.
+        """
+        try:
+            answer = await self._client.async_request_api(
+                API_CAPABILITY_LIST, {"deviceId": device_id}
+            )
+        except Exception as exc:  # noqa: BLE001
+            _raise_for_code(exc)
+            raise ImouApiError(str(exc)) from exc
+        return _capability_shape(answer)
 
     async def async_power_mode(self, device_id: str) -> int | None:
         """The mode the device is in, or None if it will not say."""
@@ -271,15 +337,20 @@ class ImouCloud:
             raise ImouApiError(str(exc)) from exc
         return _int_at(answer, PROP_POWER_MODE)
 
-    async def async_set_power_mode(self, device_id: str, mode: int) -> None:
+    async def async_set_property(
+        self, device_id: str, name: str, value: int
+    ) -> None:
         try:
             await self._client.async_request_api(
                 API_PROPERTY_SET,
-                {"deviceId": device_id, "properties": {PROP_POWER_MODE: mode}},
+                {"deviceId": device_id, "properties": {name: value}},
             )
         except Exception as exc:  # noqa: BLE001
             _raise_for_code(exc)
             raise ImouApiError(str(exc)) from exc
+
+    async def async_set_power_mode(self, device_id: str, mode: int) -> None:
+        await self.async_set_property(device_id, PROP_POWER_MODE, mode)
 
     async def async_reboot(self, device_id: str) -> None:
         try:

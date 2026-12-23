@@ -151,16 +151,22 @@ What you can choose there:
   > paid for in battery — weeks of life rather than months.
   >
   > The **Always-on video** switch turns it on from here, on a device
-  > that says it has the setting. Whether it can turn it *off* is the
-  > device's call, not ours: the integration asks which values it
-  > accepts, and **a VD1 answers with exactly one — always-on video**. So
-  > a peephole can be told to start watching and never to stop, and the
-  > switch says that plainly rather than letting the cloud refuse the
-  > press. Leaving always-on video is done in the Imou app; the switch
-  > follows.
+  > that says it has the setting. Turning it off goes by whatever door
+  > the peephole actually has, and that is the device's answer rather
+  > than ours: the integration asks which settings it declares and which
+  > values each takes. First choice is to put the power mode back to what
+  > it was. **A VD1 accepts exactly one value there — always-on video —**
+  > so that door does not open, and the next is the setting that stops
+  > the time-lapse always-on video keeps running, then the one that lets
+  > the device save power again. Only settings the peephole declares, and
+  > only values it says it takes; nothing is written on a hunch.
   >
-  > Where a device does accept more than one, switching off puts back the
-  > mode the peephole was in, not one chosen for you.
+  > If it declares no way out at all, the switch says so and names what
+  > it does declare, instead of letting the cloud answer with a code.
+  > The `imou_vd1_local.capabilities` action lists the lot — what each
+  > setting is, whether it can be written, and the values it accepts. It
+  > carries no address, no identifier and no token, so it can be pasted
+  > into an issue as it stands.
 
 - **An exception**: *do not record while **that** entity is **that** state*.
   It covers the case the peephole was bought for — something moves, but

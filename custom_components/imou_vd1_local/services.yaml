@@ -38,3 +38,16 @@ stop_record:
     entity:
       integration: imou_vd1_local
       domain: camera
+
+# Nothing is done to the peephole here: it asks the cloud what this model
+# says it can do, and hands the answer back. It exists because a setting
+# that refuses without saying why leaves nobody anywhere to go -- a VD1
+# takes one value for its power mode, so always-on video cannot be left
+# that way, and which property does leave it differs by model. The answer
+# carries property names and the values each takes, never an address, an
+# identifier or a token, so it can be pasted into an issue as it stands.
+capabilities:
+  target:
+    entity:
+      integration: imou_vd1_local
+      domain: camera

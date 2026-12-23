@@ -18,9 +18,11 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from . import VD1Runtime
 from .const import (
     DOMAIN,
+    LEAVE_AOV_WITH,
     NAMED_CAPABILITIES,
     POWER_MODE_AOV,
     POWER_MODE_DATA,
+    PROP_POWER_MODE,
     SIGNAL_POWER_MODE,
 )
 from .coordinator import STATE
@@ -54,11 +56,11 @@ async def async_setup_entry(
     # that cannot be put into always-on video gets no switch at all,
     # rather than one that refuses every press.
     device_id = runtime.coordinator.device_id
-    accepted = await runtime.cloud.async_power_modes(device_id)
-    if POWER_MODE_AOV in accepted:
+    levers = await runtime.cloud.async_power_levers(device_id)
+    if POWER_MODE_AOV in levers.get(PROP_POWER_MODE, set()):
         recorder = await async_recorder_for(hass, runtime, entry.entry_id)
         entities.append(
-            VD1AovSwitch(runtime, recorder.store, entry.entry_id, accepted)
+            VD1AovSwitch(runtime, recorder.store, entry.entry_id, levers)
         )
     async_add_entities(entities)
 
@@ -133,13 +135,14 @@ class VD1AovSwitch(VD1Entity, SwitchEntity):
         runtime: VD1Runtime,
         store: VD1Store,
         entry_id: str,
-        accepted: set[int],
+        levers: dict[str, set[int]],
     ) -> None:
         super().__init__(runtime.coordinator)
         self._runtime = runtime
         self._store = store
         self._entry_id = entry_id
-        self._accepted = set(accepted)
+        self._levers = {k: set(v) for k, v in levers.items()}
+        self._accepted = self._levers.get(PROP_POWER_MODE, set())
         self._attr_unique_id = f"{runtime.coordinator.device_id}_aov"
         self._mode: int | None = None
         self._confirming = None
@@ -239,28 +242,59 @@ class VD1AovSwitch(VD1Entity, SwitchEntity):
         await self._write(POWER_MODE_AOV)
 
     async def async_turn_off(self, **kwargs) -> None:
-        # Refused here rather than by the cloud, so what comes back is a
-        # sentence instead of DV2004. A VD1 accepts exactly one value for
-        # this setting, which means it can be told to start watching and
-        # never to stop -- there is no way back through this door.
-        if self._accepted and self._accepted <= {POWER_MODE_AOV}:
-            raise HomeAssistantError(
-                "this peephole accepts no setting here but always-on video, "
-                "so it cannot be told to stop watching from Home Assistant. "
-                "Change the mode in the Imou app; this switch will follow"
-            )
+        """Leave always-on video by whatever door this peephole has.
+
+        The front one is its power mode, put back to what it was. A VD1
+        accepts a single value there -- always-on video -- so that door
+        does not open, and the others the power domain documents are
+        tried instead: stop the time-lapse, then let the device save
+        power again. Only levers the device itself declares, and only
+        values it says it takes; nothing is written on a hunch.
+        """
         before = self._store.mode_before_aov(self._entry_id)
-        if before is None:
-            raise HomeAssistantError(
-                "this peephole has only ever been seen watching, so there is "
-                "no earlier setting to put back. Choose the mode you want in "
-                "the Imou app once; after that this switch can return to it"
+        if before is not None and before in self._accepted:
+            await self._write(before)
+            return
+
+        for name, value in LEAVE_AOV_WITH:
+            if value in self._levers.get(name, set()):
+                await self._pull(name, value)
+                return
+
+        raise HomeAssistantError(self._why_it_cannot_stop(before))
+
+    def _why_it_cannot_stop(self, before: int | None) -> str:
+        """Say what the device offers, not merely that it refused."""
+        declared = ", ".join(sorted(self._levers)) or "nothing writable"
+        if before is None and self._accepted <= {POWER_MODE_AOV}:
+            return (
+                "this peephole accepts no setting here but always-on video, "
+                "and declares no other way out of it, so it cannot be told "
+                "to stop watching from Home Assistant. Change the mode in "
+                f"the Imou app; this switch will follow. It declares: "
+                f"{declared}"
             )
-        if self._accepted and before not in self._accepted:
-            raise HomeAssistantError(
-                f"the peephole was in mode {before} before, and no longer "
-                f"accepts it; it takes only "
-                f"{', '.join(str(m) for m in sorted(self._accepted))}. "
-                f"Change the mode in the Imou app; this switch will follow"
-            )
-        await self._write(before)
+        takes = ", ".join(str(m) for m in sorted(self._accepted)) or "none"
+        return (
+            f"the peephole was in mode {before} before and no longer accepts "
+            f"it -- it takes {takes} -- and no other way out of always-on "
+            f"video is on offer. Change the mode in the Imou app; this "
+            f"switch will follow. It declares: {declared}"
+        )
+
+    async def _pull(self, name: str, value: int) -> None:
+        """Write one of the other levers, waking the peephole as needed."""
+        device_id = self.coordinator.device_id
+        cloud = self._runtime.cloud
+        try:
+            await cloud.async_set_property(device_id, name, value)
+        except Exception as first:  # noqa: BLE001
+            _LOGGER.debug("VD1: first attempt at %s: %s", name, first)
+            try:
+                await cloud.async_wake(device_id)
+                await cloud.async_set_property(device_id, name, value)
+            except Exception as second:  # noqa: BLE001
+                raise HomeAssistantError(
+                    f"the peephole would not take {name}: {second}"
+                ) from second
+        await self._read()

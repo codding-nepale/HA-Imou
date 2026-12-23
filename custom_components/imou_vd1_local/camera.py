@@ -14,7 +14,7 @@ from homeassistant.components.camera import (
     WebRTCClientConfiguration,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant, SupportsResponse, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_platform
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -33,6 +33,7 @@ from .const import (
     PREWARM_VIEW_TIMEOUT,
     PROBE_ANALYZEDURATION,
     PROBE_SIZE,
+    SERVICE_CAPABILITIES,
     SERVICE_PREPARE,
     SERVICE_RECORD,
     SERVICE_STOP_RECORD,
@@ -83,6 +84,15 @@ async def async_setup_entry(
     )
     entity_platform.async_get_current_platform().async_register_entity_service(
         SERVICE_STOP_RECORD, None, "async_stop_record"
+    )
+    # Not an action on the peephole at all: it asks the cloud what this
+    # model says it can do, and hands the answer back. It exists because a
+    # setting that refuses without saying why leaves nobody anywhere to go.
+    entity_platform.async_get_current_platform().async_register_entity_service(
+        SERVICE_CAPABILITIES,
+        None,
+        "async_capabilities",
+        supports_response=SupportsResponse.ONLY,
     )
 
 
@@ -207,6 +217,19 @@ class VD1Camera(VD1Entity, Camera):
             self.hass, self._runtime, self.coordinator.config_entry.entry_id
         )
         await recorder.async_stop()
+
+    async def async_capabilities(self) -> dict:
+        """What this model says it can do, in a form safe to paste.
+
+        For the moment a setting refuses and nobody can say why: a VD1
+        takes one value for its power mode, so always-on video cannot be
+        left that way, and which property does leave it differs by model.
+        Property names, whether each may be written, and the values each
+        accepts. No device id, no address, no token.
+        """
+        return await self._runtime.cloud.async_capability_report(
+            self.coordinator.device_id
+        )
 
     async def stream_source(self) -> str | None:
         """Start the pipeline, then hand the URL over without lingering.
