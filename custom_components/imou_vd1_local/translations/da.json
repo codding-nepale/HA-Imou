@@ -79,6 +79,9 @@
       }
     },
     "switch": {
+      "aov": {
+        "name": "Konstant video"
+      },
       "breathing_light": {
         "name": "Statuslys"
       },

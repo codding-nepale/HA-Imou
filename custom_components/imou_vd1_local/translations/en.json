@@ -88,6 +88,9 @@
       }
     },
     "switch": {
+      "aov": {
+        "name": "Always-on video"
+      },
       "breathing_light": {
         "name": "Status light"
       },

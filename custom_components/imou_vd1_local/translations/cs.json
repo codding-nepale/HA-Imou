@@ -79,6 +79,9 @@
       }
     },
     "switch": {
+      "aov": {
+        "name": "Trvalé video"
+      },
       "breathing_light": {
         "name": "Stavová kontrolka"
       },

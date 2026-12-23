@@ -144,13 +144,17 @@ What you can choose there:
   because it is the common case, but anything Home Assistant knows about
   works — a button, a presence sensor, another camera's detection.
 
-  > **On a battery peephole, check the device first.** A VD1 left in its
-  > manual mode sleeps and watches nothing: it analyses nothing, reports
+  > **On a battery peephole, check the device first.** A VD1 left in a
+  > saving mode sleeps and watches nothing: it analyses nothing, reports
   > nothing, and the motion sensor here will never move, however the
-  > trigger is set. Detection runs only in the always-on mode, which is a
-  > setting in the Imou app and not in Home Assistant — and it is paid for
-  > in battery, weeks of life rather than months. Nothing in this
-  > integration can make a sleeping device watch the door.
+  > trigger is set. Detection runs only in always-on video, and that is
+  > paid for in battery — weeks of life rather than months.
+  >
+  > The **Always-on video** switch turns it on and off from here, on a
+  > device that says it has the setting. Switching it off puts back the
+  > mode the peephole was in, not one chosen for you; if it has only ever
+  > been seen watching, the switch says so instead of guessing, and you
+  > pick the mode you want once in the Imou app.
 
 - **An exception**: *do not record while **that** entity is **that** state*.
   It covers the case the peephole was bought for — something moves, but

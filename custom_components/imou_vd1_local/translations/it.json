@@ -79,6 +79,9 @@
       }
     },
     "switch": {
+      "aov": {
+        "name": "Video continuo"
+      },
       "breathing_light": {
         "name": "Spia di stato"
       },

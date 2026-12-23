@@ -11,6 +11,7 @@ path is our own local implementation.
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from pyimouapi.device import ImouDeviceManager
 from pyimouapi.ha_device import ImouHaDevice, ImouHaDeviceManager
@@ -22,14 +23,40 @@ from pyimouapi.play_token import (
 )
 
 from .const import (
+    API_CAPABILITY_LIST,
     API_MESSAGE_CALLBACK_SET,
+    API_PROPERTY_GET,
     API_PROPERTY_SET,
     API_WAKE,
     LOCAL_USER,
+    PROP_POWER_MODE,
     PROP_TLS,
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _int_at(answer: Any, key: str) -> int | None:
+    """The whole number a property answer carries, wherever it sits.
+
+    The reply has been seen as ``{"properties": {...}}`` and as the bare
+    mapping; neither shape is worth a failure, and a value that is not a
+    whole number is not a mode.
+    """
+    if not isinstance(answer, dict):
+        return None
+    for source in (answer.get("properties"), answer.get("data"), answer):
+        if isinstance(source, dict) and key in source:
+            value = source[key]
+            if isinstance(value, bool):
+                return None
+            if isinstance(value, int):
+                return value
+            try:
+                return int(str(value))
+            except (TypeError, ValueError):
+                return None
+    return None
 
 
 class ImouAuthError(Exception):
@@ -153,6 +180,47 @@ class ImouCloud:
             await self._client.async_request_api(
                 API_PROPERTY_SET,
                 {"deviceId": device_id, "properties": {PROP_TLS: 1 if enabled else 0}},
+            )
+        except Exception as exc:  # noqa: BLE001
+            _raise_for_code(exc)
+            raise ImouApiError(str(exc)) from exc
+
+    # --- how the device spends its battery ---------------------------- #
+
+    async def async_supports_power_mode(self, device_id: str) -> bool:
+        """Whether this device lets its power mode be read and written.
+
+        Asked rather than assumed: writing a property a device does not
+        have is refused with DV2003, and a switch that cannot work is
+        worse than no switch at all. A device that will not answer the
+        question is read as "no" -- the quiet side to be wrong on.
+        """
+        try:
+            answer = await self._client.async_request_api(
+                API_CAPABILITY_LIST, {"deviceId": device_id}
+            )
+        except Exception as exc:  # noqa: BLE001
+            _LOGGER.debug("VD1: capability list refused: %s", exc)
+            return False
+        return PROP_POWER_MODE in str(answer)
+
+    async def async_power_mode(self, device_id: str) -> int | None:
+        """The mode the device is in, or None if it will not say."""
+        try:
+            answer = await self._client.async_request_api(
+                API_PROPERTY_GET,
+                {"deviceId": device_id, "properties": [PROP_POWER_MODE]},
+            )
+        except Exception as exc:  # noqa: BLE001
+            _raise_for_code(exc)
+            raise ImouApiError(str(exc)) from exc
+        return _int_at(answer, PROP_POWER_MODE)
+
+    async def async_set_power_mode(self, device_id: str, mode: int) -> None:
+        try:
+            await self._client.async_request_api(
+                API_PROPERTY_SET,
+                {"deviceId": device_id, "properties": {PROP_POWER_MODE: mode}},
             )
         except Exception as exc:  # noqa: BLE001
             _raise_for_code(exc)

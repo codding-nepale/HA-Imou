@@ -79,6 +79,9 @@
       }
     },
     "switch": {
+      "aov": {
+        "name": "Permanente video"
+      },
       "breathing_light": {
         "name": "Statuslampje"
       },

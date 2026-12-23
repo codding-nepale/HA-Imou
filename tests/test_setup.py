@@ -87,6 +87,12 @@ async def installed(hass, no_jpeg, tmp_path):
         patch(
             "custom_components.imou_vd1_local.api.ImouCloud.async_close", AsyncMock()
         ),
+        # Sans ca, la plateforme « switch » demande au cloud s'il sait
+        # changer de mode d'alimentation -- et ouvre une vraie socket.
+        patch(
+            "custom_components.imou_vd1_local.api.ImouCloud.async_supports_power_mode",
+            AsyncMock(return_value=False),
+        ),
         patch("custom_components.imou_vd1_local.panel.frontend"),
         patch("custom_components.imou_vd1_local.add_extra_js_url"),
         patch(

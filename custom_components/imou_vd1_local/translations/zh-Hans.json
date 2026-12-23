@@ -79,6 +79,9 @@
       }
     },
     "switch": {
+      "aov": {
+        "name": "全天候视频"
+      },
       "breathing_light": {
         "name": "状态指示灯"
       },

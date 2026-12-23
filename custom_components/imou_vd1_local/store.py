@@ -42,11 +42,15 @@ class VD1Store:
         self._store: Store[dict[str, Any]] = Store(hass, STORE_VERSION, STORE_KEY)
         self._settings: dict[str, dict[str, Any]] = {}
         self._kept: dict[str, list[str]] = {}
+        self._modes: dict[str, int] = {}
 
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
         self._settings = data.get("settings", {})
         self._kept = data.get("kept", {})
+        # Absent from anything written before this existed, and a missing
+        # bucket is simply an empty one: no migration to pay for.
+        self._modes = data.get("modes", {})
 
     def settings(self, entry_id: str) -> dict[str, Any]:
         return {**DEFAULT_SETTINGS, **self._settings.get(entry_id, {})}
@@ -73,7 +77,23 @@ class VD1Store:
         self._kept[entry_id] = sorted(names)
         await self._save()
 
+    def mode_before_aov(self, entry_id: str) -> int | None:
+        """La facon dont l'appareil depensait sa batterie avant qu'on la change.
+
+        Retenue parce qu'eteindre « video permanente » doit rendre l'appareil
+        a ce qu'il etait, et non a une valeur choisie ici : la table d'Imou en
+        compte neuf, et rien ne dit laquelle le proprietaire avait voulue.
+        """
+        return self._modes.get(entry_id)
+
+    async def async_remember_mode(self, entry_id: str, mode: int | None) -> None:
+        if mode is None:
+            self._modes.pop(entry_id, None)
+        else:
+            self._modes[entry_id] = int(mode)
+        await self._save()
+
     async def _save(self) -> None:
         await self._store.async_save(
-            {"settings": self._settings, "kept": self._kept}
+            {"settings": self._settings, "kept": self._kept, "modes": self._modes}
         )

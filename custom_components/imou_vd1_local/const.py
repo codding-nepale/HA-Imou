@@ -66,6 +66,18 @@ LOCAL_USER = "admin"
 # Reglage a desactiver imperativement : avec TLS, le 8086 refuse le flux clair.
 PROP_TLS = "network.service.tls"
 
+# How the peephole spends its battery. Read and written like any other
+# property, but it decides whether the device watches the door at all:
+# left in a saving mode it sleeps, analyses nothing and reports nothing,
+# and no amount of work on this side can make it detect anything.
+API_PROPERTY_GET = "/openapi/v2/device.property.get"
+API_CAPABILITY_LIST = "/openapi/v2/device.capability.list"
+PROP_POWER_MODE = "power.mode.mode"
+# From Imou's own table. Only the one we set is named here: the rest are
+# the device's business, and this integration puts back whatever it found
+# rather than choosing one of them on the owner's behalf.
+POWER_MODE_AOV = 10
+
 # Intervalle de rafraichissement cloud (frugal : voir budget quota du design)
 CLOUD_POLL_MINUTES = 30
 

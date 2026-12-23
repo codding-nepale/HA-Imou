@@ -88,6 +88,9 @@
       }
     },
     "switch": {
+      "aov": {
+        "name": "Vidéo permanente"
+      },
       "breathing_light": {
         "name": "Voyant d'état"
       },
