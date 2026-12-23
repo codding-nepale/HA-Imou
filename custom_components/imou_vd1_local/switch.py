@@ -9,6 +9,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_call_later
 
 from homeassistant.exceptions import HomeAssistantError
 
@@ -20,6 +21,10 @@ from .recorder import async_recorder_for
 from .store import VD1Store
 
 _LOGGER = logging.getLogger(__name__)
+# How long the peephole is given to actually change mode before we go and
+# check. A battery device has to be woken, hear the order and apply it;
+# asking in the same breath only ever gets the old answer back.
+CONFIRM_SECONDS = 45
 
 
 async def async_setup_entry(
@@ -118,6 +123,13 @@ class VD1AovSwitch(VD1Entity, SwitchEntity):
         self._entry_id = entry_id
         self._attr_unique_id = f"{runtime.coordinator.device_id}_aov"
         self._mode: int | None = None
+        self._confirming = None
+
+    async def async_will_remove_from_hass(self) -> None:
+        if self._confirming:
+            self._confirming()
+            self._confirming = None
+        await super().async_will_remove_from_hass()
 
     @property
     def is_on(self) -> bool | None:
@@ -131,15 +143,24 @@ class VD1AovSwitch(VD1Entity, SwitchEntity):
 
     async def _read(self) -> None:
         """Ask the cloud what mode the device is in, and remember any mode
-        that is not always-on video: that is what switching off restores."""
+        that is not always-on video: that is what switching off restores.
+
+        An answer that says nothing leaves what we had. Overwriting a
+        known mode with "unknown" is how this switch used to fall back to
+        off a moment after being turned on.
+        """
         device_id = self.coordinator.device_id
         try:
-            self._mode = await self._runtime.cloud.async_power_mode(device_id)
+            mode = await self._runtime.cloud.async_power_mode(device_id)
         except Exception as exc:  # noqa: BLE001
             _LOGGER.debug("VD1: the power mode could not be read: %s", exc)
             return
-        if self._mode is not None and self._mode != POWER_MODE_AOV:
-            await self._store.async_remember_mode(self._entry_id, self._mode)
+        if mode is None:
+            _LOGGER.debug("VD1: the cloud answered without a power mode")
+            return
+        self._mode = mode
+        if mode != POWER_MODE_AOV:
+            await self._store.async_remember_mode(self._entry_id, mode)
         self.async_write_ha_state()
 
     async def _write(self, mode: int) -> None:
@@ -163,6 +184,22 @@ class VD1AovSwitch(VD1Entity, SwitchEntity):
                 raise HomeAssistantError(
                     f"the peephole would not take the change: {second}"
                 ) from second
+        # Show it at once. Reading it back in the same breath was the bug:
+        # the cloud takes the order, the device applies it in its own time,
+        # and a read a fraction of a second later still answers with the
+        # old mode -- so the switch sprang back the instant it was pressed.
+        self._mode = mode
+        self.async_write_ha_state()
+        # Ask again once the device has had time, and say so if it did not
+        # do what it was told. Optimism that is never checked is a lie.
+        if self._confirming:
+            self._confirming()
+        self._confirming = async_call_later(
+            self.hass, CONFIRM_SECONDS, self._confirm
+        )
+
+    async def _confirm(self, _now) -> None:
+        self._confirming = None
         await self._read()
 
     async def async_turn_on(self, **kwargs) -> None:
