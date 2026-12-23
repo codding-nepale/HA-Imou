@@ -21,6 +21,7 @@ from pytest_homeassistant_custom_component.common import (
     async_fire_time_changed,
 )
 
+from custom_components.imou_vd1_local.api import PowerShape
 from custom_components.imou_vd1_local.const import DOMAIN
 from custom_components.imou_vd1_local.local_stream import VD1Stream
 from custom_components.imou_vd1_local.panel import PANEL_REGISTERED, PANEL_URL_PATH
@@ -90,8 +91,8 @@ async def installed(hass, no_jpeg, tmp_path):
         # Without this, the switch platform asks the cloud whether it can
         # change the power mode -- and opens a real socket.
         patch(
-            "custom_components.imou_vd1_local.api.ImouCloud.async_power_levers",
-            AsyncMock(return_value={}),
+            "custom_components.imou_vd1_local.api.ImouCloud.async_power_shape",
+            AsyncMock(return_value=PowerShape()),
         ),
         patch("custom_components.imou_vd1_local.panel.frontend"),
         patch("custom_components.imou_vd1_local.add_extra_js_url"),

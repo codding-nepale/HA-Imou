@@ -153,20 +153,26 @@ What you can choose there:
   > The **Always-on video** switch turns it on from here, on a device
   > that says it has the setting. Turning it off goes by whatever door
   > the peephole actually has, and that is the device's answer rather
-  > than ours: the integration asks which settings it declares and which
-  > values each takes. First choice is to put the power mode back to what
-  > it was. **A VD1 accepts exactly one value there — always-on video —**
-  > so that door does not open, and the next is the setting that stops
-  > the time-lapse always-on video keeps running, then the one that lets
-  > the device save power again. Only settings the peephole declares, and
-  > only values it says it takes; nothing is written on a hunch.
+  > than ours. First choice is to put the power mode back to what it
+  > was. **A VD1 accepts exactly one value there — always-on video —**
+  > so that door does not open.
+  >
+  > The one that does open is not a setting at all. `power.mode.switch`
+  > is an *action*: it says which supply the peephole is living on, and
+  > the mode follows from that. While the device believes it is on an
+  > adapter, always-on video is the only mode it is allowed — which is
+  > exactly why the setting looked immovable. Told that it is back on
+  > its battery, it picks a mode and reports which one, and that is the
+  > mode shown here. Nothing is asked on a hunch: only actions the
+  > peephole itself declares.
   >
   > If it declares no way out at all, the switch says so and names what
-  > it does declare, instead of letting the cloud answer with a code.
-  > The `imou_vd1_local.capabilities` action lists the lot — what each
-  > setting is, whether it can be written, and the values it accepts. It
-  > carries no address, no identifier and no token, so it can be pasted
-  > into an issue as it stands.
+  > it does declare — both the settings and the actions — instead of
+  > letting the cloud answer with a code. The
+  > `imou_vd1_local.capabilities` action lists the lot: every setting
+  > with the values it accepts, every action with the inputs it takes,
+  > and every event it can send. It carries no address, no identifier
+  > and no token, so it can be pasted into an issue as it stands.
 
 - **An exception**: *do not record while **that** entity is **that** state*.
   It covers the case the peephole was bought for — something moves, but

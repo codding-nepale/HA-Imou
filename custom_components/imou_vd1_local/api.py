@@ -11,6 +11,7 @@ path is our own local implementation.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass, field
 from typing import Any
 
 from pyimouapi.device import ImouDeviceManager
@@ -27,6 +28,7 @@ from .const import (
     API_MESSAGE_CALLBACK_SET,
     API_PROPERTY_GET,
     API_PROPERTY_SET,
+    API_SERVICE_INVOKE,
     API_WAKE,
     LOCAL_USER,
     MAX_LABEL,
@@ -35,9 +37,41 @@ from .const import (
     POWER_MODES_KNOWN,
     PROP_POWER_MODE,
     PROP_TLS,
+    SERVICE_POWER_SUPPLY,
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class PowerShape:
+    """What the device says about its own power domain.
+
+    `levers` are the settings it will let you write, each with the values
+    it takes. `services` are the things it will let you ask it to do --
+    the half of a capability list this integration used to ignore.
+    """
+
+    levers: dict[str, set[int]] = field(default_factory=dict)
+    services: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True)
+class SupplyResult:
+    """Where the peephole says it landed after switching supply."""
+
+    mode: int | None = None
+    refused: bool = False
+
+
+def _output_of(answer: Any) -> dict[str, Any]:
+    """What an invoked service returned, wherever the reply put it."""
+    if not isinstance(answer, dict):
+        return {}
+    for source in (answer, answer.get("data")):
+        if isinstance(source, dict) and isinstance(source.get("outputData"), dict):
+            return source["outputData"]
+    return {}
 
 
 def _whole(value: Any) -> int | None:
@@ -401,8 +435,8 @@ class ImouCloud:
 
     # --- how the device spends its battery ---------------------------- #
 
-    async def async_power_levers(self, device_id: str) -> dict[str, set[int]]:
-        """The power modes this device will actually accept being set to.
+    async def async_power_shape(self, device_id: str) -> PowerShape:
+        """What this device will accept being set to, and what it will do.
 
         Asked rather than assumed, and asked for the *values* rather than
         merely whether the property exists. A VD1 answers that only one is
@@ -417,7 +451,13 @@ class ImouCloud:
         is what the device itself declares. What comes back is the writable
         ones, each with the values it takes.
 
-        An empty mapping means no switch: nothing writable, or the device
+        And the settings are only half of it. The same answer says which
+        *actions* the device will take, which is the half that was never
+        read -- and the way out of always-on video turns out to be one of
+        them rather than a setting at all. Both come from this one call:
+        the daily allowance on this interface has been spent before.
+
+        An empty shape means no switch: nothing writable, or the device
         would not say. The quiet side to be wrong on.
         """
         try:
@@ -426,12 +466,57 @@ class ImouCloud:
             )
         except Exception as exc:  # noqa: BLE001
             _LOGGER.debug("VD1: capability list refused: %s", exc)
-            return {}
-        return {
-            name: _accepted_values(answer, name)
-            for name in POWER_LEVERS
-            if _writable_values(answer, name) is not None
+            return PowerShape()
+        return PowerShape(
+            levers={
+                name: _accepted_values(answer, name)
+                for name in POWER_LEVERS
+                if _writable_values(answer, name) is not None
+            },
+            services=frozenset(_services_of(answer)),
+        )
+
+    async def async_invoke_service(
+        self, device_id: str, service_id: str, inputs: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Tell the device to do something, and return what it answers.
+
+        Not a setting: Imou is explicit that these run once and are not
+        idempotent, and that a timeout does not mean the action did not
+        happen. So this is never retried blindly -- the caller reads the
+        answer and decides.
+        """
+        body: dict[str, Any] = {
+            "deviceId": device_id,
+            "serviceId": service_id,
+            "inputData": inputs,
         }
+        try:
+            answer = await self._client.async_request_api(API_SERVICE_INVOKE, body)
+        except Exception as exc:  # noqa: BLE001
+            _raise_for_code(exc)
+            raise ImouApiError(str(exc)) from exc
+        return _output_of(answer)
+
+    async def async_switch_supply(self, device_id: str, work: int) -> SupplyResult:
+        """Tell the peephole which supply it is living on.
+
+        This is the real lever. `power.mode.mode` is a setting and a VD1
+        accepts one value in it, so there was never a mode to write; the
+        supply is an action, and the mode follows from it. The device
+        answers with where it landed, which is believed over anything
+        this side might assume.
+        """
+        answer = await self.async_invoke_service(
+            device_id, SERVICE_POWER_SUPPLY, {"work": work}
+        )
+        return SupplyResult(
+            mode=_whole(answer.get("model")),
+            # `ret` is 0 for success and 1 for refusal. A device that says
+            # nothing is not read as having refused: the documented failure
+            # is one specific case, not silence.
+            refused=_whole(answer.get("ret")) == 1,
+        )
 
     async def async_capability_report(self, device_id: str) -> dict[str, Any]:
         """Everything the device says it can do, in a form safe to paste.

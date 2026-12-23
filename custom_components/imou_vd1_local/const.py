@@ -83,14 +83,40 @@ POWER_MODE_AOV = 10
 # peephole can be told to start watching and never to stop. Whatever the
 # catalogue says, the device's own answer wins.
 POWER_MODES_KNOWN = frozenset({0, 2, 3, 5, 6, 7, 8, 10, 14})
+# What each number means, for saying out loud where the peephole landed.
+# A mode changed and not named is a number in a log; this is the whole
+# published table, including the four that only ever come back as the
+# result of switching supply.
+POWER_MODE_NAMES = {
+    0: "auto",
+    2: "ultra power saving",
+    3: "normal",
+    5: "high performance",
+    6: "custom",
+    7: "standard",
+    8: "continuous recording",
+    9: "vlog recording",
+    10: "always-on video",
+    11: "event recording",
+    12: "smart schedule",
+    13: "manual snapshot recording",
+    14: "always-on power",
+}
 
-# The other levers Imou's power domain documents. A VD1 will not leave
-# always-on video through its mode -- it accepts that one value and no
-# other -- so leaving has to go through something else, and the only
-# honest way to find out which is to ask the device what it declares.
-# Always-on video is a time-lapse kept running, which is why `vlog` is
-# tried first; `autoSave` is the device's own willingness to drop back
-# into a saving mode.
+# Leaving always-on video is not a property write at all.
+#
+# `power.mode.mode` is a setting, and a VD1 accepts exactly one value in
+# it -- always-on video -- so there is no mode to write. What the power
+# domain offers instead is an *action*: `power.mode.switch`, "supply
+# state switch", invoked rather than set. It tells the device which
+# supply it is living on, and the device answers with the mode it landed
+# in. That is why the setting looked immovable: while the peephole
+# believes it is on an adapter, always-on video is the only legal mode
+# it has. Tell it that it is on its battery and the choice reopens.
+API_SERVICE_INVOKE = "/openapi/v2/device.service.invoke"
+SERVICE_POWER_SUPPLY = "power.mode.switch"
+SUPPLY_ON_BATTERY = 0
+SUPPLY_ON_ADAPTER = 1
 # How wide a declared range may be before it is spelled out value by
 # value. The bounds arrive from the cloud, and a whole 32-bit span is a
 # legal thing for it to name: writing that one out would spend the
@@ -105,11 +131,12 @@ MAX_LABEL = 80
 PROP_POWER_VLOG = "power.mode.vlog"
 PROP_POWER_AUTOSAVE = "power.mode.autoSave"
 POWER_LEVERS = (PROP_POWER_MODE, PROP_POWER_VLOG, PROP_POWER_AUTOSAVE)
-# What each lever is asked for when leaving always-on video: stop the
-# time-lapse, or let the device save power again. Both are documented
-# settings and both can be put back, which is what makes trying them
-# reasonable where writing an undocumented value would not be.
-LEAVE_AOV_WITH = ((PROP_POWER_VLOG, 0), (PROP_POWER_AUTOSAVE, 1))
+# These two are still read, because what a device declares is worth
+# saying when it refuses. They are no longer *written* to get out of
+# always-on video: `autoSave` only tells the peephole it may drop back
+# into a saving mode one day, which left it watching exactly as before.
+# Asking the device to save power is not the same as changing its mode,
+# and only the second was ever the point.
 # Where the mode last read is left for anything else that needs to know,
 # and the word sent when it moves. The motion sensor is the one that cares:
 # outside always-on video the peephole detects nothing at all, so a sensor

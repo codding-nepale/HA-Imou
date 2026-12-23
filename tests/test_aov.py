@@ -14,15 +14,18 @@ import pytest
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.imou_vd1_local import switch as switch_module
-from custom_components.imou_vd1_local.api import ImouCloud, _int_at
+from custom_components.imou_vd1_local.api import ImouCloud, SupplyResult, _int_at
 from custom_components.imou_vd1_local.binary_sensor import VD1Motion
 from custom_components.imou_vd1_local.const import (
+    API_SERVICE_INVOKE,
     POWER_MODE_AOV,
     POWER_MODE_DATA,
     POWER_MODES_KNOWN,
     PROP_POWER_AUTOSAVE,
     PROP_POWER_MODE,
     PROP_POWER_VLOG,
+    SERVICE_POWER_SUPPLY,
+    SUPPLY_ON_BATTERY,
 )
 from custom_components.imou_vd1_local.store import VD1Store
 from custom_components.imou_vd1_local.switch import VD1AovSwitch
@@ -109,7 +112,7 @@ async def test_a_device_that_will_not_say_is_taken_as_unable():
     be worse than offering nothing at all.
     """
     cloud = cloud_with(fail_first=True)
-    assert await cloud.async_power_levers(DEVICE) == {}
+    assert (await cloud.async_power_shape(DEVICE)).levers == {}
 
 
 async def test_a_device_that_lists_other_properties_offers_nothing():
@@ -122,7 +125,7 @@ async def test_a_device_that_lists_other_properties_offers_nothing():
             }
         }
     )
-    assert await cloud.async_power_levers(DEVICE) == {}
+    assert (await cloud.async_power_shape(DEVICE)).levers == {}
 
 
 async def test_only_the_values_the_device_names_are_offered():
@@ -131,17 +134,17 @@ async def test_only_the_values_the_device_names_are_offered():
     cloud said in the refusal this came from: allowed range {"values":
     ["10"]}. Finding that out from the refusal is finding out too late."""
     cloud = cloud_with(enum(POWER_MODE_AOV))
-    assert (await cloud.async_power_levers(DEVICE))[PROP_POWER_MODE] == {POWER_MODE_AOV}
+    assert ((await cloud.async_power_shape(DEVICE)).levers)[PROP_POWER_MODE] == {POWER_MODE_AOV}
 
 
 async def test_a_device_that_names_several_offers_them_all():
     cloud = cloud_with(enum(SAVING, POWER_MODE_AOV))
-    assert (await cloud.async_power_levers(DEVICE))[PROP_POWER_MODE] == {SAVING, POWER_MODE_AOV}
+    assert ((await cloud.async_power_shape(DEVICE)).levers)[PROP_POWER_MODE] == {SAVING, POWER_MODE_AOV}
 
 
 async def test_a_range_is_read_as_the_values_it_spans():
     cloud = cloud_with(listing(dataType={"type": "int", "specs": {"range": [0, 3]}}))
-    assert (await cloud.async_power_levers(DEVICE))[PROP_POWER_MODE] == {0, 1, 2, 3}
+    assert ((await cloud.async_power_shape(DEVICE)).levers)[PROP_POWER_MODE] == {0, 1, 2, 3}
 
 
 async def test_a_property_that_cannot_be_written_offers_nothing():
@@ -152,14 +155,14 @@ async def test_a_property_that_cannot_be_written_offers_nothing():
             dataType={"type": "enum", "specs": {"list": [{"value": "10"}]}},
         )
     )
-    assert await cloud.async_power_levers(DEVICE) == {}
+    assert (await cloud.async_power_shape(DEVICE)).levers == {}
 
 
 async def test_a_device_that_names_no_constraint_falls_back_to_the_table():
     """It has not narrowed them; refusing on its silence would hide a
     control that works."""
     cloud = cloud_with(listing())
-    assert (await cloud.async_power_levers(DEVICE))[PROP_POWER_MODE] == set(POWER_MODES_KNOWN)
+    assert ((await cloud.async_power_shape(DEVICE)).levers)[PROP_POWER_MODE] == set(POWER_MODES_KNOWN)
 
 
 async def test_the_mode_is_written_as_a_property():
@@ -183,7 +186,7 @@ async def test_a_span_too_wide_to_spell_out_is_not_spelled_out():
     cloud = cloud_with(
         listing(dataType={"type": "int", "specs": {"range": [0, 2147483647]}})
     )
-    levers = await cloud.async_power_levers(DEVICE)
+    levers = (await cloud.async_power_shape(DEVICE)).levers
     # No useful constraint, so the documented table stands -- and nothing
     # the size of a telephone directory was built to find that out.
     assert levers[PROP_POWER_MODE] == set(POWER_MODES_KNOWN)
@@ -211,7 +214,7 @@ async def test_a_specs_block_sent_as_a_list_is_still_read():
     cloud = cloud_with(
         listing(dataType={"type": "enum", "specs": [{"list": [{"value": "10"}]}]})
     )
-    levers = await cloud.async_power_levers(DEVICE)
+    levers = (await cloud.async_power_shape(DEVICE)).levers
     assert levers[PROP_POWER_MODE] == {POWER_MODE_AOV}
     report = await cloud.async_capability_report(DEVICE)
     assert report["properties"][PROP_POWER_MODE]["accepts"] == [POWER_MODE_AOV]
@@ -371,6 +374,99 @@ async def test_several_properties_are_read_in_one_call():
     assert body["properties"] == [PROP_POWER_MODE, PROP_POWER_AUTOSAVE]
 
 
+# -- asking the device to do something ------------------------------------- #
+
+
+async def test_the_supply_switch_is_sent_as_an_action_not_a_setting():
+    """The whole point. This never goes through `device.property.set`:
+    it is an invoked service, with the supply named in `inputData`."""
+    cloud = cloud_with({"data": {"outputData": {"model": "7", "ret": "0"}}})
+    await cloud.async_switch_supply(DEVICE, SUPPLY_ON_BATTERY)
+    api, body = cloud._client.calls[0]
+    assert api == API_SERVICE_INVOKE
+    assert body["serviceId"] == SERVICE_POWER_SUPPLY
+    assert body["inputData"] == {"work": SUPPLY_ON_BATTERY}
+    assert body["deviceId"] == DEVICE
+
+
+async def test_the_mode_it_landed_in_is_read_back():
+    """Imou warns that a number may arrive as text; it is a mode either way."""
+    cloud = cloud_with({"data": {"outputData": {"model": "7", "ret": "0"}}})
+    result = await cloud.async_switch_supply(DEVICE, SUPPLY_ON_BATTERY)
+    assert result.mode == 7
+    assert result.refused is False
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"data": {"outputData": {"model": 7}}},
+        {"outputData": {"model": 7}},
+    ],
+)
+async def test_the_answer_is_found_whichever_wrapper_it_came_in(answer):
+    cloud = cloud_with(answer)
+    assert (await cloud.async_switch_supply(DEVICE, SUPPLY_ON_BATTERY)).mode == 7
+
+
+async def test_a_refusal_is_read_as_one():
+    """`ret` is 1 when the device would not do it."""
+    cloud = cloud_with({"data": {"outputData": {"ret": "1"}}})
+    result = await cloud.async_switch_supply(DEVICE, SUPPLY_ON_BATTERY)
+    assert result.refused is True
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"data": {"outputData": {"ret": "0", "model": "7"}}},
+        # Silence is not a refusal: the documented failure is one specific
+        # case, and a device that says nothing has not said no.
+        {"data": {"outputData": {}}},
+        {"data": {}},
+        {},
+    ],
+)
+async def test_what_is_not_a_refusal_is_not_read_as_one(answer):
+    cloud = cloud_with(answer)
+    assert (await cloud.async_switch_supply(DEVICE, SUPPLY_ON_BATTERY)).refused is False
+
+
+async def test_an_action_the_device_declares_is_reported_with_the_settings():
+    """One call answers both halves: the quota on this interface has been
+    spent before."""
+    cloud = cloud_with(
+        {
+            "data": {
+                "capabilities": [
+                    {
+                        "properties": [
+                            {
+                                "propertyId": PROP_POWER_MODE,
+                                "accessMode": "rw",
+                                "dataType": {
+                                    "type": "enum",
+                                    "specs": {"list": [{"value": "10"}]},
+                                },
+                            }
+                        ],
+                        "services": [{"serviceId": SERVICE_POWER_SUPPLY}],
+                    }
+                ]
+            }
+        }
+    )
+    shape = await cloud.async_power_shape(DEVICE)
+    assert shape.levers[PROP_POWER_MODE] == {POWER_MODE_AOV}
+    assert SERVICE_POWER_SUPPLY in shape.services
+    assert len(cloud._client.calls) == 1
+
+
+async def test_a_device_that_will_not_say_offers_no_action_either():
+    cloud = cloud_with(fail_first=True)
+    assert (await cloud.async_power_shape(DEVICE)).services == frozenset()
+
+
 async def test_a_setting_the_device_did_not_mention_reads_as_unknown():
     cloud = cloud_with({"properties": {PROP_POWER_MODE: 10}})
     said = await cloud.async_properties(DEVICE, (PROP_POWER_MODE, PROP_POWER_AUTOSAVE))
@@ -429,12 +525,31 @@ class FakeStore:
 
 
 class FakeCloud:
-    def __init__(self, mode: int | None = SAVING, refuse_first: bool = False) -> None:
+    def __init__(
+        self,
+        mode: int | None = SAVING,
+        refuse_first: bool = False,
+        lands_in: int | None = SAVING,
+        refuses_supply: bool = False,
+    ) -> None:
         self.mode = mode
         self.refuse_first = refuse_first
+        self.lands_in = lands_in
+        self.refuses_supply = refuses_supply
         self.sets: list[int] = []
         self.props: list[tuple[str, int]] = []
+        self.supplies: list[int] = []
         self.wakes = 0
+
+    async def async_switch_supply(self, _device_id: str, work: int) -> SupplyResult:
+        if self.refuse_first and not self.wakes:
+            raise RuntimeError("DV1007 device offline")
+        self.supplies.append(work)
+        if self.refuses_supply:
+            return SupplyResult(mode=None, refused=True)
+        if self.lands_in is not None:
+            self.mode = self.lands_in
+        return SupplyResult(mode=self.lands_in, refused=False)
 
     async def async_power_mode(self, _device_id: str) -> int | None:
         return self.mode
@@ -510,6 +625,7 @@ def switch_with(
     levers = {SAVING, POWER_MODE_AOV} if accepted is None else set(accepted)
     made._levers = {PROP_POWER_MODE: levers}
     made._accepted = levers
+    made._services = frozenset()
     made._mode = None
     made._confirming = None
     # Just enough Home Assistant for the shelf the motion sensor reads.
@@ -683,29 +799,51 @@ async def test_a_mode_the_device_no_longer_takes_is_not_sent(later):
     assert cloud.sets == []
 
 
-def switch_with_levers(cloud: FakeCloud, store: FakeStore, levers) -> VD1AovSwitch:
+def switch_with_levers(
+    cloud: FakeCloud, store: FakeStore, levers, services=()
+) -> VD1AovSwitch:
     made = switch_with(cloud, store, accepted={POWER_MODE_AOV})
     made._levers = {k: set(v) for k, v in levers.items()}
     made._accepted = made._levers.get(PROP_POWER_MODE, set())
+    made._services = frozenset(services)
     return made
 
 
-async def test_another_door_is_used_when_the_mode_will_not_open(later):
-    """A VD1 takes one value for its mode, so putting it back is not on
-    offer. Always-on video is a time-lapse kept running, and the device
-    declares the setting that stops it -- that is the way out."""
-    cloud, store = FakeCloud(mode=POWER_MODE_AOV), FakeStore(remembered=None)
+# -- leaving always-on video for real -------------------------------------- #
+
+
+async def test_the_supply_is_switched_when_the_mode_will_not_open(later):
+    """A VD1 takes one value for its mode, so putting the mode back is not
+    on offer. The way out is not a setting at all: `power.mode.switch` is
+    an action, and telling the peephole it is on its battery is what
+    reopens the choice of mode."""
+    cloud, store = FakeCloud(mode=POWER_MODE_AOV, lands_in=SAVING), FakeStore(
+        remembered=None
+    )
     switch = switch_with_levers(
         cloud,
         store,
-        {PROP_POWER_MODE: {POWER_MODE_AOV}, PROP_POWER_VLOG: {0, 1}},
+        {PROP_POWER_MODE: {POWER_MODE_AOV}},
+        services=(SERVICE_POWER_SUPPLY,),
     )
     await switch.async_turn_off()
-    assert cloud.props == [(PROP_POWER_VLOG, 0)]
+    assert cloud.supplies == [SUPPLY_ON_BATTERY]
+    # Asked once, plainly: a peephole that was already listening is not
+    # woken, and the supply is not named wrongly on the first try and
+    # quietly corrected on a retry nobody asked for.
+    assert cloud.wakes == 0
+    # And the mode the device named is believed, rather than one chosen here.
+    assert switch.is_on is False
+    assert switch._mode == SAVING
 
 
-async def test_the_time_lapse_is_tried_before_the_saving_setting(later):
-    """Order matters: stopping the recording is the narrower thing to do."""
+async def test_the_power_saving_setting_is_never_written_to_get_out(later):
+    """The lever that was tried for a week and changed nothing.
+
+    `autoSave` is the peephole's willingness to drop into a saving mode
+    later; it kept watching exactly as before. Being willing to save power
+    is not being in another mode, and only the second was ever the point.
+    """
     cloud, store = FakeCloud(mode=POWER_MODE_AOV), FakeStore(remembered=None)
     switch = switch_with_levers(
         cloud,
@@ -716,44 +854,100 @@ async def test_the_time_lapse_is_tried_before_the_saving_setting(later):
             PROP_POWER_AUTOSAVE: {0, 1},
         },
     )
-    await switch.async_turn_off()
-    assert cloud.props == [(PROP_POWER_VLOG, 0)]
-
-
-async def test_a_lever_the_device_does_not_declare_is_never_pulled(later):
-    """Nothing is written on a hunch. If the peephole names no way out,
-    the refusal names what it does declare instead."""
-    cloud, store = FakeCloud(mode=POWER_MODE_AOV), FakeStore(remembered=None)
-    switch = switch_with_levers(cloud, store, {PROP_POWER_MODE: {POWER_MODE_AOV}})
-    with pytest.raises(HomeAssistantError) as refusal:
-        await switch.async_turn_off()
-    assert PROP_POWER_MODE in str(refusal.value)
-    assert cloud.props == []
-    assert cloud.sets == []
-
-
-async def test_a_value_the_lever_refuses_is_never_sent(later):
-    """Declared, but it does not take the value we would need."""
-    cloud, store = FakeCloud(mode=POWER_MODE_AOV), FakeStore(remembered=None)
-    switch = switch_with_levers(
-        cloud, store, {PROP_POWER_MODE: {POWER_MODE_AOV}, PROP_POWER_VLOG: {1}}
-    )
     with pytest.raises(HomeAssistantError):
         await switch.async_turn_off()
     assert cloud.props == []
 
 
+async def test_an_action_the_device_does_not_offer_is_never_invoked(later):
+    """Nothing is asked on a hunch. If the peephole names no way out, the
+    refusal names what it does declare instead -- both halves of it."""
+    cloud, store = FakeCloud(mode=POWER_MODE_AOV), FakeStore(remembered=None)
+    switch = switch_with_levers(cloud, store, {PROP_POWER_MODE: {POWER_MODE_AOV}})
+    with pytest.raises(HomeAssistantError) as refusal:
+        await switch.async_turn_off()
+    assert PROP_POWER_MODE in str(refusal.value)
+    assert cloud.supplies == []
+    assert cloud.sets == []
+
+
+async def test_a_refusal_to_come_off_adapter_power_is_said_plainly(later):
+    """The documented failure: always-on without an adapter. The device
+    says it would not, and that is reported rather than swallowed."""
+    cloud, store = FakeCloud(mode=POWER_MODE_AOV, refuses_supply=True), FakeStore(
+        remembered=None
+    )
+    switch = switch_with_levers(
+        cloud,
+        store,
+        {PROP_POWER_MODE: {POWER_MODE_AOV}},
+        services=(SERVICE_POWER_SUPPLY,),
+    )
+    with pytest.raises(HomeAssistantError) as refusal:
+        await switch.async_turn_off()
+    assert "adapter" in str(refusal.value)
+    # It is still watching, and the switch does not pretend otherwise.
+    assert switch.is_on is not False
+
+
+async def test_a_supply_switch_that_names_no_mode_is_gone_and_asked(later):
+    """It took the order without saying where it landed, so the mode is
+    read rather than assumed."""
+    cloud, store = FakeCloud(mode=SAVING, lands_in=None), FakeStore(remembered=None)
+    switch = switch_with_levers(
+        cloud,
+        store,
+        {PROP_POWER_MODE: {POWER_MODE_AOV}},
+        services=(SERVICE_POWER_SUPPLY,),
+    )
+    await switch.async_turn_off()
+    assert cloud.supplies == [SUPPLY_ON_BATTERY]
+    assert switch._mode == SAVING
+
+
+async def test_a_sleeping_peephole_is_woken_once_for_the_supply_too(later):
+    cloud, store = FakeCloud(
+        mode=POWER_MODE_AOV, lands_in=SAVING, refuse_first=True
+    ), FakeStore(remembered=None)
+    switch = switch_with_levers(
+        cloud,
+        store,
+        {PROP_POWER_MODE: {POWER_MODE_AOV}},
+        services=(SERVICE_POWER_SUPPLY,),
+    )
+    await switch.async_turn_off()
+    assert cloud.wakes == 1
+    assert cloud.supplies == [SUPPLY_ON_BATTERY]
+
+
+async def test_the_mode_the_device_landed_in_is_what_gets_remembered(later):
+    """So that turning it on and off again puts back where it really was."""
+    cloud, store = FakeCloud(mode=POWER_MODE_AOV, lands_in=7), FakeStore(
+        remembered=None
+    )
+    switch = switch_with_levers(
+        cloud,
+        store,
+        {PROP_POWER_MODE: {POWER_MODE_AOV}},
+        services=(SERVICE_POWER_SUPPLY,),
+    )
+    await switch.async_turn_off()
+    assert store.remembered == 7
+
+
 async def test_putting_the_mode_back_still_wins_where_it_is_offered(later):
-    """A device that does take another mode is not sent down the side door."""
+    """A device that does take another mode is not sent down the side door:
+    the owner's own mode beats one the device would pick."""
     cloud, store = FakeCloud(mode=POWER_MODE_AOV), FakeStore(remembered=SAVING)
     switch = switch_with_levers(
         cloud,
         store,
-        {PROP_POWER_MODE: {SAVING, POWER_MODE_AOV}, PROP_POWER_VLOG: {0, 1}},
+        {PROP_POWER_MODE: {SAVING, POWER_MODE_AOV}},
+        services=(SERVICE_POWER_SUPPLY,),
     )
     await switch.async_turn_off()
     assert cloud.sets == [SAVING]
-    assert cloud.props == []
+    assert cloud.supplies == []
 
 
 async def test_a_sleeping_peephole_is_woken_once_and_then_obeys(later):
