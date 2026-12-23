@@ -15,6 +15,7 @@ from collections.abc import Callable
 from typing import Any
 
 import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
 
 Attrs = dict[str, Any]
 
@@ -190,3 +191,68 @@ def _pad(
         fill = 0 if value is None else np.asarray(value).item()
         return np.pad(x, widths, constant_values=fill)
     return np.pad(x, widths, mode=mode)
+
+
+@_operator("Conv", "strides", "pads", "dilations", "group", "kernel_shape")
+def _conv(
+    x: np.ndarray,
+    w: np.ndarray,
+    b: np.ndarray | None = None,
+    *,
+    attrs: Attrs,
+) -> np.ndarray:
+    group = attrs.get("group", 1)
+    channels_out, channels_in, *kernel = w.shape
+    # Each of these would be answered rather than raise: channels or kernels
+    # left over after the last group are simply never reached, and a short
+    # bias is spread over every channel.
+    if x.shape[1] != channels_in * group:
+        raise ValueError(
+            f"Conv: {x.shape[1]} channels, where the weights take "
+            f"{channels_in} in each of {group} group(s)"
+        )
+    if channels_out % group:
+        raise ValueError(f"Conv: {channels_out} kernels for {group} groups")
+    if b is not None and b.shape != (channels_out,):
+        raise ValueError(f"Conv: bias of shape {b.shape} for {channels_out} kernels")
+    if list(attrs.get("kernel_shape", kernel)) != kernel:
+        raise ValueError(
+            f"Conv: kernel_shape {attrs['kernel_shape']}, weights of {kernel}"
+        )
+
+    height, width = kernel
+    stride_y, stride_x = attrs.get("strides", (1, 1))
+    step_y, step_x = attrs.get("dilations", (1, 1))
+    # A slice takes a negative step as "backwards" and hands back a mirrored
+    # image.
+    if min(stride_y, stride_x, step_y, step_x) < 1:
+        raise ValueError("Conv: strides and dilations must be at least 1")
+    # Every axis's beginning, then every axis's end, as for Pad.
+    top, left, bottom, right = attrs.get("pads", (0, 0, 0, 0))
+    padded = np.pad(x, ((0, 0), (0, 0), (top, bottom), (left, right)))
+
+    # im2col: every window the kernel will rest on is laid out as a row, so
+    # that the sums are one matrix product per group, which numpy hands to
+    # BLAS. Summing them in Python would be far too slow for the one core
+    # this is given. A dilated kernel is a wider window read with gaps.
+    span = (step_y * (height - 1) + 1, step_x * (width - 1) + 1)
+    windows = sliding_window_view(padded, span, axis=(2, 3))
+    windows = windows[:, :, ::stride_y, ::stride_x, ::step_y, ::step_x]
+    # Images, output rows and output columns pick the row; input channels and
+    # the kernel's own two axes, in the weights' order, the column.
+    windows = windows.transpose(0, 2, 3, 1, 4, 5)
+    images, rows, columns = windows.shape[:3]
+
+    per_group = channels_out // group
+    products = []
+    for index in range(group):
+        own = slice(index * channels_in, (index + 1) * channels_in)
+        patches = windows[:, :, :, own].reshape(
+            images * rows * columns, channels_in * height * width
+        )
+        kernels = w[index * per_group : (index + 1) * per_group]
+        products.append(patches @ kernels.reshape(per_group, patches.shape[1]).T)
+
+    out = np.concatenate(products, axis=1)
+    out = out.reshape(images, rows, columns, channels_out).transpose(0, 3, 1, 2)
+    return out if b is None else out + b.reshape(-1, 1, 1)
