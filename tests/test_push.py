@@ -1,18 +1,35 @@
-"""Ce que le cloud Imou pousse, et ce qu'on en fait.
+"""What we accept from a push, and what we make of it.
 
-Ce fichier existe parce que la detection de mouvement n'a jamais bascule une
-seule fois, des semaines durant, sans qu'aucun test ne puisse le dire : rien
-ici n'etait couvert. Chaque cas ci-dessous echoue contre le code d'avant.
+This file exists because motion never once arrived, for weeks, and nothing
+here was covered enough to say so. Two separate faults produced that
+silence, and they are tested from both ends: whether the cloud is willing to
+send anything at all, and whether what it sends is let through the door.
+
+The bodies below are the ones Imou documents, with made-up identifiers.
 """
 
 from __future__ import annotations
 
+import hashlib
+import time
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.setup import async_setup_component
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.imou_vd1_local import push
 from custom_components.imou_vd1_local import push as push_module
 from custom_components.imou_vd1_local.api import ImouCloud
+from custom_components.imou_vd1_local.const import (
+    CONF_APP_ID,
+    CONF_APP_SECRET,
+    DOMAIN,
+    STATUS_OFFLINE,
+    STATUS_ONLINE,
+)
 from custom_components.imou_vd1_local.push import (
     CLEARED,
     MOTION_TYPES,
@@ -22,127 +39,18 @@ from custom_components.imou_vd1_local.push import (
     _signal,
 )
 
-DEVICE = "7G0ABC1DEF23456"
+APP_ID = "lcd0000000000"
+APP_SECRET = "a-secret"
+DEVICE_ID = "TESTVD1000012345"
 
 
-class Heard:
-    """Les signaux envoyes, dans l'ordre, sans Home Assistant autour."""
-
-    def __init__(self, monkeypatch) -> None:
-        self.signals: list[str] = []
-        monkeypatch.setattr(
-            push_module,
-            "async_dispatcher_send",
-            lambda _hass, signal, _payload: self.signals.append(signal),
-        )
-
-    @property
-    def motion(self) -> int:
-        return self.signals.count(_signal(SIGNAL_MOTION, DEVICE))
-
-    @property
-    def cleared(self) -> int:
-        return self.signals.count(_signal(SIGNAL_MOTION_CLEAR, DEVICE))
-
-
-@pytest.fixture
-def heard(monkeypatch) -> Heard:
-    return Heard(monkeypatch)
-
-
-@pytest.fixture
-def coordinator() -> SimpleNamespace:
-    return SimpleNamespace(apply_push_status=lambda _status: None)
-
-
-def send(coordinator, msg_type: str) -> None:
-    _dispatch(None, coordinator, DEVICE, {"deviceId": DEVICE, "msgType": msg_type})
-
-
-# -- les deux mots qu'aucune correspondance approximative n'aurait pris ---- #
-
-
-@pytest.mark.parametrize("msg_type", ["alarmPIR", "human"])
-def test_the_two_words_no_substring_would_have_caught(msg_type, heard, coordinator):
-    """« alarmPIR » et « human » ne portent ni « motion » ni « detect ».
-
-    C'est tout le piege : le code d'avant cherchait ces deux sous-chaines, et
-    laissait donc tomber en silence deux noms que la table d'Imou documente
-    pourtant. Il les notait en journal comme non gerees, ce que personne ne
-    lit. Lequel un judas donne emploie n'est documente nulle part ; les
-    ecouter tous les deux ne coute rien.
-    """
-    send(coordinator, msg_type)
-    assert heard.motion == 1
-    assert heard.cleared == 0
-
-
-@pytest.mark.parametrize(
-    "msg_type",
-    ["videoMotion", "mobileDetect", "crossLineDetection", "detection.motion.detected"],
-)
-def test_the_other_wordings_are_motion_too(msg_type, heard, coordinator):
-    send(coordinator, msg_type)
-    assert heard.motion == 1
-
-
-# -- la fin d'une presence n'est pas son debut ---------------------------- #
-
-
-def test_a_presence_that_ended_does_not_read_as_one_beginning(heard, coordinator):
-    """``detection.pir.cleared`` porte « detect » comme son jumeau.
-
-    Une fois l'abonnement repare, ce message arrive pour chaque detection.
-    Pris pour un debut, il rallumerait le capteur juste au moment ou le
-    palier se vide -- et comme chaque « detected » a son « cleared », le
-    mouvement ne retomberait plus jamais.
-    """
-    send(coordinator, "detection.pir.cleared")
-    assert heard.cleared == 1
-    assert heard.motion == 0
-
-
-def test_a_detection_and_its_end_are_heard_in_order(heard, coordinator):
-    send(coordinator, "detection.pir.detected")
-    send(coordinator, "detection.pir.cleared")
-    assert heard.signals == [
-        _signal(SIGNAL_MOTION, DEVICE),
-        _signal(SIGNAL_MOTION_CLEAR, DEVICE),
-    ]
-
-
-def test_the_suffix_is_the_whole_word():
-    """``CLEARED`` doit porter le point.
-
-    Sans lui, n'importe quel mot finissant par « cleared » passerait pour une
-    fin de presence.
-    """
-    assert CLEARED == ".cleared"
-
-
-# -- ce qui ne nous regarde pas ------------------------------------------- #
-
-
-def test_another_camera_is_not_our_motion(heard, coordinator):
-    _dispatch(
-        None,
-        coordinator,
-        DEVICE,
-        {"deviceId": "UN-AUTRE-JUDAS", "msgType": "alarmPIR"},
-    )
-    assert heard.signals == []
-
-
-def test_a_message_that_says_nothing_known_is_not_motion(heard, coordinator):
-    send(coordinator, "record.event.recorded")
-    assert heard.signals == []
-
-
-# -- l'abonnement lui-meme ------------------------------------------------ #
+# ===========================================================================
+# What the cloud is asked for
+# ===========================================================================
 
 
 class FakeClient:
-    """Retient ce qui part vers le cloud, et accepte tout."""
+    """Keeps what went out to the cloud, and accepts all of it."""
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict]] = []
@@ -154,15 +62,15 @@ class FakeClient:
 
 @pytest.fixture
 def cloud() -> ImouCloud:
-    created = ImouCloud.__new__(ImouCloud)
-    created._client = FakeClient()
-    return created
+    made = ImouCloud.__new__(ImouCloud)
+    made._client = FakeClient()
+    return made
 
 
 async def test_the_subscription_asks_for_app_bound_devices(cloud):
-    """Sans ``basePush``, le cloud garde pour lui les messages des appareils
-    lies au compte de l'application Imou Life -- c'est-a-dire ceux de tout le
-    monde. L'abonnement etait accepte, se relisait « on », et ne livrait rien.
+    """Without ``basePush``, the cloud keeps to itself the messages of the
+    devices bound through the Imou Life app -- which is to say everybody's.
+    The subscription was accepted, read back as on, and delivered nothing.
     """
     await cloud.async_set_message_callback("https://example.invalid/hook")
     _api, body = cloud._client.calls[0]
@@ -177,8 +85,8 @@ async def test_the_subscription_asks_for_capability_events(cloud):
 
 
 async def test_a_refused_shape_is_followed_by_a_plainer_one(monkeypatch, cloud):
-    """Un compte dont la console n'accorde pas « alarm » refuse la forme la
-    plus large ; la suivante doit partir, et porter le meme ``basePush``."""
+    """An account whose console does not grant "alarm" refuses the widest
+    shape; the next one must go out, and carry the same ``basePush``."""
     refused = {"once": False}
 
     async def refuse_once(api: str, body: dict):
@@ -195,10 +103,255 @@ async def test_a_refused_shape_is_followed_by_a_plainer_one(monkeypatch, cloud):
     assert "capabilityEvent" in shape
 
 
-def test_every_listed_wording_is_a_word_not_a_fragment():
-    """Les noms viennent de la table d'Imou, pas d'une intuition : aucun ne
-    doit etre vide ni porter d'espace, ce qui trahirait une saisie a la main.
+# ===========================================================================
+# What a push is turned into, asked of the sorting itself
+# ===========================================================================
+
+
+class Heard:
+    """The signals sent, in order, with no Home Assistant around."""
+
+    def __init__(self, monkeypatch) -> None:
+        self.signals: list[str] = []
+        monkeypatch.setattr(
+            push_module,
+            "async_dispatcher_send",
+            lambda _hass, signal, _payload: self.signals.append(signal),
+        )
+
+    @property
+    def motion(self) -> int:
+        return self.signals.count(_signal(SIGNAL_MOTION, DEVICE_ID))
+
+    @property
+    def cleared(self) -> int:
+        return self.signals.count(_signal(SIGNAL_MOTION_CLEAR, DEVICE_ID))
+
+
+@pytest.fixture
+def heard(monkeypatch) -> Heard:
+    return Heard(monkeypatch)
+
+
+@pytest.fixture
+def coordinator() -> SimpleNamespace:
+    return SimpleNamespace(apply_push_status=lambda _status: None)
+
+
+def send(coordinator, msg_type: str) -> None:
+    _dispatch(
+        None, coordinator, DEVICE_ID, {"deviceId": DEVICE_ID, "msgType": msg_type}
+    )
+
+
+@pytest.mark.parametrize("msg_type", ["alarmPIR", "human"])
+def test_the_two_words_no_substring_would_have_caught(msg_type, heard, coordinator):
+    """"alarmPIR" and "human" carry neither "motion" nor "detect".
+
+    That is the trap: the code used to look for those two substrings, and so
+    dropped in silence two names Imou's own table documents. It noted them in
+    the log as unhandled, which nobody reads. Which of them a given peephole
+    uses is documented nowhere; listening for both costs nothing.
     """
+    send(coordinator, msg_type)
+    assert heard.motion == 1
+    assert heard.cleared == 0
+
+
+@pytest.mark.parametrize(
+    "msg_type",
+    ["videoMotion", "mobileDetect", "crossLineDetection", "detection.motion.detected"],
+)
+def test_the_other_wordings_are_motion_too(msg_type, heard, coordinator):
+    send(coordinator, msg_type)
+    assert heard.motion == 1
+
+
+def test_a_presence_that_ended_does_not_read_as_one_beginning(heard, coordinator):
+    """``detection.pir.cleared`` carries "detect" just as its twin does.
+
+    Once the subscription was mended this message arrives for every
+    detection. Taken for a beginning it would light the sensor at the very
+    moment the doorway empties -- and since every "detected" has its
+    "cleared", motion would never fall again.
+    """
+    send(coordinator, "detection.pir.cleared")
+    assert heard.cleared == 1
+    assert heard.motion == 0
+
+
+def test_a_detection_and_its_end_are_heard_in_order(heard, coordinator):
+    send(coordinator, "detection.pir.detected")
+    send(coordinator, "detection.pir.cleared")
+    assert heard.signals == [
+        _signal(SIGNAL_MOTION, DEVICE_ID),
+        _signal(SIGNAL_MOTION_CLEAR, DEVICE_ID),
+    ]
+
+
+def test_the_suffix_is_the_whole_word():
+    """``CLEARED`` has to carry the dot, or any word ending in "cleared"
+    would pass for the end of a presence."""
+    assert CLEARED == ".cleared"
+
+
+def test_another_camera_is_not_our_motion(heard, coordinator):
+    _dispatch(
+        None,
+        coordinator,
+        DEVICE_ID,
+        {"deviceId": "ANOTHER-PEEPHOLE", "msgType": "alarmPIR"},
+    )
+    assert heard.signals == []
+
+
+def test_a_message_that_says_nothing_known_is_not_motion(heard, coordinator):
+    send(coordinator, "record.event.recorded")
+    assert heard.signals == []
+
+
+def test_every_listed_wording_is_a_word_not_a_fragment():
+    """The names come from Imou's table, not from a hunch: none may be empty
+    or carry a space, which would betray something typed by hand."""
     assert MOTION_TYPES
     for name in MOTION_TYPES:
         assert name and name.strip() == name and " " not in name
+
+
+# ===========================================================================
+# What gets through the door, asked of the webhook itself
+# ===========================================================================
+
+MOTION = {
+    "msgType": "detection.motion.detected",
+    "deviceId": DEVICE_ID,
+    "productId": "56WGTET2",
+    "channelId": "0",
+    "outputData": {},
+    "time": 1673406989,
+    "localTime": "20230111T111629",
+}
+PROPERTY_REPORT = {
+    "msgType": "device.property.report",
+    "appId": APP_ID,
+    "deviceId": DEVICE_ID,
+    "productId": "56WGTET2",
+    "channelId": "0",
+    "properties": {"privacy.cover.enabled": {"enabled": 1, "planEnabled": 0}},
+    "time": 1673406989,
+    "localTime": "20230111T111629",
+}
+
+
+def _legacy(event: str) -> dict:
+    return {
+        "msgType": "iotEvent",
+        "appId": APP_ID,
+        "did": DEVICE_ID,
+        "channelId": "0",
+        "time": "20250901195200",
+        "content": {"event": event, "outputData": {}},
+    }
+
+
+def _status(word: str) -> dict:
+    return {"id": -1, "appId": APP_ID, "did": DEVICE_ID, "cid": -1, "msgType": word}
+
+
+def _signed(payload: dict, secret: str = APP_SECRET, nonce: str = "n-1") -> dict:
+    stamp = int(time.time())
+    sign = hashlib.md5(
+        f"time:{stamp},nonce:{nonce},appSecret:{secret}".encode()
+    ).hexdigest()
+    return {**payload, "system": {"time": stamp, "nonce": nonce, "sign": sign}}
+
+
+@pytest.fixture
+async def post(hass, hass_client_no_auth):
+    """The webhook, registered for real, and what it set off."""
+    push._seen.clear()
+    assert await async_setup_component(hass, "webhook", {})
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_APP_ID: APP_ID,
+            CONF_APP_SECRET: APP_SECRET,
+            "webhook_id": "a-webhook-id",
+        },
+    )
+    entry.add_to_hass(hass)
+    coordinator = SimpleNamespace(device_id=DEVICE_ID, apply_push_status=Mock())
+    await push.async_register_push(hass, entry, AsyncMock(), coordinator)
+
+    motions: list[dict] = []
+    async_dispatcher_connect(
+        hass, push._signal(push.SIGNAL_MOTION, DEVICE_ID), motions.append
+    )
+    client = await hass_client_no_auth()
+
+    async def _post(body) -> None:
+        answer = await client.post("/api/webhook/a-webhook-id", json=body)
+        await hass.async_block_till_done()
+        # Whatever is made of it: the platform drops an address that fails.
+        assert answer.status == 200
+
+    _post.motions = motions
+    _post.status = coordinator.apply_push_status
+    return _post
+
+
+@pytest.mark.parametrize(
+    "body",
+    [MOTION, {**MOTION, "appId": APP_ID}, _legacy("32000"), _legacy("33000")],
+    ids=["capability", "capability-with-app", "legacy-motion", "legacy-person"],
+)
+async def test_unsigned_motion_is_acted_on(post, body) -> None:
+    await post(body)
+    assert post.motions == [body]
+
+
+@pytest.mark.parametrize(
+    ("word", "status"), [("online", STATUS_ONLINE), ("offline", STATUS_OFFLINE)]
+)
+async def test_status_message_is_read_from_its_type(post, word, status) -> None:
+    await post(_status(word))
+    post.status.assert_called_once_with(status)
+    assert post.motions == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {**MOTION, "deviceId": "ANOTHERDEVICE"},
+        {**MOTION, "appId": "lcd9999999999"},
+        {k: v for k, v in MOTION.items() if k != "deviceId"},
+    ],
+    ids=["another-device", "another-application", "no-device"],
+)
+async def test_push_for_someone_else_is_turned_away(post, body, caplog) -> None:
+    await post(body)
+    assert post.motions == []
+    assert "not acted on" in caplog.text
+
+
+async def test_property_report_and_other_events_are_not_motion(post) -> None:
+    await post(PROPERTY_REPORT)
+    await post(_legacy("312200"))
+    assert post.motions == []
+    post.status.assert_not_called()
+
+
+@pytest.mark.parametrize("body", [{}, []], ids=["empty", "not-an-object"])
+async def test_address_check_is_answered_in_silence(post, body, caplog) -> None:
+    await post(body)
+    assert post.motions == []
+    assert "not acted on" not in caplog.text
+
+
+async def test_signature_is_checked_when_there_is_one(post) -> None:
+    good = _signed(MOTION)
+    await post(good)
+    await post(good)  # replayed
+    await post(_signed(MOTION, secret="not-the-secret", nonce="n-2"))
+    await post({**MOTION, "system": {}})
+    assert post.motions == [good]
