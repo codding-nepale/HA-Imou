@@ -226,10 +226,19 @@ class VD1Camera(VD1Entity, Camera):
         left that way, and which property does leave it differs by model.
         Property names, whether each may be written, and the values each
         accepts. No device id, no address, no token.
+
+        The subscription is reported beside them, because the other way
+        this integration goes quiet is the cloud agreeing to send nothing
+        -- and from the outside that looks exactly like a peephole that
+        never detects anything.
         """
-        return await self._runtime.cloud.async_capability_report(
-            self.coordinator.device_id
-        )
+        cloud = self._runtime.cloud
+        report = await cloud.async_capability_report(self.coordinator.device_id)
+        try:
+            report["subscription"] = await cloud.async_describe_message_callback()
+        except Exception as exc:  # noqa: BLE001
+            report["subscription"] = f"unreadable ({exc})"
+        return report
 
     async def stream_source(self) -> str | None:
         """Start the pipeline, then hand the URL over without lingering.
