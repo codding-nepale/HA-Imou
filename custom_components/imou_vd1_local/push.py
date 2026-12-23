@@ -51,13 +51,14 @@ PUSH_WINDOW = 900.0
 NONCES_KEPT = 4096
 _seen: dict[str, float] = {}
 
-# Imou words the same event three ways, and a peephole uses the one least
-# likely to be guessed. The capability wording is dotted and self-evident
-# (``detection.pir.detected``); the older wording is not, and two of its
-# names -- the two a battery peephole actually has to offer -- carry
-# neither "motion" nor "detect", so no amount of matching on substrings
-# would have caught them. They are listed because they were read off
-# Imou's own legacy message-type table, not guessed.
+# Imou words the same event three ways. The capability wording is dotted
+# and self-evident (``detection.person.detected``); the older wording is
+# not, and two of its names -- ``alarmPIR`` and ``human`` -- carry neither
+# "motion" nor "detect", so no amount of matching on substrings would have
+# caught them. Every name below was read off Imou's own legacy message-type
+# table rather than guessed; which of them a given peephole actually sends
+# is not documented anywhere we could find, and listening for one it never
+# says costs nothing.
 MOTION_TYPES = {
     "131330",
     "218103808",
@@ -67,7 +68,7 @@ MOTION_TYPES = {
     # Legacy wording, from Imou's message-type table.
     "videoMotion",  # motion detection
     "mobileDetect",  # motion + PIR
-    "alarmPIR",  # PIR alone -- what a sleeping peephole sends
+    "alarmPIR",  # PIR alone
     "human",  # human detection
     "crossLineDetection",
     "crossRegionDetection",

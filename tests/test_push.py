@@ -63,13 +63,14 @@ def send(coordinator, msg_type: str) -> None:
 
 
 @pytest.mark.parametrize("msg_type", ["alarmPIR", "human"])
-def test_the_words_a_sleeping_peephole_sends_are_motion(msg_type, heard, coordinator):
+def test_the_two_words_no_substring_would_have_caught(msg_type, heard, coordinator):
     """« alarmPIR » et « human » ne portent ni « motion » ni « detect ».
 
-    C'est tout le piege : le code d'avant cherchait ces deux sous-chaines et
-    laissait donc tomber, en silence, les deux seuls mots qu'un judas sur
-    batterie a dans son vocabulaire. Il les notait en journal comme non
-    gerees, ce que personne ne lit.
+    C'est tout le piege : le code d'avant cherchait ces deux sous-chaines, et
+    laissait donc tomber en silence deux noms que la table d'Imou documente
+    pourtant. Il les notait en journal comme non gerees, ce que personne ne
+    lit. Lequel un judas donne emploie n'est documente nulle part ; les
+    ecouter tous les deux ne coute rien.
     """
     send(coordinator, msg_type)
     assert heard.motion == 1

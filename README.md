@@ -143,6 +143,15 @@ What you can choose there:
 - **An entity and the state it has to reach.** Motion is offered first
   because it is the common case, but anything Home Assistant knows about
   works — a button, a presence sensor, another camera's detection.
+
+  > **On a battery peephole, check the device first.** A VD1 left in its
+  > manual mode sleeps and watches nothing: it analyses nothing, reports
+  > nothing, and the motion sensor here will never move, however the
+  > trigger is set. Detection runs only in the always-on mode, which is a
+  > setting in the Imou app and not in Home Assistant — and it is paid for
+  > in battery, weeks of life rather than months. Nothing in this
+  > integration can make a sleeping device watch the door.
+
 - **An exception**: *do not record while **that** entity is **that** state*.
   It covers the case the peephole was bought for — something moves, but
   you are already at the door. It is read twice: a recording that has not
