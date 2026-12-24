@@ -2,7 +2,7 @@
   "format": 1,
   "inputs": ["input"],
   "outputs": ["output"],
-  "meta": {"model": "tiny", "size": [3, 3]},
+  "meta": {"model": "tiny", "size": [3, 3], "opset": 13},
   "nodes": [
     {"op": "Conv", "inputs": ["input", "w0"], "outputs": ["h0"],
      "attrs": {"strides": [1, 1], "pads": [0, 0, 0, 0], "group": 1}},

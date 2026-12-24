@@ -71,6 +71,15 @@ def test_a_node_naming_a_weight_that_is_absent_is_refused(tmp_path):
         load_bundle(tmp_path)
 
 
+def test_a_null_input_is_an_omitted_one_and_keeps_its_place(tmp_path):
+    inputs = ["input", None, "input"]
+    _write_bundle(
+        tmp_path,
+        nodes=[{"op": "Clip", "inputs": inputs, "outputs": ["output"], "attrs": {}}],
+    )
+    assert load_bundle(tmp_path).nodes[0].inputs == ["input", None, "input"]
+
+
 def test_a_node_reading_what_a_later_node_makes_is_refused(tmp_path):
     _write_bundle(
         tmp_path,

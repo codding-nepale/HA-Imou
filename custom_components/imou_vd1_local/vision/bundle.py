@@ -28,10 +28,14 @@ BUNDLE_FORMAT = 1
 
 @dataclass
 class Node:
-    """One operator, and the names of what it reads and what it makes."""
+    """One operator, and the names of what it reads and what it makes.
+
+    An optional input the model left out is ``None``, holding its place so
+    that those after it are not read as something else.
+    """
 
     op: str
-    inputs: list[str]
+    inputs: list[str | None]
     outputs: list[str]
     attrs: dict[str, Any]
 
@@ -69,7 +73,7 @@ def load_bundle(directory: Path) -> Bundle:
     available = {*graph["inputs"], *weights}
     for node in nodes:
         for name in node.inputs:
-            if name not in available:
+            if name is not None and name not in available:
                 raise ValueError(
                     f"{node.op} node reads {name!r}, which is not a graph "
                     "input, a weight or an earlier node's output"
