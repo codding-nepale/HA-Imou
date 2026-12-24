@@ -32,7 +32,7 @@ from custom_components.imou_vd1_local.store import VD1Store
 from custom_components.imou_vd1_local.switch import VD1AovSwitch
 
 DEVICE = "7G0ABC1DEF23456"
-ENTRY = "une-entree"
+ENTRY = "an-entry"
 # Any value at all from Imou's table that is not AOV.
 SAVING = 2
 # What the real peephole read while all this was being worked out.
@@ -61,10 +61,10 @@ def test_the_mode_is_found_whatever_shape_it_arrives_in(answer):
         {},
         {"properties": {}},
         {"properties": {PROP_POWER_MODE: None}},
-        {"properties": {PROP_POWER_MODE: "pas un nombre"}},
+        {"properties": {PROP_POWER_MODE: "not a number"}},
         # A boolean is an integer in Python, and would not be a mode.
         {"properties": {PROP_POWER_MODE: True}},
-        "pas un objet",
+        "not an object",
     ],
 )
 def test_what_is_not_a_mode_is_not_read_as_one(answer):
@@ -307,7 +307,7 @@ async def test_a_device_with_no_actions_says_so_rather_than_breaking():
 
 async def test_an_action_without_a_name_to_call_it_by_is_left_out():
     cloud = cloud_with(
-        {"data": {"capabilities": [{"services": [{"name": "sans identifiant"}, 12]}]}}
+        {"data": {"capabilities": [{"services": [{"name": "no identifier"}, 12]}]}}
     )
     report = await cloud.async_capability_report(DEVICE)
     assert report["services"] == {}
@@ -317,8 +317,8 @@ async def test_an_action_without_a_name_to_call_it_by_is_left_out():
     "answer",
     [
         # The shape that already took this report down once, in the field.
-        {"data": ["pas un objet"]},
-        {"data": {"capabilities": "pas une liste"}},
+        {"data": ["not an object"]},
+        {"data": {"capabilities": "not a list"}},
         # Not merely the wrong shape: a thing there is no way to walk.
         {"data": {"capabilities": 7}},
         {"data": {"capabilities": [None, 7, "texte"]}},

@@ -1,4 +1,4 @@
-"""Boutons : réveiller maintenant, redémarrer."""
+"""Buttons: wake the peephole now, and restart it."""
 
 from __future__ import annotations
 

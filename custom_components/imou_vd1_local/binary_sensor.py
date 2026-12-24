@@ -1,4 +1,5 @@
-"""Capteur binaire : mouvement, via le push cloud. S'efface seul après délai."""
+"""Binary sensor: motion, from the cloud push. It clears itself after a
+while, since nothing tells us when the movement stopped."""
 
 from __future__ import annotations
 

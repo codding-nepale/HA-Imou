@@ -44,12 +44,39 @@ DEFAULT_RESOLUTION = "full"
 # Cloud
 CLOUD_HOST_DEFAULT = "openapi.easy4ip.com"
 CLOUD_HOSTS = {
-    "Imou Life (défaut)": "openapi.easy4ip.com",
-    "Europe (Francfort)": "openapi-fk.easy4ip.com",
-    "Singapour": "openapi-sg.easy4ip.com",
-    "Amérique du Nord (Oregon)": "openapi-or.easy4ip.com",
-    "Chine": "openapi.lechange.cn",
+    "Imou Life (default)": "openapi.easy4ip.com",
+    "Europe (Frankfurt)": "openapi-fk.easy4ip.com",
+    "Singapore": "openapi-sg.easy4ip.com",
+    "North America (Oregon)": "openapi-or.easy4ip.com",
+    "China": "openapi.lechange.cn",
 }
+# Those labels were French until the project was translated, and a config
+# entry stores the label itself rather than the host behind it. Without the
+# table below, an entry written before the translation would match no key,
+# and the lookup would quietly fall back to the default server -- moving an
+# installation onto another cloud region without a word, to be discovered
+# through failures that look like something else entirely.
+RENAMED_CLOUD_HOSTS = {
+    "Imou Life (défaut)": "Imou Life (default)",
+    "Europe (Francfort)": "Europe (Frankfurt)",
+    "Singapour": "Singapore",
+    "Amérique du Nord (Oregon)": "North America (Oregon)",
+    "Chine": "China",
+}
+
+
+def cloud_region(stored: str | None) -> str:
+    """The region a config entry means, whichever spelling it was saved in.
+
+    An unknown label still falls back to the first, as the lookup did
+    before; but a label this integration once wrote itself is translated
+    rather than thrown away.
+    """
+    first = next(iter(CLOUD_HOSTS))
+    if not stored:
+        return first
+    renamed = RENAMED_CLOUD_HOSTS.get(stored, stored)
+    return renamed if renamed in CLOUD_HOSTS else first
 
 # Cloud endpoints (called through async_request_api)
 API_DEVICES = "/openapi/v2/device.detail.page"

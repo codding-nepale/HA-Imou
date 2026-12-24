@@ -22,7 +22,12 @@ from pytest_homeassistant_custom_component.common import (
 )
 
 from custom_components.imou_vd1_local.api import PowerShape
-from custom_components.imou_vd1_local.const import DOMAIN
+from custom_components.imou_vd1_local.const import (
+    CLOUD_HOSTS,
+    DOMAIN,
+    RENAMED_CLOUD_HOSTS,
+    cloud_region,
+)
 from custom_components.imou_vd1_local.local_stream import VD1Stream
 from custom_components.imou_vd1_local.panel import PANEL_REGISTERED, PANEL_URL_PATH
 from custom_components.imou_vd1_local.trigger import (
@@ -295,3 +300,31 @@ def _held(opened: list, url: str):
     stream.stop = stop
     opened.append(stream)
     return stream
+
+
+# -- the cloud region, after the labels were translated ---------------------- #
+
+
+def test_a_region_saved_before_the_translation_still_finds_its_server():
+    """The labels were French, and a config entry stores the label itself.
+
+    Somebody who set this up on the Oregon server would otherwise match no
+    key at all, and the lookup's fallback would move them to the default
+    one -- another continent's cloud, chosen for them in silence.
+    """
+    assert cloud_region("Amérique du Nord (Oregon)") == "North America (Oregon)"
+    assert CLOUD_HOSTS[cloud_region("Chine")] == "openapi.lechange.cn"
+
+
+def test_a_region_saved_in_the_new_spelling_is_left_alone():
+    assert cloud_region("Europe (Frankfurt)") == "Europe (Frankfurt)"
+
+
+@pytest.mark.parametrize("stored", [None, "", "Somewhere else entirely"])
+def test_a_region_we_cannot_place_falls_back_to_the_first(stored):
+    assert cloud_region(stored) == next(iter(CLOUD_HOSTS))
+
+
+def test_every_old_label_names_a_region_that_exists():
+    """A rename that points nowhere would be worse than no table at all."""
+    assert set(RENAMED_CLOUD_HOSTS.values()) <= set(CLOUD_HOSTS)

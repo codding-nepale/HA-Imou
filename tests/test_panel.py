@@ -1,4 +1,4 @@
-"""Le panneau et les commandes par lesquelles sa page parle à l'intégration."""
+"""The panel, and the commands its page uses to speak to the integration."""
 
 from __future__ import annotations
 

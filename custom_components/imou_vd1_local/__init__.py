@@ -1,4 +1,5 @@
-"""Intégration Imou VD1 (local) : live local, réveil/veille via le cloud."""
+"""Imou VD1 integration (local): live view stays local, waking and sleeping
+go through the cloud."""
 
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from homeassistant.core import HomeAssistant
 from .api import ImouCloud
 from .const import (
     CLOUD_HOSTS,
+    cloud_region,
     CONF_APP_ID,
     CONF_APP_SECRET,
     CONF_COOLDOWN,
@@ -100,8 +102,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await _async_serve_prepare_script(hass)
     await async_register_panel(hass)
 
-    region = entry.data.get("region", next(iter(CLOUD_HOSTS)))
-    host = CLOUD_HOSTS.get(region, next(iter(CLOUD_HOSTS.values())))
+    host = CLOUD_HOSTS[cloud_region(entry.data.get("region"))]
     cloud = ImouCloud(
         entry.data[CONF_APP_ID], entry.data[CONF_APP_SECRET], host
     )
@@ -181,7 +182,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         turn=turn,
     )
 
-    # Evenements (sonnette, mouvement) via webhook push.
+    # Events (doorbell, motion) arrive as a webhook push.
     from .push import async_register_push
 
     await async_register_push(hass, entry, cloud, coordinator)

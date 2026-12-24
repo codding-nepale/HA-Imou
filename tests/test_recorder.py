@@ -714,7 +714,7 @@ async def test_renaming_the_peephole_does_not_orphan_its_clips(rec, runtime):
     before = rec.root()
     # The name is read afresh from the cloud at every reload.
     runtime.coordinator.data = SimpleNamespace(
-        device_name="Judas rebaptisé", sensors={}
+        device_name="Peephole, renamed", sensors={}
     )
     assert rec.root() == before
 

@@ -222,11 +222,11 @@ async def test_sweep_never_follows_a_day_symlink_out_of_the_root(hass, tmp_path)
     assert victim.read_bytes() == b"precious"
 
 
-# -- les restes d'un clip jamais terminé ---------------------------------------
+# -- what a clip that never finished leaves behind ---------------------------
 
 
 def half_written(root: Path, when: datetime, size: int = 10) -> Path:
-    """Le fichier qu'un clip en cours d'écriture laisse derrière lui.
+    """The file a clip still being written leaves behind.
 
     The suffix is written out rather than taken from the module: a helper
     that renames itself along with the constant would let every test below

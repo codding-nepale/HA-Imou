@@ -25,6 +25,7 @@ from .api import ImouApiError, ImouAuthError, ImouCloud, ImouQuotaError
 from .turn import valid_key_id
 from .const import (
     CLOUD_HOSTS,
+    cloud_region,
     CODEC_COPY,
     CODEC_H264,
     CONF_APP_ID,
@@ -210,7 +211,7 @@ class VD1ConfigFlow(ConfigFlow, domain=DOMAIN):
                 ),
                 vol.Required(
                     "region",
-                    default=entry.data.get("region", next(iter(CLOUD_HOSTS))),
+                    default=cloud_region(entry.data.get("region")),
                 ): vol.In(list(CLOUD_HOSTS)),
             }
         )
@@ -249,7 +250,12 @@ class VD1OptionsFlow(OptionsFlow):
                 vol.Optional(
                     CONF_VIDEO_CODEC,
                     default=options.get(CONF_VIDEO_CODEC, DEFAULT_VIDEO_CODEC),
-                ): vol.In({CODEC_H264: "H.264 (compatible partout)", CODEC_COPY: "H.265 brut (sans CPU)"}),
+                ): vol.In(
+                    {
+                        CODEC_H264: "H.264 (plays everywhere)",
+                        CODEC_COPY: "H.265 as it comes (no CPU)",
+                    }
+                ),
                 vol.Optional(
                     CONF_RESOLUTION,
                     default=options.get(CONF_RESOLUTION, DEFAULT_RESOLUTION),
