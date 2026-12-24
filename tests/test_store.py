@@ -21,6 +21,10 @@ async def test_settings_start_from_the_defaults(hass):
         # setting chosen today survives the release that starts using it.
         "face_enabled": False, "face_certain": 75, "face_doubt": 55,
         "face_accept_undetermined": False, "face_debug": False,
+        # Off until chosen: lifting the veil costs a third more processor
+        # time on the assistant's encoder and over two thirds on the live
+        # one, and this integration runs on machines that have none spare.
+        "steady_light": False,
     }
 
 

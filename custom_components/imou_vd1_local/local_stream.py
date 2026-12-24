@@ -139,6 +139,10 @@ class VD1Stream:
         self._on_stopped = on_stopped  # async () -> None, optional
         self._codec = codec
         self._scale = scale  # "WIDTH:HEIGHT" or None for native
+        # The veil correction the last still asked for, as an ffmpeg filter.
+        # None until a frame has been read, and None again whenever the
+        # picture needs no help -- see levels.py.
+        self._levels: str | None = None
         self._host_getter = host_getter
         self._password_getter = password_getter
         self._waker = waker
@@ -181,6 +185,22 @@ class VD1Stream:
     def phase(self) -> str:
         """Where the start-up has got to, in words."""
         return self._phase
+
+    @property
+    def levels(self) -> str | None:
+        """The veil correction the next encoder should open with."""
+        return self._levels
+
+    def set_levels(self, levels: str | None) -> None:
+        """Record what the last still asked for.
+
+        It reaches the picture when a pipeline next opens, not now: ffmpeg
+        takes its filter graph at start-up and the only way to change one
+        mid-run is a channel this integration cannot speak (see levels.py).
+        Restarting the encoder to apply it would show the viewer a glitch,
+        which costs more than the half-corrected minute it would save.
+        """
+        self._levels = levels
 
     @property
     def is_waking(self) -> bool:
@@ -459,7 +479,7 @@ class VD1Stream:
 
         host = await self._host_getter()
         password = await self._password_getter()
-        args = self._ffmpeg_args(self._codec, self._scale)
+        args = self.encoder_args()
         _LOGGER.debug("VD1: starting stream, host=%s, args=%s", host, " ".join(args))
         self._ffmpeg = await asyncio.create_subprocess_exec(
             *args,
@@ -473,14 +493,25 @@ class VD1Stream:
         self._loop.create_task(self._watch_stall(self._ffmpeg))
         self._fanout = self._loop.create_task(self._fan_out(self._ffmpeg))
 
+    def encoder_args(self) -> list[str]:
+        """This stream's ffmpeg command, with the correction it last measured."""
+        return self._ffmpeg_args(self._codec, self._scale, self._levels)
+
     @staticmethod
-    def _ffmpeg_args(codec: str, scale: str | None) -> list[str]:
+    def _ffmpeg_args(
+        codec: str, scale: str | None, levels: str | None = None
+    ) -> list[str]:
         """Build the ffmpeg command, output MPEG-TS on stdout.
 
         codec="copy": raw H.265, zero CPU, needs an HEVC decoder (scale ignored).
         codec="h264": transcode to H.264 (works on HomeKit, Alexa, all
           browsers), scaled to `scale` ("W:H" or None for native). VAAPI if
           /dev/dri is present, else software libx264 (CRF 23). Watching only.
+
+        ``levels`` is the veil correction from levels.py, or None. It only
+        ever joins a branch that already decodes and re-encodes, since there
+        it costs a quarter of an encoder pass and on its own it would cost a
+        whole one.
         """
         # The probe bounds decide the matter: left alone, ffmpeg analyses 5 s
         # of input before writing anything at all, which on its own eats a
@@ -499,9 +530,25 @@ class VD1Stream:
         tail = ["-an", "-f", "mpegts", "-muxdelay", "0.1", "pipe:1"]
 
         if codec == "copy":
+            # Never the correction here. This branch hands the peephole's own
+            # H.265 packets straight to the muxer: nothing is decoded, so
+            # there are no pixels to filter, and asking for one would turn a
+            # pipeline that costs nothing into a full decode and re-encode.
+            # Whoever wants a corrected picture has to choose the H.264 codec.
             return [*base, "-f", "dhav", "-i", "pipe:0", "-c:v", "copy", *tail]
 
         if os.path.exists("/dev/dri/renderD128"):
+            # And not here either. With -hwaccel_output_format vaapi the
+            # frames live in GPU memory, and no software filter can read one:
+            # ffmpeg refuses the graph outright ("Impossible to convert
+            # between the formats supported by the filter"), measured. Making
+            # it work means hwdownload, the filter, hwupload and an explicit
+            # -vaapi_device, which is a round trip through system memory per
+            # frame -- the whole of what the hardware path saves -- and the
+            # download has to name the decoder's surface format, which is not
+            # known here; naming the wrong one kills the encoder at runtime
+            # ("Encode failed: Input/output error"), and that costs the live
+            # view entirely. So this path keeps the picture it has always had.
             vf = f"scale_vaapi={scale}" if scale else None
             args = [
                 *base,
@@ -515,8 +562,12 @@ class VD1Stream:
             return [*args, "-c:v", "h264_vaapi", "-qp", "23", "-g", "10", *tail]
 
         args = [*base, "-f", "dhav", "-i", "pipe:0"]
-        if scale:
-            args += ["-vf", f"scale={scale}"]
+        # One -vf carrying both. Given twice, ffmpeg keeps the last and drops
+        # the first in silence, so the scale and the correction would take it
+        # in turns depending on the order they were written in.
+        chain = ",".join(part for part in (f"scale={scale}" if scale else "", levels or "") if part)
+        if chain:
+            args += ["-vf", chain]
         return [
             *args,
             "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",

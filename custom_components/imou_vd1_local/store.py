@@ -45,6 +45,11 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # face, the verdict, the name if there is one. For working out why a
     # face is missed or mistaken, which no number in a log explains as well.
     "face_debug": False,
+    # Lifts the veil a corridor light lays over the picture. Off by default
+    # because it is not free: measured at a third more processor time for
+    # the assistant's encoder and over two thirds more for the live one,
+    # which on a small machine is the difference between keeping up and not.
+    "steady_light": False,
 }
 
 

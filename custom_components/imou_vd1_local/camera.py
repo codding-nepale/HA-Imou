@@ -39,6 +39,7 @@ from .const import (
     SERVICE_STOP_RECORD,
 )
 from .entity import VD1Entity
+from .levels import track
 from .recorder import RECORD_SCHEMA, async_recorder_for
 
 _LOGGER = logging.getLogger(__name__)
@@ -110,6 +111,10 @@ class VD1Camera(VD1Entity, Camera):
         self._attr_unique_id = f"{runtime.coordinator.device_id}_camera"
         self._last_image: bytes | None = None
         self._last_grab = 0.0
+        # The running exposure estimate, carried from one still to the next
+        # so that a visitor crossing the frame cannot move the levels on his
+        # own. A value, not an object: see vision/exposure.py.
+        self._levels_held = None
         # Blurred backdrop of the loading screen, kept between frames: it only
         # changes when a new picture is saved.
         self._overlay_src: bytes | None = None
@@ -149,11 +154,53 @@ class VD1Camera(VD1Entity, Camera):
     async def _snapshot(self, _now) -> None:
         if self._runtime.stream.is_streaming:
             self._last_grab = time.monotonic()
-            frame = await self.hass.async_add_executor_job(
-                self._grab_frame, f"{self._runtime.stream_url}?tap=1"
-            )
-            if frame:
-                self._last_image = frame
+            await self._async_grab()
+
+    async def _async_grab(self) -> None:
+        """One still: kept for the card, and read for what the light is doing."""
+        frame = await self.hass.async_add_executor_job(
+            self._grab_frame, f"{self._runtime.stream_url}?tap=1"
+        )
+        if not frame:
+            return
+        self._last_image = frame
+        await self._async_follow_light(frame)
+
+    async def _async_follow_light(self, frame: bytes) -> None:
+        """Keep the veil correction in step with the setting and the light."""
+        entry_id = self.coordinator.config_entry.entry_id
+        recorder = await async_recorder_for(self.hass, self._runtime, entry_id)
+        if not recorder.store.settings(entry_id)["steady_light"]:
+            # Switched off: put the encoders back exactly where they were,
+            # rather than leaving the last correction behind for ever.
+            self._levels_held = None
+            self._runtime.stream.set_levels(None)
+            return
+        await self.hass.async_add_executor_job(self._read_levels, frame)
+
+    def _read_levels(self, jpeg: bytes) -> None:
+        """Measure the still, and leave the correction for the next encoder.
+
+        Off the event loop: it decodes a picture of up to 2880x1620. The
+        result is not applied to this pipeline but to the one that opens
+        next -- ffmpeg takes its filter graph at start-up, and restarting an
+        encoder to change it would show the viewer a glitch.
+        """
+        try:
+            import numpy as np
+            from PIL import Image
+
+            # Blue first, which is the order the vision layer counts in.
+            picture = Image.open(io.BytesIO(jpeg)).convert("RGB")
+            frame = np.asarray(picture)[:, :, ::-1].copy()
+        except Exception as exc:  # noqa: BLE001 - a still is never worth the view
+            _LOGGER.debug("VD1: could not read a still for its levels: %s", exc)
+            return
+        read = track(frame, self._levels_held, time.monotonic())
+        if read is None:
+            return
+        self._levels_held, chain = read
+        self._runtime.stream.set_levels(chain)
 
     @property
     def extra_state_attributes(self) -> dict[str, bool | int | str]:
@@ -284,11 +331,7 @@ class VD1Camera(VD1Entity, Camera):
             now = time.monotonic()
             if now - self._last_grab >= GRAB_INTERVAL:
                 self._last_grab = now
-                frame = await self.hass.async_add_executor_job(
-                    self._grab_frame, f"{self._runtime.stream_url}?tap=1"
-                )
-                if frame:
-                    self._last_image = frame
+                await self._async_grab()
         return self._last_image
 
     @staticmethod

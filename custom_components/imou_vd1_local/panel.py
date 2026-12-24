@@ -31,7 +31,7 @@ PANEL_URL_PATH = "imou_vd1_recordings"
 PANEL_MODULE_PATH = "/imou_vd1_local/panel.js"
 # Bumped by hand whenever panel.js changes, like prepare.js's version, so a
 # browser that cached the previous page fetches the new one.
-PANEL_VERSION = "2"
+PANEL_VERSION = "3"
 PANEL_REGISTERED = f"{DOMAIN}_panel"
 MOTION_DATA = f"{DOMAIN}_last_motion"
 SWEEP_EVERY = timedelta(hours=1)
@@ -47,6 +47,7 @@ _BOOLEANS = (
     "face_enabled",
     "face_accept_undetermined",
     "face_debug",
+    "steady_light",
 )
 _BOUNDS = {
     "clip_seconds": (1, MAX_CLIP_SECONDS),

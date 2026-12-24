@@ -288,6 +288,43 @@ Codec and resolution are both in the integration options. If you only ever
 watch in a browser with a working HEVC decoder, switch the codec to **copy**:
 the H.265 frames are then repackaged as-is, at nearly zero CPU cost.
 
+### Lift the veil a corridor light leaves
+
+A landing light on a timer does not only flash. While it is on, light
+scatters inside the peephole's optics and lays a grey floor over the whole
+picture: on three frames from one such corridor, nothing at all was darker
+than 113 counts out of 255, the lower half of the scale went unused, and the
+walls, the floor and a visitor at the far end all sank into the same pale
+haze. The glazed door at the end is blown out either way, and nothing brings
+that back — about fifteen percent of the picture is simply gone. The other
+eighty-five percent is still there, squashed into the top of the scale.
+
+**Lift the veil a corridor light leaves**, on the settings page, measures the
+most recent still and re-stretches what is left over the whole scale, live, on
+the pictures you are actually watching. On those three frames it took the
+black point from 113 to 34 counts and raised the contrast by 59%, without
+losing a single further pixel to white. It is off by default, for two
+reasons:
+
+* **It costs processor time.** Measured on a modern desktop core, one thread,
+  450 frames: the assistant's 720p encoder went from 12.2 s to 16.5 s of CPU
+  (+35%, +9.5 ms a frame) and the live 1080p one from 24.2 s to 41.5 s (+72%,
+  +38 ms a frame). On a small machine that is the difference between keeping
+  up and not. The figures are for the filter alone; the real pipeline also
+  decodes H.265, which this bench did not, so the share there is smaller.
+* It changes what the picture looks like, and that should be your choice.
+
+It never touches the **copy** codec — there are no decoded pixels to filter
+there, and asking for them would turn a free passthrough into a full
+re-encode — and it does not run on the VAAPI path, where the frames live in
+GPU memory that no software filter can read.
+
+It adds **no delay**: the correction is computed from frames already seen, and
+the first picture out of the encoder arrives at the same moment it did before
+(measured). ffmpeg's `deflicker`, which would also smooth the moment the light
+switches on, buffers its whole window and costs a full second at fifteen
+frames a second, so it is deliberately not used.
+
 ## Voice assistants (Alexa, Google, HomeKit)
 
 The integration creates **two** camera entities:
@@ -516,6 +553,7 @@ device id, App ID and App Secret are not ours to see either.
 | `estimate.py` | The battery figure, and every reason not to print one |
 | `retention.py` | What gets deleted, by age and by size |
 | `trigger.py` | Recording on what you picked, and holding the peephole ready |
+| `levels.py` | The exposure decision, written as the filter ffmpeg is given |
 | `store.py` | The recording settings, kept apart from the config entry |
 | `panel.py` + `frontend/panel.js` | The sidebar page and everything on it |
 | `switch.py`, `select.py`, `sensor.py`, `binary_sensor.py`, `button.py` | The entities the device itself offers |

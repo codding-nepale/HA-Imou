@@ -216,6 +216,9 @@
       face_debug: "Draw what it saw on the picture",
       face_debug_hint:
         "A box around each face, with the verdict and the name when there is one. For working out why a face is missed or mistaken, which no figure in a log explains as well.",
+      set_steady_light: "Lift the veil a corridor light leaves",
+      set_steady_light_hint:
+        "A landing light scatters inside the lens and lays a grey floor over the whole picture — on measured frames from one peephole nothing was darker than 113 of 255, and the walls, the floor and a visitor all vanished into it. This stretches what is left back over the scale, live. It cannot bring back a window already burnt to white, and it costs processor time: a third more for the assistant's encoder, over two thirds more for the live one, measured. Leave it off on a small machine.",
     },
     fr: {
       tab_live: "Direct",
@@ -308,6 +311,9 @@
       face_debug: "Dessiner ce qu'il a vu sur l'image",
       face_debug_hint:
         "Un cadre par visage, avec le verdict et le nom s'il y en a un. Pour comprendre pourquoi un visage est manqué ou confondu, ce qu'aucun chiffre dans un journal n'explique aussi bien.",
+      set_steady_light: "Lever le voile que laisse la lumière du couloir",
+      set_steady_light_hint:
+        "La minuterie du palier diffuse dans l'objectif et pose un plancher gris sur toute l'image — sur des images mesurées d'un judas, rien n'était plus sombre que 113 sur 255, et les murs, le sol et un visiteur disparaissaient dedans. Ceci réétale ce qui reste sur toute l'échelle, en direct. Cela ne ramène pas une fenêtre déjà brûlée en blanc, et cela coûte du processeur : un tiers de plus pour l'encodeur de l'assistant, plus des deux tiers pour celui du direct, mesuré. À laisser éteint sur une petite machine.",
     },
   };
 
@@ -699,6 +705,7 @@
       number("face_doubt", t("unit_percent")),
       { name: "face_accept_undetermined", selector: { boolean: {} } },
       { name: "face_debug", selector: { boolean: {} } },
+      { name: "steady_light", selector: { boolean: {} } },
     ];
   }
 

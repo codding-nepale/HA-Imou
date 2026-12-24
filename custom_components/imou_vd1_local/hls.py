@@ -61,8 +61,14 @@ REAP_INTERVAL = timedelta(seconds=30)
 SAFE_NAME = re.compile(r"^[a-z0-9_]+\.(ts|m3u8)$")
 
 
-def _hls_args(directory: Path) -> list[str]:
-    """ffmpeg writing a live HLS playlist with MPEG-TS segments."""
+def _hls_args(directory: Path, levels: str | None = None) -> list[str]:
+    """ffmpeg writing a live HLS playlist with MPEG-TS segments.
+
+    ``levels`` is the veil correction from ``levels.py``, or None. It rides
+    in the same ``-vf`` as the scale on purpose: given twice, ffmpeg keeps
+    the last and drops the first without saying so.
+    """
+    scale = "scale=1280:720" if levels is None else f"scale=1280:720,{levels}"
     return [
         "ffmpeg", "-hide_banner", "-loglevel", "warning",
         # The input switches from the holding picture to the live stream,
@@ -72,7 +78,7 @@ def _hls_args(directory: Path) -> list[str]:
         "-f", "mpegts", "-i", "pipe:0",
         # No microphone on this device, but assistants expect an AAC track.
         "-f", "lavfi", "-i", "anullsrc=channel_layout=mono:sample_rate=44100",
-        "-vf", "scale=1280:720",
+        "-vf", scale,
         "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
         "-crf", "23", "-g", "10",
         "-profile:v", "main", "-level", "4.0", "-pix_fmt", "yuv420p",
@@ -114,6 +120,15 @@ class VD1HlsSession:
     def touch(self) -> None:
         self._seen = time.monotonic()
 
+    def encoder_args(self, directory: Path) -> list[str]:
+        """The encoder, opened with the correction the stream last measured.
+
+        Read here rather than held, so a session that starts after the
+        corridor's light has changed opens with the levels that frame
+        wanted, not the ones the previous session was built from.
+        """
+        return _hls_args(directory, self._stream.levels)
+
     def file(self, name: str) -> Path | None:
         """The requested file, or None when it is not one of ours."""
         if self._dir is None or not SAFE_NAME.match(name):
@@ -133,7 +148,7 @@ class VD1HlsSession:
             await loop.run_in_executor(None, tempfile.mkdtemp, "", "vd1-hls-")
         )
         self._proc = await asyncio.create_subprocess_exec(
-            *_hls_args(self._dir),
+            *self.encoder_args(self._dir),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.PIPE,
