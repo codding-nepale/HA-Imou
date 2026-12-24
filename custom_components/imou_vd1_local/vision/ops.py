@@ -51,6 +51,18 @@ def _operator(
     return register
 
 
+def _default_only(name: str, attrs: Attrs, key: str, default: Any) -> None:
+    """Let through an attribute that only spells out what ONNX assumes.
+
+    Exporters write defaults in full, so refusing the attribute outright
+    would turn away graphs no different from ones that run. Any other value
+    asks for something that is not done here.
+    """
+    value = attrs.get(key, default)
+    if value != default:
+        raise ValueError(f"{name}: unsupported {key} {value!r}")
+
+
 @_operator("Relu")
 def _relu(x: np.ndarray, *, attrs: Attrs) -> np.ndarray:
     return np.maximum(x, 0)
@@ -193,7 +205,9 @@ def _pad(
     return np.pad(x, widths, mode=mode)
 
 
-@_operator("Conv", "strides", "pads", "dilations", "group", "kernel_shape")
+@_operator(
+    "Conv", "strides", "pads", "dilations", "group", "kernel_shape", "auto_pad"
+)
 def _conv(
     x: np.ndarray,
     w: np.ndarray,
@@ -201,6 +215,9 @@ def _conv(
     *,
     attrs: Attrs,
 ) -> np.ndarray:
+    # The other values work pads out from the input's size, which is the
+    # conversion's job.
+    _default_only("Conv", attrs, "auto_pad", "NOTSET")
     group = attrs.get("group", 1)
     channels_out, channels_in, *kernel = w.shape
     # Each of these would be answered rather than raise: channels or kernels
@@ -256,3 +273,115 @@ def _conv(
     out = np.concatenate(products, axis=1)
     out = out.reshape(images, rows, columns, channels_out).transpose(0, 3, 1, 2)
     return out if b is None else out + b.reshape(-1, 1, 1)
+
+
+_POOL_ATTRS = ("kernel_shape", "strides", "pads", "auto_pad", "ceil_mode", "dilations")
+
+
+def _pooling(
+    name: str, x: np.ndarray, attrs: Attrs, fill: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Lay out the windows of a 2-D pooling over ``x``, padded with ``fill``.
+
+    Returns them as (images, channels, rows, columns, height, width), along
+    with a (rows, columns, height, width) mask that is true wherever a window
+    rests on the image itself and not on padding.
+    """
+    _default_only(name, attrs, "auto_pad", "NOTSET")
+    _default_only(name, attrs, "ceil_mode", 0)
+    _default_only(name, attrs, "dilations", [1, 1])
+    if "kernel_shape" not in attrs:
+        raise ValueError(f"{name}: no kernel_shape")
+    height, width = attrs["kernel_shape"]
+    stride_y, stride_x = attrs.get("strides", (1, 1))
+    if min(stride_y, stride_x) < 1:
+        raise ValueError(f"{name}: strides must be at least 1")
+    # Every axis's beginning, then every axis's end, as for Conv.
+    top, left, bottom, right = attrs.get("pads", (0, 0, 0, 0))
+    # Padding as wide as the window leaves some window nothing of the image.
+    if max(top, bottom) >= height or max(left, right) >= width:
+        raise ValueError(f"{name}: pads must be narrower than the kernel")
+
+    edges = ((top, bottom), (left, right))
+    padded = np.pad(x, ((0, 0), (0, 0), *edges), constant_values=fill)
+    real = np.pad(np.ones(x.shape[2:], dtype=bool), edges)
+    windows = sliding_window_view(padded, (height, width), axis=(2, 3))
+    mask = sliding_window_view(real, (height, width))
+    return windows[:, :, ::stride_y, ::stride_x], mask[::stride_y, ::stride_x]
+
+
+@_operator("MaxPool", *_POOL_ATTRS)
+def _max_pool(x: np.ndarray, *, attrs: Attrs) -> np.ndarray:
+    # Padding must never be the largest; zero would beat every negative value.
+    windows, _ = _pooling("MaxPool", x, attrs, -np.inf)
+    return windows.max(axis=(-2, -1))
+
+
+@_operator("AveragePool", *_POOL_ATTRS, "count_include_pad")
+def _average_pool(x: np.ndarray, *, attrs: Attrs) -> np.ndarray:
+    windows, mask = _pooling("AveragePool", x, attrs, 0)
+    sums = windows.sum(axis=(-2, -1))
+    # Unless told to count it, padding is left out of the divisor too, so a
+    # window over the edge is the mean of what it really covers.
+    if attrs.get("count_include_pad", 0):
+        return sums / math.prod(mask.shape[-2:])
+    return sums / mask.sum(axis=(-2, -1))
+
+
+@_operator("GlobalAveragePool")
+def _global_average_pool(x: np.ndarray, *, attrs: Attrs) -> np.ndarray:
+    # Everything after images and channels is averaged away, each such axis
+    # staying behind with a length of one.
+    return x.mean(axis=tuple(range(2, x.ndim)), keepdims=True)
+
+
+# momentum only steers how training updates the statistics, so inference has
+# nothing to do with it; exporters write it all the same.
+@_operator("BatchNormalization", "epsilon", "momentum", "training_mode")
+def _batch_normalization(
+    x: np.ndarray,
+    scale: np.ndarray,
+    b: np.ndarray,
+    mean: np.ndarray,
+    var: np.ndarray,
+    *,
+    attrs: Attrs,
+) -> np.ndarray:
+    _default_only("BatchNormalization", attrs, "training_mode", 0)
+    # A single value would be spread over every channel without complaint.
+    channels = x.shape[1]
+    if any(each.shape != (channels,) for each in (scale, b, mean, var)):
+        raise ValueError(
+            "BatchNormalization: scale, B, mean and var must each hold one value "
+            f"for each of {channels} channels"
+        )
+    per_channel = (-1,) + (1,) * (x.ndim - 2)
+    scale, b, mean, var = (v.reshape(per_channel) for v in (scale, b, mean, var))
+    # epsilon joins the variance under the root, as the model was trained.
+    return (x - mean) / np.sqrt(var + attrs.get("epsilon", 1e-5)) * scale + b
+
+
+@_operator("Gemm", "alpha", "beta", "transA", "transB")
+def _gemm(
+    a: np.ndarray,
+    b: np.ndarray,
+    c: np.ndarray | None = None,
+    *,
+    attrs: Attrs,
+) -> np.ndarray:
+    if a.ndim != 2 or b.ndim != 2:
+        raise ValueError(f"Gemm: takes matrices, not {a.shape} and {b.shape}")
+    if attrs.get("transA"):
+        a = a.T
+    if attrs.get("transB"):
+        b = b.T
+    out = attrs.get("alpha", 1.0) * (a @ b)
+    if c is None:
+        return out
+    # C may be spread to the product's shape, never the product to C's.
+    return out + attrs.get("beta", 1.0) * np.broadcast_to(c, out.shape)
+
+
+@_operator("MatMul")
+def _matmul(a: np.ndarray, b: np.ndarray, *, attrs: Attrs) -> np.ndarray:
+    return a @ b

@@ -143,6 +143,13 @@ def test_the_bias_is_added_once_per_output_channel():
     )
 
 
+def test_an_auto_pad_of_notset_is_the_default_and_is_accepted():
+    x = _f32([[[[1, 2], [3, 4]]]])
+    w = _f32([[[[2]]]])
+    out = OPS["Conv"](x, w, attrs={"auto_pad": "NOTSET"})
+    assert_array_equal(out, [[[[2, 4], [6, 8]]]])
+
+
 # Most of these would otherwise be answered: by dropping a channel or a
 # kernel, by spreading one bias over every channel, by taking the weights'
 # word over the node's, or by reading the image backwards.
@@ -153,7 +160,9 @@ def test_the_bias_is_added_once_per_output_channel():
         (4, (3, 2, 1, 1), None, {"group": 2}, "kernels"),
         (1, (2, 1, 1, 1), [1.0], {}, "bias"),
         (1, (1, 1, 2, 3), None, {"kernel_shape": [3, 2]}, "kernel_shape"),
-        (1, (1, 1, 1, 1), None, {"auto_pad": "SAME_UPPER"}, "auto_pad"),
+        (1, (1, 1, 1, 1), None, {"auto_pad": "SAME_UPPER"}, "auto_pad 'SAME_UPPER'"),
+        (1, (1, 1, 1, 1), None, {"auto_pad": "SAME_LOWER"}, "auto_pad 'SAME_LOWER'"),
+        (1, (1, 1, 1, 1), None, {"auto_pad": "VALID"}, "auto_pad 'VALID'"),
         (1, (1, 1, 1, 1), None, {"strides": [-1, 1]}, "strides"),
         (1, (1, 1, 1, 1), None, {"dilations": [1, -1]}, "dilations"),
     ],
