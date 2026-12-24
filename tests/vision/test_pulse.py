@@ -48,12 +48,14 @@ BEAT = np.array([2.0, 5.0, 1.0])
 
 # Four seconds at thirty frames a second.
 STEADY = np.arange(120) / 30.0
-# Two seconds of those, and then a stream that stalls to five frames a second
-# for six seconds more -- a reconnect, or a device busy elsewhere.
-STALLING = np.concatenate([np.arange(60) / 30.0, 2.0 + np.arange(1, 31) / 5.0])
-# A second of frames, six seconds of nothing while the stream comes back, and
-# a second more.
-HOLED = np.concatenate([np.arange(30) / 30.0, 7.0 + np.arange(30) / 30.0])
+# Four seconds of those, and then a stream that stalls to five frames a
+# second for four seconds more -- a device busy elsewhere, or a slow link.
+STALLING = np.concatenate(
+    [np.arange(120) / 30.0, 4.0 + np.arange(1, 21) / 5.0]
+)
+# Two seconds of frames, twelve seconds of nothing while the stream comes
+# back, and two seconds more.
+HOLED = np.concatenate([np.arange(60) / 30.0, 14.0 + np.arange(60) / 30.0])
 # A clock that never settles: every interval drawn between 5 and 120 ms, all
 # of them inside what the band needs, none of them like the one before.
 _SPREAD = np.random.default_rng(7).uniform(0.005, 0.12, 120)
@@ -127,6 +129,62 @@ def _run(
     return frames
 
 
+def _screen(
+    times: np.ndarray, rate: float, seed: int = 0
+) -> list[np.ndarray]:
+    """A face replayed on a panel, the whole of which flickers at ``rate``.
+
+    A panel's own refresh is far faster than any camera here can follow, so
+    what reaches the frames is whatever the sampling folds it down to. It
+    falls on the face and on everything around it alike, which is the one
+    thing that tells it from blood.
+    """
+    return _run(
+        times, beat=BEAT * 6, rate=rate, rim_beat=BEAT * 6, rim_rate=rate,
+        seed=seed,
+    )
+
+
+def _printed(
+    times: np.ndarray,
+    wobble: float,
+    rate: float = 1.2,
+    seed: int = 0,
+    noise: float = 1.0,
+    coloured: bool = True,
+) -> list[np.ndarray]:
+    """A printed face held in a hand, sliding by less than a pixel.
+
+    Where the flat fixtures above are one colour, a print is grain: ink laid
+    in dots that differ from channel to channel. Slid under the camera by a
+    fraction of a pixel, each channel of a pixel takes a different share of
+    its neighbours, so the three move apart -- which is what the projection
+    keeps, and what blood is supposed to be the only cause of.
+    """
+    rng = np.random.default_rng(seed)
+    wide = SIZE + 4
+    ink = rng.uniform(0.55, 1.45, (wide, wide, 3 if coloured else 1))
+    sheet = ink * SKIN
+    frames = []
+    for at in times:
+        slid = wobble * np.cos(2 * np.pi * rate * at)
+        whole = int(np.floor(slid))
+        part = slid - whole
+        left = 2 + whole
+        shifted = (
+            (1 - part) * sheet[:, left : left + SIZE]
+            + part * sheet[:, left + 1 : left + 1 + SIZE]
+        )
+        frames.append(
+            np.clip(
+                shifted[2 : 2 + SIZE] + rng.normal(0, noise, (SIZE, SIZE, 3)),
+                0,
+                255,
+            ).astype(np.uint8)
+        )
+    return frames
+
+
 def _faces(
     count: int, box: tuple[int, int, int, int] = BOX
 ) -> list[Face]:
@@ -142,12 +200,25 @@ LIVING = _run(STEADY, beat=BEAT)
 PHOTOGRAPH = _run(STEADY, noise=0.0)
 
 
+# What a living face must clear on an even clock, and what nothing else may:
+# over every fixture in this file a face read 0.65 or better on an even clock
+# and 0.50 or better on the four uneven ones, while grain, a screen, a lamp
+# and a wobbling print stayed at or under 0.34. The two bars sit in that gap,
+# and they are test bars: where the real one goes is for calibration at a
+# door, which has no fixture here to measure.
+LIVING_BAR = 0.6
+UNEVEN_BAR = 0.4
+
+
 @pytest.mark.parametrize("rate", [0.9, 1.2, 2.5, 3.5])
 def test_a_synthetic_pulse_at_a_known_rate_is_found(rate):
     # 54, 72, 150 and 210 beats a minute: the band's own ends and two
-    # ordinary rates between them. All four measure above 0.95 here.
+    # ordinary rates between them. All four measure 0.74 or better here, and
+    # what holds them under one is the rim they are measured against, which
+    # carries the grain of the sensor and takes its own share of the band
+    # away with it.
     assert pulse(_run(STEADY, beat=BEAT, rate=rate), FACES, STEADY,
-                 DAYLIGHT).score > 0.8
+                 DAYLIGHT).score > LIVING_BAR
 
 
 def test_a_still_photograph_has_no_pulse():
@@ -165,19 +236,14 @@ def test_the_grain_of_the_sensor_alone_is_not_a_pulse(seed):
     assert pulse(_run(STEADY, seed=seed), FACES, STEADY, DAYLIGHT).score < 0.3
 
 
-# Where an uneven clock is concerned, the three tests below share one bar.
-# It is measured: over sixty seeds on each of the four clocks, a photograph
-# reached 0.26 on the stalling clock, 0.41 on the holed one, 0.37 on the
-# jittery one and 0.34 on the dropped one -- scatter, not a leaning, since
-# every one of those runs averages about 0.06, as the even clock does. The
-# same clocks carrying a real pulse scored from 0.64 up. The bar sits between
-# the two, and the point of the three tests is that there is a gap for it to
-# sit in at all: with an even time base interpolated under the frames there
-# was not one. A photograph on the stalling clock scored up to 0.80 then, and
-# averaged 0.59.
-UNEVEN_BAR = 0.5
-
-
+# Over sixty seeds on each of the four uneven clocks a photograph reached
+# 0.13 on the stalling clock, 0.18 on the holed one, 0.34 on the jittery one
+# and 0.34 on the dropped one -- scatter, not a leaning, since every one of
+# those runs averages about 0.05, as the even clock does. The same clocks
+# carrying a real pulse scored from 0.50 up. The point of the three tests
+# below is that there is a gap for a bar to sit in at all: with an even time
+# base interpolated under the frames there was not one, and a photograph on
+# the stalling clock scored up to 0.80.
 @pytest.mark.parametrize("clock", UNEVEN.values(), ids=UNEVEN)
 @pytest.mark.parametrize("seed", range(3))
 def test_an_uneven_clock_does_not_put_a_pulse_in_a_photograph(clock, seed):
@@ -187,14 +253,9 @@ def test_an_uneven_clock_does_not_put_a_pulse_in_a_photograph(clock, seed):
 
 
 @pytest.mark.parametrize("clock", UNEVEN.values(), ids=UNEVEN)
-@pytest.mark.parametrize("seed", range(3))
-def test_an_uneven_clock_does_not_put_a_pulse_in_a_screen(clock, seed):
-    # Sixty swings a second, a panel's own refresh, which no clock samples
-    # fast enough to see: it comes back as whatever the sampling folds it
-    # into, and that must not be a heart.
-    screen = _run(clock, beat=BEAT * 6, rate=60.0, seed=seed)
-
-    signal = pulse(screen, _faces(len(clock)), clock, DAYLIGHT)
+@pytest.mark.parametrize("rate", [28.8, 59.94, 89.0])
+def test_an_uneven_clock_does_not_put_a_pulse_in_a_screen(clock, rate):
+    signal = pulse(_screen(clock, rate), _faces(len(clock)), clock, DAYLIGHT)
 
     assert signal.score is None or signal.score < UNEVEN_BAR
 
@@ -240,7 +301,37 @@ def test_a_slower_camera_does_not_turn_the_grain_into_a_pulse(seed):
     slow = np.arange(108) / 9.0
 
     assert pulse(_run(slow, seed=seed), _faces(len(slow)), slow,
-                 DAYLIGHT).score < 0.4
+                 DAYLIGHT).score < UNEVEN_BAR
+
+
+@pytest.mark.parametrize("rate", [0.9, 1.2, 2.5])
+@pytest.mark.parametrize("seed", range(4))
+def test_a_slower_camera_still_finds_a_real_pulse(rate, seed):
+    # The other half of that, and the half that says the widths are needed
+    # rather than merely tidy: measured by share alone, a face here falls as
+    # low as 0.31 -- under the grain beside it -- because the rim it is set
+    # against takes three quarters of the band for nothing too, and the two
+    # no longer come off against each other. Swept over seeds as well as
+    # rates, since it is the third seed that shows it.
+    slow = np.arange(108) / 9.0
+    living = _run(slow, beat=BEAT, rate=rate, seed=seed)
+
+    assert pulse(living, _faces(len(slow)), slow, DAYLIGHT).score > UNEVEN_BAR
+
+
+def test_frames_spread_thin_over_a_run_are_fewer_rates_than_they_look():
+    # One second of frames, six seconds of nothing, one second more. The run
+    # is eight seconds long, so it is read at rates one eighth of a hertz
+    # apart -- a hundred and nineteen of them -- but sixty frames cannot tell
+    # a hundred and nineteen rates apart. Counted as though they could, the
+    # run looks as well measured as a hundred and twenty frames over four
+    # seconds, and it is not: grain reached 0.34 there and a living face fell
+    # to 0.33, the two of them meeting.
+    thin = np.concatenate([np.arange(30) / 30.0, 7.0 + np.arange(30) / 30.0])
+
+    signal = pulse(_run(thin, beat=BEAT), _faces(len(thin)), thin, DAYLIGHT)
+
+    assert signal.score is None and "grain" in signal.why
 
 
 def test_one_gap_in_the_middle_does_not_make_the_whole_run_slow():
@@ -253,7 +344,7 @@ def test_one_gap_in_the_middle_does_not_make_the_whole_run_slow():
     signal = pulse(_run(HOLED, beat=BEAT), _faces(len(HOLED)), HOLED, DAYLIGHT)
 
     assert signal.score is not None
-    assert "60 frames over 8.0 s" in signal.why
+    assert "120 frames over 16.0 s" in signal.why
 
 
 def test_a_run_that_is_mostly_gap_refuses_rather_than_fitting_it_all():
@@ -333,6 +424,68 @@ def test_frames_too_far_apart_to_catch_a_fast_heart_refuse():
 
 
 @pytest.mark.parametrize(
+    "rate",
+    [28.8, 29.0, 29.94, 31.2, 33.0, 58.8, 59.0, 59.94, 61.2, 89.0, 121.2],
+)
+def test_a_panel_flickering_faster_than_the_frames_can_follow_is_refused(rate):
+    # None of these can be seen at thirty frames a second: every one folds
+    # down into something slower, and most of them fold into the band a heart
+    # beats in. Read from the face alone they scored 0.98 -- above the living
+    # face beside them -- at every rate here but the two that happen to fold
+    # onto nothing. They are kept out by what they have in common with the
+    # wall behind the head, which blood has not.
+    #
+    # Swept, and not probed at one rate: the one rate the old test asked
+    # about, sixty exactly, is the single safe one in this list.
+    assert pulse(_screen(STEADY, rate), FACES, STEADY,
+                 DAYLIGHT).score < UNEVEN_BAR
+
+
+@pytest.mark.parametrize("wobble", [0.2, 0.3, 0.5, 1.0])
+@pytest.mark.parametrize("rate", [1.2, 2.5])
+def test_a_printed_face_wobbling_in_a_hand_is_not_a_pulse(wobble, rate):
+    # A print is grain, and a hand is never still. Slid by a fifth of a pixel
+    # the three channels of this sheet move apart exactly as blood would move
+    # them, and nothing in a measure of colour can tell the two apart: read
+    # from the face alone a print wobbling by a pixel scored 0.96. What keeps
+    # it out is that the hand carries the rim of the box with it.
+    held = _printed(STEADY, wobble, rate=rate)
+
+    assert pulse(held, FACES, STEADY, DAYLIGHT).score < UNEVEN_BAR
+
+
+@pytest.mark.parametrize(
+    "fps, seconds",
+    [(9, 2.0), (9, 4.0), (12, 3.0), (15, 2.0), (20, 3.0), (30, 1.5)],
+)
+def test_a_run_with_too_few_rates_to_compare_refuses(fps, seconds):
+    # Short runs, or slow ones, leave few rates on each side of the
+    # comparison, and a mean of a handful of ragged numbers against a mean of
+    # one or two is not a measure at all. At nine frames a second over two
+    # seconds one single rate carried the whole outside of the band, and a
+    # photograph of a face scored 0.997 there -- higher than any living face
+    # on the same clock.
+    clock = np.arange(int(round(fps * seconds)) + 1) / fps
+
+    signal = pulse(_run(clock, seed=3), _faces(len(clock)), clock, DAYLIGHT)
+
+    assert signal.score is None and "grain" in signal.why
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_the_shortest_run_it_will_read_still_tells_grain_from_a_face(seed):
+    # The other side of that refusal: at the shortest run the rule admits at
+    # thirty frames a second, grain must still stay under a living face.
+    clock = np.arange(106) / 30.0
+
+    grain = pulse(_run(clock, seed=seed), _faces(len(clock)), clock, DAYLIGHT)
+    living = pulse(_run(clock, beat=BEAT, seed=seed), _faces(len(clock)),
+                   clock, DAYLIGHT)
+
+    assert grain.score < UNEVEN_BAR < living.score
+
+
+@pytest.mark.parametrize(
     "rate", [4.5, 10.0], ids=["over the fastest heart", "a screen's flicker"]
 )
 def test_a_rate_outside_the_human_band_is_not_a_pulse(rate):
@@ -343,6 +496,33 @@ def test_a_rate_outside_the_human_band_is_not_a_pulse(rate):
     flicker = _run(STEADY, beat=BEAT * 6, rate=rate)
 
     assert pulse(flicker, FACES, STEADY, DAYLIGHT).score < 0.2
+
+
+@pytest.mark.parametrize(
+    "seconds, rate, found",
+    [(4.0, 0.5, False), (4.0, 0.69, True), (4.0, 0.75, True),
+     (12.0, 0.6, False), (12.0, 0.69, False), (12.0, 0.75, True)],
+    ids=["4 s, 30 bpm", "4 s, 41 bpm", "4 s, 45 bpm",
+         "12 s, 36 bpm", "12 s, 41 bpm", "12 s, 45 bpm"],
+)
+def test_the_band_s_floor_is_only_as_sharp_as_the_run_is_long(
+    seconds, rate, found
+):
+    # The rates are read in whole multiples of one over the run, so the floor
+    # of the band is blurred by that much: over four seconds a swing at 0.69
+    # Hz cannot be told from one at 0.7 and is read as a heart (0.88, with
+    # 0.6 Hz half-way at 0.46), while over twelve, where the rates are three
+    # times finer, both are read as what they are. The blur is not a leak
+    # to be filtered away -- an
+    # ordinary beat at 0.65 Hz measures the very same 0.76 as a swell there,
+    # because 39 beats a minute and 42 are the same thing to a four-second
+    # run. Whoever shortens the run shortens the band with it.
+    clock = np.arange(int(seconds * 30)) / 30.0
+    swell = _run(clock, beat=BEAT * 4, rate=rate)
+
+    score = pulse(swell, _faces(len(clock)), clock, DAYLIGHT).score
+
+    assert (score > LIVING_BAR) is found
 
 
 def test_a_swell_slower_than_any_heart_is_not_a_pulse():
@@ -386,7 +566,7 @@ def test_a_light_that_changes_colour_across_the_run_does_not_hide_the_pulse():
     # is left in spreads itself over every bin, the heart's band included.
     warming = _run(STEADY, beat=BEAT, drift=np.array([-30.0, 30.0, -30.0]))
 
-    assert pulse(warming, FACES, STEADY, DAYLIGHT).score > 0.8
+    assert pulse(warming, FACES, STEADY, DAYLIGHT).score > LIVING_BAR
 
 
 def test_the_pulse_is_read_from_the_middle_of_the_box_not_from_its_rim():
@@ -399,11 +579,13 @@ def test_the_pulse_is_read_from_the_middle_of_the_box_not_from_its_rim():
 
 
 def test_the_rate_is_read_from_the_clock_even_when_the_stream_stalls():
-    # Thirty frames a second for two seconds, then five a second for six.
-    # Counted off as if they were evenly spaced, the same heart would read as
-    # 0.49 Hz -- below the band, and no pulse at all. Read at the instants
-    # the frames were taken it scores 0.82, against 0.98 on an even clock:
-    # a stall costs something, and it does not cost the answer.
+    # Thirty frames a second for four seconds, then five a second for four.
+    # Read at the instants the frames were taken, this heart scores 0.73
+    # against 0.75 on an even clock: a stall costs little. Relabelled as
+    # evenly spaced over the same stretch -- which is not interpolation, and
+    # which the suite did not catch until a reviewer tried it -- it scores
+    # 0.23, because the six sevenths of the frames that came quickly are
+    # stretched to 0.69 Hz, a hair under the floor of the band.
     stalling = _run(STALLING, beat=BEAT)
 
     signal = pulse(stalling, _faces(len(STALLING)), STALLING, DAYLIGHT)
@@ -431,6 +613,31 @@ def test_a_face_with_no_light_on_it_refuses_rather_than_dividing_by_it():
     signal = pulse(dark, FACES, STEADY, DAYLIGHT)
 
     assert signal.score is None and "light" in signal.why
+
+
+@pytest.mark.parametrize(
+    "frames",
+    [
+        _run(STEADY, beat=BEAT),
+        _run(STEADY, seed=2),
+        PHOTOGRAPH,
+        _screen(STEADY, 28.8),
+        _printed(STEADY, 1.0),
+        _run(STEADY, beat=BEAT * 6, rate=10.0),
+        _run(STEADY, lamp=0.05),
+    ],
+    ids=["a face", "grain", "a still", "a screen", "a print", "a flicker",
+         "a lamp"],
+)
+def test_the_score_stays_on_the_scale_it_promises(frames):
+    # Not a flourish: the verdict weighs these against other signals, and a
+    # measure that went below zero when the band held less than the rest
+    # would be read there as evidence of something. Unclamped these fixtures
+    # reach -0.97, and every test that asks for "no pulse" is satisfied by a
+    # negative number without noticing it.
+    score = pulse(frames, FACES, STEADY, DAYLIGHT).score
+
+    assert 0.0 <= score <= 1.0
 
 
 def test_what_was_measured_is_said_in_words_with_the_score():

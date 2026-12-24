@@ -3,10 +3,10 @@
 Blood under the skin takes more green light than red, so a face's colour
 moves a little with every beat of the heart -- a count or two of a camera's
 scale, which is why it is read from the average of a patch of skin and never
-from a pixel. A printed photograph has no such movement in it, and a screen
-does not carry one through, since the panel's refresh and the compression on
-the way destroy it. That is what makes this the signal a replayed video would
-have to defeat, and why it is worth measuring at all.
+from a pixel. A still picture of a face has no heart in it, and a panel
+replaying a video does not carry one through, since its own refresh and the
+compression on the way destroy it. That is what makes this the signal a
+replayed video would have to defeat, and why it is worth measuring at all.
 
 The measure is POS, *plane orthogonal to skin* (Wang, den Brinker, Stuijk and
 de Haan, 2017). Each channel is set against its own level over the run, and
@@ -14,10 +14,31 @@ the three are then combined so that whatever moved all of them together --
 a lamp dimming, a cloud, the camera's own exposure -- cancels, and what is
 left is the part that moved them apart, which is blood.
 
-What comes back is how much more of that trace's power lies in the band a
-heart beats in than outside it, from 0.0 to 1.0. Noise alone has no rate and
-so favours no band: it scores around zero, and so does a face whose colour
-swings at a rate no heart beats at.
+But blood is not the only thing that moves the three channels apart, and this
+is the limit worth stating before anything else. A printed face is ink laid
+in dots that differ from channel to channel; slide that sheet under the
+camera by a fifth of a pixel -- which is all a hand holding it does -- and
+every pixel takes a different share of its neighbours in every channel. What
+comes out of the projection then is indistinguishable, in colour alone, from
+a beating heart: read from the face by itself, a print wobbling by a pixel
+scored 0.96 where a living face scores 0.98. A panel's refresh is the same
+story told faster: at 28.8, 29, 31.2, 33, 58.8, 59, 61.2, 89 or 121 swings a
+second, none of which thirty frames a second can see, what folds down into
+the band scored 0.98 as well.
+
+So the face is not read alone. The same reading is taken from the rim of its
+own box -- hair, ears, the doorway behind the head -- and taken off. Light
+falls on both; a hand moves both; blood reaches only the face. That is the
+whole of the defence against those two, and it is a comparison rather than a
+bar, so nothing has to be invented for it. What it cannot catch is a spoof
+that moves the face and leaves its surroundings still, and nothing read from
+colour could: a face cut from a photograph and waved on its own is left to
+micro-motion and parallax, which were put in the design for exactly that.
+
+What comes back is how much more of the face's trace leans into the band a
+heart beats in than the rim's does, from 0.0 to 1.0. Noise alone has no rate
+and so favours no band: it scores around zero, and so does a face whose
+colour swings at a rate no heart beats at.
 
 The rates are read where the frames really fall, by Lomb and Scargle's
 least-squares periodogram, and not off an even time base laid under them.
@@ -32,6 +53,14 @@ once, and a photograph of a face scored up to 0.80 on a stalling clock where
 a living face scores 0.98. Fitting sines at the instants the frames were
 really taken invents nothing between them, and the clock no longer leans the
 answer either way.
+
+A run has to be long enough for any of this to mean anything. The comparison
+is a mean over the rates inside the band against a mean over those outside,
+and on a short or slow run there are a handful of each: at nine frames a
+second over two seconds a single rate carried the whole outside of the band,
+and a photograph of a face scored 0.997. Such runs are refused rather than
+answered -- about three and a half seconds at thirty frames a second, six at
+fifteen, twelve at nine.
 
 Nothing here is calibration. Where the bar between a pulse and no pulse lies
 is a number for a real door to settle, and it lives with the other bars.
@@ -70,11 +99,28 @@ _WIDEST_STEP = 1 / (2 * FASTEST_HEART)
 
 # Frames spread evenly ask for about one rate per two frames. Four rates a
 # frame is eight times that, which takes a run eight times longer than its own
-# frames cover: a run that is mostly gap. Past there the work of fitting every
-# rate at every frame grows with no bound while the answer rests on less and
-# less, so it is refused and says so. A guard on what can honestly be read,
-# measured against nothing: no run from a doorstep comes near it.
+# frames cover: a run that is mostly gap, which is refused and says so. It
+# bounds how far the rates may outrun the frames, and with that the work, by
+# holding the fitting to four rates per frame rather than however many a
+# broken clock asks for; it does not bound the work on its own, which grows
+# with the frames as well -- three thousand frames take 157 ms and 36 MB a
+# matrix here, and a run from a doorstep is a tenth of that.
 _RATES_PER_FRAME = 4
+
+# How far the answer is allowed to wander on grain alone before the run is
+# refused. Measured over thirty-five run lengths, from 9 to 30 frames a
+# second and 1.5 to 12 seconds, with sixty photographs of grain and nine
+# living faces in each: at or under this, every length kept the worst
+# photograph below the weakest living face. Above it they cross -- twenty
+# frames a second over three seconds put a living face at 0.32 under grain
+# at 0.36 -- and far above it the measure is worthless: at nine frames a
+# second over two seconds a single rate carries the whole outside of the
+# band and a photograph reached 0.997.
+#
+# It costs length. A run must last about three and a half seconds at thirty
+# frames a second, six at fifteen, twelve at nine. Whoever holds the camera
+# awake should know that the slower it runs the longer it must run for.
+_WIDEST_SCATTER = 0.175
 
 
 def pulse(
@@ -149,33 +195,83 @@ def pulse(
             f"{count} rates from {len(frames)} frames: this run is mostly gap",
         )
 
-    samples = _skin(frames, faces)
-    levels = samples.mean(axis=0)
-    if not (levels > 0).all():
+    rates = np.arange(1, count + 1) / span
+    inside = (rates >= SLOWEST_HEART) & (rates <= FASTEST_HEART)
+    # How far the answer would wander on grain alone, with this many rates on
+    # each side of the comparison. Each side is a mean of ragged numbers, and
+    # a comparison of two such means says more about the raggedness than
+    # about the face unless both are gathered over enough of them.
+    #
+    # Enough *of its own*: frames hold half their number of rates between
+    # them and no more, whatever is asked for, so over a run longer than the
+    # frames cover the rates repeat each other and must be counted down to
+    # what the frames really carry. Counted as asked, a run of sixty frames
+    # spread over eight seconds looked as well measured as a hundred and
+    # twenty over four, and it is not: grain reached 0.34 there and a living
+    # face fell to 0.33, which is the two of them meeting.
+    told_apart = min(1.0, len(frames) / 2 / count)
+    scatter = float(
+        np.sqrt(1 / inside.sum() + 1 / (~inside).sum())
+        / (2 * np.sqrt(told_apart))
+    )
+    if scatter > _WIDEST_SCATTER:
+        return Signal(
+            None,
+            f"{inside.sum()} rates in the band and {(~inside).sum()} outside "
+            "cannot tell a pulse from the grain",
+        )
+
+    skin, around = _patches(frames, faces)
+    levels, rim_levels = skin.mean(axis=0), around.mean(axis=0)
+    if not ((levels > 0).all() and (rim_levels > 0).all()):
         return Signal(None, "there is no light on the face to read a colour")
 
-    rates = np.arange(1, count + 1) / span
-    power = _periodogram(_project(samples / levels, clock), clock, rates)
+    face = _band_share(
+        _periodogram(_project(skin / levels, clock), clock, rates), inside
+    )
+    # The same reading taken from the rim of the box, which is hair, ears and
+    # whatever stands behind the head. Light reaches both; blood reaches only
+    # the face. Anything shared -- a panel's refresh folded down into the
+    # band by the frame rate, a printed sheet wobbling under the camera --
+    # moves both readings together and is taken off here, where no bar has to
+    # be invented for it.
+    rim = _band_share(
+        _periodogram(_project(around / rim_levels, clock), clock, rates),
+        inside,
+    )
     return Signal(
-        _band_share(power, rates),
+        max(0.0, face - rim),
         f"read from {len(frames)} frames over {span:.1f} s",
     )
 
 
-def _skin(
+def _patches(
     frames: Sequence[np.ndarray], faces: Sequence[Face]
-) -> np.ndarray:
-    """One blue, green, red sample per frame, from the middle of each face.
+) -> tuple[np.ndarray, np.ndarray]:
+    """Two blue, green, red samples per frame: the face's middle, and its rim.
 
-    A whole patch averaged into three numbers, because the colour a beat
-    moves is smaller than the noise of a single pixel.
+    Whole patches averaged into three numbers each, because the colour a beat
+    moves is smaller than the noise of a single pixel. The rim is the rest of
+    the box around that middle, and it is read for the same things so that
+    what is in both can be told from what is only in the face.
     """
-    samples = np.empty((len(frames), 3), dtype=np.float64)
+    skin = np.empty((len(frames), 3), dtype=np.float64)
+    around = np.empty((len(frames), 3), dtype=np.float64)
     for at, (frame, face) in enumerate(zip(frames, faces)):
         check_frame(frame)
-        patch = _middle(frame, face.box)
-        samples[at] = patch.reshape(-1, 3).mean(axis=0, dtype=np.float64)
-    return samples
+        middle, box = _middle(frame, face.box), _box(frame, face.box)
+        held = middle.shape[0] * middle.shape[1]
+        rim = box.shape[0] * box.shape[1] - held
+        if rim <= 0:
+            raise ValueError(
+                f"the face's box {face.box} is too small to have a rim"
+            )
+        skin[at] = middle.reshape(-1, 3).mean(axis=0, dtype=np.float64)
+        around[at] = (
+            box.reshape(-1, 3).sum(axis=0, dtype=np.float64)
+            - skin[at] * held
+        ) / rim
+    return skin, around
 
 
 def _middle(
@@ -206,6 +302,15 @@ def _middle(
             f"the middle of the face's box {box} is not in the frame"
         )
     return patch
+
+
+def _box(frame: np.ndarray, box: tuple[int, int, int, int]) -> np.ndarray:
+    """The whole of ``box``, cut down to the frame."""
+    x, y, width, height = box
+    rows, cols = frame.shape[:2]
+    first_col, last_col = _within(x, x + width, cols)
+    first_row, last_row = _within(y, y + height, rows)
+    return frame[first_row:last_row, first_col:last_col]
 
 
 def _within(first: int, last: int, end: int) -> tuple[int, int]:
@@ -278,7 +383,7 @@ def _periodogram(
     )
 
 
-def _band_share(power: np.ndarray, rates: np.ndarray) -> float:
+def _band_share(power: np.ndarray, inside: np.ndarray) -> float:
     """How far ``power`` leans into the heart's band, from 0.0 to 1.0.
 
     The power inside the band against the power outside it, each divided by
@@ -288,7 +393,6 @@ def _band_share(power: np.ndarray, rates: np.ndarray) -> float:
     0.0 when the band holds no more than anywhere else, which is what noise
     gives, and 1.0 when it holds everything.
     """
-    inside = (rates >= SLOWEST_HEART) & (rates <= FASTEST_HEART)
     # Both sides hold rates. The lowest is one over a run that is longer than
     # one beat of the slowest heart, so it falls below the band; and the rates
     # run in steps smaller than that, so they cannot step over a band 3.3 Hz
