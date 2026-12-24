@@ -1,0 +1,80 @@
+"""Opening a model and running it, by whichever means this install allows.
+
+numpy is the means every install has. onnxruntime publishes nothing for the
+musl that Home Assistant OS is built on, so it is only ever a bonus: used
+when it can be imported and the bundle has its original ``model.onnx`` beside
+it, and otherwise not missed. Neither its absence nor its failure to open a
+model is an error.
+"""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from .bundle import Bundle, load_bundle
+from .graph import run_graph
+
+_LOGGER = logging.getLogger(__name__)
+
+ONNX_FILE = "model.onnx"
+
+
+class Engine:
+    """A model ready to run. ``backend`` says which of the two runs it."""
+
+    def __init__(self, bundle: Bundle, session: Any | None = None) -> None:
+        self._bundle = bundle
+        self._session = session
+        self.backend = "numpy" if session is None else "onnxruntime"
+
+    @classmethod
+    def open(cls, directory: Path) -> Engine:
+        """Open the bundle in ``directory``.
+
+        The bundle is read whichever backend is taken: it names the model's
+        inputs and outputs, and a broken one should not pass on one machine
+        and fail on the next.
+        """
+        bundle = load_bundle(directory)
+        return cls(bundle, _open_session(directory / ONNX_FILE))
+
+    def run(self, feeds: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+        """Run the model on ``feeds`` and return its outputs by name."""
+        if self._session is None:
+            return run_graph(self._bundle, feeds)
+        # A session refuses a feed it has no input for, where the numpy path
+        # passes over it. The two have to accept the same calls.
+        wanted = {
+            name: feeds[name] for name in self._bundle.inputs if name in feeds
+        }
+        results = self._session.run(self._bundle.outputs, wanted)
+        return dict(zip(self._bundle.outputs, results))
+
+
+def _open_session(model: Path) -> Any | None:
+    """An onnxruntime session on ``model``, or None if there is none to have."""
+    if not model.is_file():
+        return None
+    try:
+        # Imported here and nowhere else: most installs do not have it.
+        import onnxruntime
+
+        options = onnxruntime.SessionOptions()
+        # The whole feature is allowed about one core; left to itself a
+        # session takes every one the machine has.
+        options.intra_op_num_threads = 1
+        options.inter_op_num_threads = 1
+        return onnxruntime.InferenceSession(
+            str(model), options, providers=["CPUExecutionProvider"]
+        )
+    # Anything at all: a native library can fail to load or to read a model
+    # in ways of its own, and there is a working path either way.
+    except Exception:
+        _LOGGER.debug(
+            "onnxruntime cannot run %s, using numpy", model, exc_info=True
+        )
+        return None
