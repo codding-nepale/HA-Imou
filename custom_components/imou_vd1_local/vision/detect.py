@@ -102,6 +102,11 @@ class Detector:
 
         cls = self._head(outputs, "cls", 1)[:, 0]
         obj = self._head(outputs, "obj", 1)[:, 0]
+        # Looked at before the threshold, which a NaN fails in silence: a model
+        # answering nothing else would pass for a doorstep with nobody on it.
+        # And before the clip, which makes an infinity look like certainty.
+        if not (np.isfinite(cls).all() and np.isfinite(obj).all()):
+            raise ValueError("the model gave a score that is not finite")
         scores = np.sqrt(np.clip(cls, 0, 1) * np.clip(obj, 0, 1))
         found = np.flatnonzero(scores >= threshold)
 

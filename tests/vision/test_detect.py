@@ -319,3 +319,14 @@ def test_shrinking_blends_neighbouring_pixels_along_both_axes():
 
 def test_a_sliver_of_a_frame_still_reaches_the_network():
     assert _faces(np.zeros((1, 1000, 3), dtype=np.uint8)) == []
+
+
+@pytest.mark.parametrize(
+    "heads",
+    [{"cls": math.nan}, {"obj": math.nan}, {"cls": math.inf}],
+    ids=["no cls", "no obj", "endless cls"],
+)
+def test_a_score_that_is_not_finite_stops_the_frame_by_name(heads):
+    # Beside a good face, which must not come back as if all were well.
+    with pytest.raises(ValueError, match="not finite"):
+        _faces(WIDE, ONE, {**_hit(8, 1, 3), **heads})
