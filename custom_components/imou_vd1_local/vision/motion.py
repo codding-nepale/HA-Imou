@@ -7,13 +7,26 @@ doing it for as long as the face is there. A printed photograph has none of
 that, however it is held.
 
 What is measured here is only the part of that movement which no movement of
-the face as one rigid thing can account for. A print carried past the door
-slides, turns and grows as it comes nearer, and all three are taken out
-before anything is read: what is left is how the landmarks moved against each
-other, which is the face stirring. It is counted in sizes of the face itself
--- in how far its five points stand from their own centre, which is about a
-quarter of the width the detector boxes -- so that a visitor at the end of
+a **flat** thing can account for. A print carried past the door slides,
+turns and grows as it comes nearer; turned away from the camera it narrows;
+dragged past a rolling shutter it leans, because the rows are read one after
+another and it has moved on by the time the last one is. Every one of those
+is an affine map of what the camera sees -- a turn, a size, a stretch and a
+lean -- and all of them are fitted and taken out before anything is read.
+What is left is how the landmarks moved against each other in a way no flat
+thing could have moved. It is counted in sizes of the face itself, in how far
+its five points stand from their own centre, so that a visitor at the end of
 the path is not called a photograph for being small on the sensor.
+
+Fitting the stretch and the lean as well as the turn and the size is what
+closed this measure's two largest holes. A print tilted thirty degrees in the
+hand read 0.65 and one tilted forty-five read 0.82, against a living face's
+0.94; a print waved in front of a rolling shutter read 0.53. Both read
+nothing now. It costs a living face about a hundredth of its score and a
+faint stir about five, and it costs one of the five landmarks' worth of
+freedom: an affine map has three of the points a face carries in it, so three
+landmarks it would fit exactly and every face would pass for a flat thing
+moving, which is why four is the fewest this will read.
 
 The detector's own grain is taken out too, and that is the other half of the
 measure. A landmark is never put in quite the same place twice, so a
@@ -28,71 +41,77 @@ uncertain over a run of so many pairs.
 **A fifth of a second, counted in seconds and not in frames, and that is the
 whole of this measure's safety.** It began by comparing neighbouring frames,
 which says only that the grain forgets itself in exactly one frame -- and
-anything that outlives one frame was then read as life. All four of the ways
-that happens are things a doorstep really does. A stream that delivers a
+anything that outlived one frame was then read as life. A stream delivering a
 frame twice, which this integration's own ffmpeg invites by regenerating
 timestamps over whatever content arrives, made a print in poor light score
-0.872 against a living face's 0.951. The temporal denoising every camera
-turns on at night, as a running mean of three frames, made it 0.779. Grain
-that merely drifts, as an autoregression of a half, made it 0.745. One
-landmark put wrong for six frames by a reflection on glass made it 0.802.
-Measured at a fifth of a second apart, every one of those reads nothing at
-all. What is left is written under the limits below, and it is a real limit,
-not an oversight: grain that stays correlated for as long as a face takes to
-stir cannot be told from stirring by any measure that only compares one
-instant with another.
+0.87; a night camera's denoising made it 0.78; grain that merely drifts, 0.75;
+one landmark put wrong for six frames by a reflection on glass, 0.80.
+
+The gap asked for is a fifth of a second and the gap realised is whatever the
+frames allow, which is not always the same thing: 0.200 s at thirty, fifteen,
+ten and five frames a second, but 0.167 at twelve and six, 0.222 at nine,
+0.250 at eight, 0.267 at seven and a half, and **0.143 at seven**, where the
+frame nearest a fifth of a second away is simply the next one. The pair gap
+that was realised goes out with the score for that reason, since what the
+measure can and cannot see moves with it.
+
+The grain is taken as the **largest** jump at any gap up to that one, not the
+jump at the lag alone, and that is what keeps a looping clip out. A few
+seconds of video playing round and round on a phone has no jump at all
+between two frames a whole period apart, so when the period divides the gap
+there is nothing to subtract and the clip's own scatter all reads as
+stirring: 0.91 against a living face's 0.94, surviving as much fresh grain
+again on top, and the lag it has to divide is a named constant in a public
+repository. Seven shorter gaps are looked at besides, and a clip that hides
+from all of them would have to come round faster than an eighth of the lag --
+quicker than any frame this reads, which is the same picture twice over, and
+that is dropped before any of this.
 
 Pairing by elapsed time is also what keeps an uneven clock from leaning the
-answer. A stall does not widen the comparison, as counting three frames along
+answer. A stall does not widen the comparison, as counting six frames along
 would: the pair is still the two frames nearest a fifth of a second apart,
 and a pair that can only be found across a six-second hole is dropped rather
 than used.
 
 **What this cannot catch, and what has to catch it instead.**
 
-* A flat thing turned about its own axis, or bent in the hand, deforms as no
-  rigid movement does and is read here as stirring: ten degrees of tilt pass
-  under the grain and read as nothing, twenty read 0.37, thirty 0.65 and
-  forty-five 0.82. Telling a plane turning from a head turning is the
-  parallax's work, not this measure's.
-* A print **moving** in front of a rolling shutter is not rigid in the image
-  at all. Every row is read a little after the row above it, so a print
-  crossing the frame is skewed by its own speed, and because the speed
-  changes the skew changes with it: waved to and fro at a hundred and fifty
-  pixels a second it reads 0.29, and at five hundred 0.53. A print slid at a
-  steady speed reads nothing, since a skew that never changes is part of its
-  shape. The skew is an affine one, so the planar fit of the parallax
-  accounts for it exactly -- which is where it is handed.
+* **Paper that bends.** A flat thing is accounted for exactly; a curling
+  print is not flat. A curl moves the landmarks by the square of their
+  height, and no affine map has a square in it: a slight curl reads 0.43 and
+  a pronounced one 0.79. It is handed to the parallax with a warning rather
+  than a promise, since a curled print will not pass a planar test either.
+  The pulse and the moiré are what have to catch this one.
 * A video of a real face replayed on a screen stirs exactly as the face in
   the recording did, and nothing in the movement of the landmarks says it is
   a recording. What catches that is the moiré of the panel and the pulse the
   panel cannot carry.
-* Grain that stays correlated for longer than the pairs are apart is read as
-  stirring, and nothing purely temporal can do better. What matters is how
-  long the correlation lasts in seconds, not in frames. Measured: an
-  autoregression of 0.9, which forgets itself in a third of a second, scores
-  above 0.2 on eight runs in ten at every rate from five frames a second to
-  thirty; one of 0.7, which forgets itself in a tenth, does so on one run in
-  a hundred at thirty frames a second and one in three at five. The running
-  mean of three frames that a camera leaves when it denoises at night is
-  nothing at all at thirty frames a second, where three frames last a tenth
-  of a second, and nineteen runs in twenty at five frames a second, where
-  they last six tenths. A landmark mislaid for six frames is refused as too
-  wild to read on all but a run in five hundred, and scores above 0.2 on
-  about one run in a thousand.
+* **Grain that stays correlated for longer than the pairs are apart is read
+  as a face, and this is a hole and not a wobble.** Nothing purely temporal
+  can separate them. What matters is how long the correlation lasts in
+  seconds: a camera's own denoising over three frames is nothing at all at
+  thirty frames a second, where three frames last a tenth of a second, and at
+  seven frames a second two frames of it read 0.85 at worst and above 0.6 on
+  every run of twenty. Ten frames a second with five frames of denoising and
+  ten pixels of grain reads 0.93 -- a living face reads 0.94. The size of the
+  grain is the multiplier: at ten frames a second a three-frame average reads
+  0.06 with half a pixel of grain and 0.26 with ten. A slow stream, a large
+  grain, poor light and denoising switched on are four names for one
+  condition, and that condition is night, when the pulse abstains and this
+  signal carries the weight. Even the device's own jittery clock, which
+  averages sixteen frames a second, reads 0.70 with five frames of denoising
+  on it.
 
 A high score here is evidence of a face that moves, never on its own evidence
 of a living one, and the verdict weighs it accordingly.
 
 **And what it does not see.** Only the part of the stirring slower than a
-quarter of the time between the pairs survives the subtraction -- about one
-and a quarter a second -- since a face that has turned right round between
-two paired frames is as unlike itself as the grain is. A deformation faster
-than half the frame rate folds back down the way any undersampled thing does
-and can be read as a slow stir it never had: a print flapping at sixty times
-a second reads exactly as one flapping three times a second. A low score from
-a short run therefore says less than the same score from a long one, and the
-words carry both counts so that the verdict can tell them apart.
+quarter of the gap between the pairs survives the subtraction, since a face
+that has turned right round between two paired frames is as unlike itself as
+the grain is. A deformation faster than half the frame rate folds back down
+the way any undersampled thing does and can be read as a slow stir it never
+had. A low score from a short run therefore says less than the same score
+from a long one, and the words carry the frames, the seconds, the pairs and
+how far apart they fell, so that the verdict can tell them apart.
 
 Nothing here is calibration. Where the bar between a stir and no stir lies is
 a number for a real door to settle, and it lives with the other bars.
@@ -134,40 +153,55 @@ _GRAIN_LAG = 0.2
 # with anything.
 _PAIR_WINDOW = 2.0
 
+# How many gaps the grain is looked for at: the lag, and the shorter ones at
+# every eighth of it from two eighths up. Eight because a picture coming
+# round again has to hide from all of them at once, which takes a period
+# dividing every one of those gaps -- an eighth of the lag, twenty-five
+# milliseconds -- and a picture that comes round that fast is the same frame
+# twice, which is dropped before any of this is reached.
+_LOOKS = 8
+
 # The largest the subtraction below lands on a run of nothing but grain, as a
 # fraction of the grain itself times the square root of what the run holds.
-# Measured over eight thousand runs of five landmarks, from eleven frames at
-# five a second to three hundred at thirty, where it scattered about zero
-# with a standard deviation of 0.67 and never exceeded 3.3, whatever the size
-# of the grain; five is taken, which leaves two and a half standard
-# deviations over.
+# Measured over twenty-four hundred runs of five landmarks, from eleven
+# frames at five a second to a hundred and twenty at thirty, where it
+# scattered about zero with a standard deviation of 0.68 and never exceeded
+# 3.0, whatever the size of the grain; five is taken, which leaves three
+# standard deviations over.
 #
-# What the run holds is counted as the pairs times the landmarks less two,
-# because a similarity fitted to each frame uses four of the two numbers a
-# landmark carries, so two landmarks say nothing at all and five say three
-# landmarks' worth. Measured at three, five and eight landmarks the scatter
-# of the normalised statistic is the same -- 0.72, 0.71 and 0.71 -- which is
-# what a bound shared between them needs.
+# What the run holds is counted as the pairs times the landmarks less three,
+# because an affine fit uses three of the points a frame carries, so three
+# landmarks say nothing at all and five say two landmarks' worth. Measured at
+# four, five and eight landmarks the scatter of the normalised statistic is
+# the same -- 0.70, 0.68 and 0.67 -- which is what a bound shared between
+# them needs; the worst of twenty-four hundred runs at each was 4.4, 3.0 and
+# 2.2, and four landmarks is the floor for that reason as well.
 _GRAIN_BOUND = 5.0
 
 # When the landmarks are not grainy but wild, the comparison of two second
 # moments stops meaning anything: a handful of gross errors can carry either
 # side of it. Rather than be robust to a shape of error nobody has measured,
 # the run is refused when it is visibly there: more than this share of the
-# jumps above ten times the middling jump nearby. Measured: a detector whose
-# error has no finite variance at all is refused on six runs in ten, and one
-# that puts a single landmark thirty times as loosely as the rest on seven in
-# ten, and what gets through either of those scores above a fifth about once
-# in six hundred runs. The price is paid by the honest: one living run in a
-# hundred is refused too, and one grain run in a hundred and twenty. It is a
-# refusal and not a score, so nothing is accused by it.
+# jumps above twenty times the middling jump nearby. Twenty and not ten,
+# which was where it sat while the fit was a similarity: an affine fit leaves
+# fewer degrees of freedom and a livelier tail with them, and at ten the
+# honest were refused one run in seven. Measured again at twenty: a living
+# face is refused on none of fifteen hundred runs, a photograph on none, an
+# error with no finite variance on three runs in ten, and a landmark mislaid
+# for six frames on every run but one in five -- and nothing that gets
+# through any of those scores above a fifth at all. It is a refusal and not
+# a score, so nothing is accused by it.
 #
 # A rule on the largest single jump was measured beside this one and is not
 # kept: by itself it let four percent of the mislaid-landmark runs through
 # where this lets a tenth of a percent, and added to this one it changed
 # nothing that could be measured.
-_WILD_TIMES = 10.0
+_WILD_TIMES = 20.0
 _WILD_SHARE = 0.03
+# Blocks over the run, never more than there are pairs to put in them: an
+# empty block has no middling jump, and a median of nothing is not a number,
+# which compares false against every bar and would wave the whole rule
+# through in silence.
 _WILD_BLOCKS = 4
 
 # Pairs, not frames: at thirty frames a second the pairs overlap and say less
@@ -189,10 +223,13 @@ _SHORTEST_RUN = 2.0
 # is and for the same reason.
 _WIDEST_STEP = _GRAIN_LAG
 
-# Fewer than three points a similarity fits exactly, leaving nothing over to
-# read as a stir. A detector that gave two would make every face a living
-# one, so it is refused rather than answered.
-_FEWEST_POINTS = 3
+# An affine fit uses three of the points a face carries, so three landmarks
+# it fits exactly and every face would read as a flat thing moving: nothing
+# would ever be left over, and nothing would ever be refused for it either.
+# Four is the fewest that leaves anything to read, and the detector gives
+# five. The one short of it is the fail-open direction, which is why the
+# count is checked rather than assumed.
+_FEWEST_POINTS = 4
 
 
 def micro_motion(faces: Sequence[Face], times: Sequence[float]) -> Signal:
@@ -219,6 +256,10 @@ def micro_motion(faces: Sequence[Face], times: Sequence[float]) -> Signal:
         raise ValueError(
             f"{len(faces)} faces and {len(times)} timestamps are not one run"
         )
+    # Read before anything is refused, so that landmarks the caller has got
+    # wrong are answered as the caller's mistake rather than quietly excused
+    # by a run that was too short or badly clocked anyway.
+    points = _landmarks(faces) if faces else None
     if len(faces) <= _FEWEST_PAIRS:
         return Signal(
             None,
@@ -232,7 +273,6 @@ def micro_motion(faces: Sequence[Face], times: Sequence[float]) -> Signal:
     if not (np.isfinite(clock).all() and (np.diff(clock) > 0).all()):
         return Signal(None, "the clock of these frames repeats or goes back")
 
-    points = _landmarks(faces)
     # A frame delivered twice is one frame, whatever the clock says. The
     # stream's timestamps are regenerated over whatever content arrives, so a
     # device sending the same picture twice reads as a camera running twice
@@ -290,17 +330,11 @@ def micro_motion(faces: Sequence[Face], times: Sequence[float]) -> Signal:
     # further in pixels at the end than at the start without anything being
     # wrong, and measured against one middling jump for the whole run that
     # ordinary approach reads as wildness and refuses an ordinary caller.
-    middling = np.array(
-        [np.median(block) for block in np.array_split(jumped, _WILD_BLOCKS)]
-    )
+    blocks = np.array_split(jumped, min(_WILD_BLOCKS, len(jumped)))
+    middling = np.array([np.median(block) for block in blocks])
     if (middling > 0).all():
         against = np.concatenate(
-            [
-                block / middle
-                for block, middle in zip(
-                    np.array_split(jumped, _WILD_BLOCKS), middling
-                )
-            ]
+            [block / middle for block, middle in zip(blocks, middling)]
         )
         wild = float((against > _WILD_TIMES).mean())
         if wild > _WILD_SHARE:
@@ -319,6 +353,7 @@ def micro_motion(faces: Sequence[Face], times: Sequence[float]) -> Signal:
     # Counted this way the two agree exactly, pair by pair: the jump of a
     # pair is the scatter of its first frame plus the scatter of its second,
     # and those two frames are precisely what the spread is averaged over.
+    apart = float(np.median(clock[second] - clock[first]))
     used = np.concatenate([first, second])
     stayed = left[used]
     # About each landmark's own place over the run: a landmark the fit never
@@ -326,6 +361,29 @@ def micro_motion(faces: Sequence[Face], times: Sequence[float]) -> Signal:
     # not moving.
     spread = float((np.abs(stayed - stayed.mean(axis=0)) ** 2).mean())
     jump = float(jumped.mean())
+    # The grain is the largest the landmarks are seen to jump at any gap up
+    # to the lag, and not the jump at the lag alone. A picture that comes
+    # round again -- a few seconds of video looped on a phone, which is the
+    # whole of the attack -- has no jump at all between two frames a whole
+    # period apart, and with nothing to take off, every bit of the content's
+    # own scatter was read as stirring: a print in poor light looped every
+    # six frames scored 0.88 where a living face scores 0.94, and loops of
+    # two, three, four, six and seven frames all did the same. Looking at
+    # seven shorter gaps as well costs an honest run almost nothing, since
+    # its landmarks jump further the longer one waits, and costs a loop
+    # everything: to hide from all of them a picture would have to come round
+    # faster than an eighth of the lag -- twenty-five milliseconds, quicker
+    # than any frame this reads -- which is the same frame twice over, and
+    # that is dropped before any of this.
+    for part in range(2, _LOOKS):
+        nearer, further = _pairs(clock, _GRAIN_LAG * part / _LOOKS)
+        if len(nearer) < _FEWEST_PAIRS:
+            continue
+        if float(np.median(clock[further] - clock[nearer])) > apart:
+            continue
+        jump = max(
+            jump, float((np.abs(left[further] - left[nearer]) ** 2).mean())
+        )
     # Scatter that has forgotten itself by the time the second frame is taken
     # jumps twice its own variance, so half the jump is what the grain
     # contributes to the spread, and what is left is the part that was still
@@ -333,18 +391,27 @@ def micro_motion(faces: Sequence[Face], times: Sequence[float]) -> Signal:
     # over a run of finite length, so the margin goes with it: what is
     # claimed as a stir is only what stands clear of the grain's own
     # uncertainty, and anything below that is read as nothing at all.
+    # Counted over the pairs and not over the frames: the unpaired frames
+    # are in neither half of the comparison, so they carry no weight in how
+    # uncertain it is. On the clocks here the two differ by at most a
+    # fifteenth, which is too little for any test to tell apart and is in
+    # the direction that claims more than it has measured, which is why it
+    # is written down instead.
     margin = _GRAIN_BOUND * jump / (
-        2 * np.sqrt(len(first) * (points.shape[1] - 2))
+        2 * np.sqrt(len(first) * (points.shape[1] - _FEWEST_POINTS + 1))
     )
     stir = float(np.sqrt(max(0.0, spread - jump / 2 - margin)))
     return Signal(
         stir / (stir + _ORDINARY_STIR),
-        f"read from {said} over {span:.1f} s, {len(first)} pairs of them",
+        f"read from {said} over {span:.1f} s, {len(first)} pairs "
+        f"{apart:.3f} s apart",
     )
 
 
-def _pairs(clock: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Each frame with the frame nearest a lag later, where there is one.
+def _pairs(
+    clock: np.ndarray, lag: float = _GRAIN_LAG
+) -> tuple[np.ndarray, np.ndarray]:
+    """Each frame with the frame nearest ``lag`` later, where there is one.
 
     By elapsed time rather than by counting frames along, so that the
     comparison is the same fifth of a second whether the stream is running at
@@ -352,11 +419,11 @@ def _pairs(clock: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     too close or too far -- across a hole in the stream, or at the end of the
     run -- there is no pair and nothing is compared.
     """
-    later = np.searchsorted(clock, clock + _GRAIN_LAG, side="left")
+    later = np.searchsorted(clock, clock + lag, side="left")
     nearer = np.clip(later - 1, 0, len(clock) - 1)
     later = np.clip(later, 0, len(clock) - 1)
     first = np.arange(len(clock))
-    wanted = clock + _GRAIN_LAG
+    wanted = clock + lag
     second = np.where(
         np.abs(clock[nearer] - wanted) < np.abs(clock[later] - wanted),
         nearer,
@@ -365,8 +432,8 @@ def _pairs(clock: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     gap = clock[second] - clock[first]
     kept = (
         (second > first)
-        & (gap >= _GRAIN_LAG / _PAIR_WINDOW)
-        & (gap <= _GRAIN_LAG * _PAIR_WINDOW)
+        & (gap >= lag / _PAIR_WINDOW)
+        & (gap <= lag * _PAIR_WINDOW)
     )
     return first[kept], second[kept]
 
@@ -405,12 +472,39 @@ def _residual(centred: np.ndarray) -> np.ndarray:
     """What is left of each frame once the run's own shape is taken out.
 
     Every frame is fitted with the shape the whole run agrees on, turned,
-    sized and placed as that frame best wants it. A face carried past the
-    door as a rigid thing is then accounted for exactly, and what comes back
-    is the part of its landmarks that moved against each other.
+    sized, stretched and leaned as that frame best wants it. A face carried
+    past the door as a rigid thing is then accounted for exactly, and so is a
+    flat thing turned away from the camera or dragged past a rolling shutter,
+    both of which stretch and lean what the camera sees without any part of
+    them moving against any other part. What comes back is the movement no
+    flat thing could have made.
+
+    A turn and a size together are one complex multiplication, ``w * s``;
+    adding ``v * conj(s)`` to it is every affine map there is, since the two
+    between them reach any stretch and any lean. Both are least-squares and
+    both are linear, so the pair of them is a two-by-two system whose matrix
+    is the same for every frame of the run: one solve, and then two products
+    a frame.
     """
     shape = _shape(centred)
-    return centred - _fit(centred, shape)[:, None] * shape[None, :]
+    square = float((np.abs(shape) ** 2).sum())
+    mirrored = complex((shape * shape).sum())
+    # The matrix is singular exactly when the landmarks lie on one straight
+    # line, where a stretch across that line is not determined by anything.
+    matrix = np.array(
+        [[square, np.conj(mirrored)], [mirrored, square]], dtype=np.complex128
+    )
+    wanted = np.stack(
+        [centred @ shape.conj(), centred @ shape], axis=0
+    )
+    if abs(np.linalg.det(matrix)) <= 0:
+        return centred - _fit(centred, shape)[:, None] * shape[None, :]
+    turn, lean = np.linalg.solve(matrix, wanted)
+    return (
+        centred
+        - turn[:, None] * shape[None, :]
+        - lean[:, None] * shape.conj()[None, :]
+    )
 
 
 def _shape(centred: np.ndarray) -> np.ndarray:
@@ -425,10 +519,14 @@ def _shape(centred: np.ndarray) -> np.ndarray:
     before the pairs were taken a fifth of a second apart; averaged over the
     frames it scores nothing.
 
-    One averaging is all it takes. Running it twice, three times and ten
-    times moved no answer in this project's fixtures by a ten-thousandth,
-    including a print turned right over as it was carried, so the second is
-    not taken.
+    The shape is the one the frames agree on up to a **similarity**, which
+    is not the same problem as the affine fit it is then used for, and it
+    does not generalise for free. Measured rather than assumed: with the
+    affine fit in place, no averaging at all leaves a print carried up the
+    path at 0.36 and one turned right round at 0.78, where both should read
+    nothing; one averaging brings both to nothing exactly; and two, three and
+    ten agree with one to four decimal places on every fixture here. One is
+    taken, and the second is not.
     """
     radii = np.abs(centred).sum(axis=1)
     shape = centred[int(np.argmax(radii > 0))]

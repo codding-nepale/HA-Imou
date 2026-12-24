@@ -160,6 +160,7 @@ def _track(
     rate: float = 1.0,
     tilt: float = 0.0,
     tilt_rate: float = 0.3,
+    curl: float = 0.0,
     readout: float = 0.0,
     **grain_shape: float,
 ) -> np.ndarray:
@@ -174,9 +175,12 @@ def _track(
     print as a random walk of so many pixels a frame, and ``tremor`` and
     ``rock`` swing that hand to and fro at ``rate`` hertz, by so many pixels
     and so many degrees. ``grain`` is the detector's own error, of whatever
-    shape ``grain_shape`` asks ``_grain`` for. ``readout`` is how long a
-    rolling shutter takes to read the frame from top to bottom, which skews
-    whatever is moving while it reads.
+    shape ``grain_shape`` asks ``_grain`` for. ``curl`` bends the print
+    instead of turning it, by the square of the height rather than by its
+    first power, which is the one thing paper does that no affine map can
+    account for. ``readout`` is how long a rolling shutter takes to read the
+    frame from top to bottom, which skews whatever is moving while it
+    reads.
     """
     rng = np.random.default_rng(seed)
     at = np.asarray(times, dtype=np.float64)
@@ -191,6 +195,9 @@ def _track(
         points = points * np.stack(
             [np.cos(angle), np.ones(len(at))], axis=1
         )[:, None, :]
+    if curl:
+        bend = curl * np.sin(2 * np.pi * tilt_rate * at)
+        points[:, :, 0] += 4 * bend[:, None] * points[:, :, 1] ** 2
     angle = np.deg2rad(turn) * part + np.deg2rad(rock) * np.sin(
         2 * np.pi * rate * at
     )
@@ -365,6 +372,57 @@ def test_a_photograph_delivered_twice_a_frame_is_not_stirring(fake):
     assert _score(twice, clock) == 0.0
 
 
+@pytest.mark.parametrize("period", [2, 3, 4, 5, 6, 7, 8, 10, 12, 15])
+@pytest.mark.parametrize("fresh", [0.0, 0.5, 1.0])
+def test_a_few_seconds_of_video_looped_on_a_phone_is_not_stirring(
+    period, fresh
+):
+    # The whole of the attack: a short clip playing round and round on a
+    # phone held up to the door. Where the loop comes round in a time that
+    # divides the gap between the two frames of a pair, both frames are the
+    # same picture, the jump between them is nothing, and every bit of the
+    # clip's own scatter was read as stirring -- 0.91 for a print in poor
+    # light looped every six frames, against a living face's 0.94. Nothing
+    # in the clock betrays it and nothing in the words said so.
+    #
+    # Swept across the period because only some periods align, which is the
+    # tell, and across how much fresh grain the camera adds on top, because
+    # fresh grain is what an attacker gets for free and it does not help:
+    # the loop scored 0.89 with as much fresh grain again as the clip had.
+    # The lag this measure trusts is a named constant in a public
+    # repository, so the period is the attacker's to choose.
+    looping = _track(STEADY, shake=1.5, grain=5.0)
+    clip = looping[:period]
+    looping = np.concatenate(
+        [clip] * (len(STEADY) // period + 1)
+    )[: len(STEADY)]
+    if fresh:
+        rng = np.random.default_rng(991)
+        looping = looping + rng.normal(0, 5.0 * fresh, looping.shape)
+
+    assert _score(looping.astype(np.float32), STEADY) == 0.0
+
+
+@pytest.mark.parametrize("clock", dict(even=STEADY, **UNEVEN).values(),
+                         ids=dict(even=STEADY, **UNEVEN))
+def test_a_looped_clip_is_not_stirring_on_any_clock_the_device_sends(clock):
+    # The same thing on every clock, and for three ways of holding the
+    # phone. A stalling clock changes which periods align and so which loops
+    # would have scored; none of them scores now.
+    for kind in (dict(shake=1.5, grain=5.0), dict(grain=5.0),
+                 dict(slide=300.0, grain=2.0)):
+        base = _track(clock, **kind)
+        for period in (2, 3, 6, 7, 12):
+            clip = base[:period]
+            looping = np.concatenate(
+                [clip] * (len(clock) // period + 1)
+            )[: len(clock)]
+
+            signal = micro_motion(_faces(looping), clock)
+
+            assert signal.score is None or signal.score == 0.0
+
+
 @pytest.mark.parametrize("remember", [0.2, 0.5, 0.7])
 @pytest.mark.parametrize("seed", range(3))
 def test_a_detector_whose_error_drifts_is_not_stirring(remember, seed):
@@ -376,6 +434,81 @@ def test_a_detector_whose_error_drifts_is_not_stirring(remember, seed):
     drifting = _track(STEADY, grain=2.0, remember=remember, seed=seed)
 
     assert _score(drifting, STEADY) < FAKE
+
+
+@pytest.mark.parametrize("smoothed", [2, 3])
+@pytest.mark.parametrize("grain", [0.5, 2.0, 5.0])
+@pytest.mark.parametrize("clock", dict(even=STEADY, **UNEVEN).values(),
+                         ids=dict(even=STEADY, **UNEVEN))
+def test_the_denoising_of_a_night_camera_is_not_stirring_on_any_clock(
+    smoothed, grain, clock
+):
+    # The same claim as the test below, but over every clock the device
+    # sends and over the size of the grain as well as the length of the
+    # averaging, because the size of the grain is the multiplier nobody had
+    # written down: at ten frames a second a three-frame average reads 0.06
+    # with half a pixel of grain and 0.26 with ten. On these clocks, which
+    # all run at about thirty frames a second, three frames of averaging are
+    # gone within the gap between a pair and nothing of it reads. Five
+    # frames are not, on the clock that never settles -- it averages sixteen
+    # frames a second, so five of them last a third of a second, longer than
+    # a pair is apart -- and that case is in the limit test below with the
+    # rest of its family rather than quietly left out of this sweep.
+    denoised = _track(clock, grain=grain, smoothed=smoothed, seed=0)
+
+    assert _score(denoised, clock) < FAKE
+
+
+@pytest.mark.parametrize(
+    "fps, smoothed, grain, worst, often",
+    [(7.0, 2, 5.0, 0.85, 20), (10.0, 3, 5.0, 0.80, 2),
+     (10.0, 5, 10.0, 0.93, 20), (30.0, 3, 5.0, 0.00, 0),
+     (30.0, 5, 5.0, 0.00, 0)],
+)
+def test_a_slow_night_camera_reads_its_own_denoising_as_stirring(
+    fps, smoothed, grain, worst, often
+):
+    # The limit stated at its true size, which is the size of a hole and not
+    # of a wobble. Where the camera's own averaging outlasts the gap between
+    # a pair -- which happens when the stream is slow, and a stream is slow
+    # at night, and at night the grain is large and the denoising is on --
+    # the grain stops being independent and is read as a face: a print on a
+    # tripod reads as a living face on all twenty seeds at seven frames a
+    # second with two frames of denoising, and on all twenty at ten frames a
+    # second with five frames of it and ten pixels of grain -- 0.85 and 0.93
+    # at worst, against a living face's 0.94. At thirty frames a second
+    # neither reads anything at all, which is the other half of the claim
+    # and the reason the limit is about seconds rather than frames. A slow
+    # stream, a large grain, poor light and denoising switched on are four
+    # names for one condition, and it is the condition in which the pulse
+    # abstains and this signal carries the weight.
+    #
+    # Nothing purely temporal can separate grain that stays like itself for
+    # as long as a face takes to stir. It is written down here, with the
+    # numbers, rather than left as a sentence about correlation lengths.
+    slow = np.arange(int(6 * fps) + 1) / fps
+    scores = np.array([
+        _score(_track(slow, grain=grain, smoothed=smoothed, seed=seed), slow)
+        for seed in range(20)
+    ])
+
+    assert scores.max() == pytest.approx(worst, abs=0.08)
+    assert int((scores > LIVE).sum()) >= often
+
+
+@pytest.mark.parametrize("grain, reads", [(0.5, 0.19), (2.0, 0.48),
+                                          (5.0, 0.70)])
+def test_the_clock_that_never_settles_reads_five_frames_of_denoising(
+    grain, reads
+):
+    # The one clock of the device's own five on which this limit bites. It
+    # delivers sixteen frames a second on average, so five frames of
+    # averaging last a third of a second -- longer than a pair is apart --
+    # and the grain stops being independent across the comparison. It reads
+    # 0.70 at a poor light's grain, where a living face reads 0.94.
+    denoised = _track(JITTER, grain=grain, smoothed=5, seed=0)
+
+    assert _score(denoised, JITTER) == pytest.approx(reads, abs=0.04)
 
 
 @pytest.mark.parametrize("smoothed", [2, 3, 5])
@@ -453,21 +586,39 @@ def test_a_landmark_mislaid_in_one_frame_is_not_a_stir_wherever_it_falls(
 def test_landmarks_that_jump_wildly_are_refused_and_not_merely_scored_low(
     seed,
 ):
-    # The twin of the three tests around this one, and the half they do not
-    # say: those accept a low score or a refusal, so a measure that had
-    # stopped refusing altogether would pass every one of them. These three
-    # fixtures -- a landmark mislaid for six frames, an error with no finite
-    # variance, and one landmark thirty times looser than the others -- are
-    # refused every time over these seeds, and that is what is asserted.
+    # The twin of the tests around this one, and the half they do not say:
+    # those accept a low score or a refusal, so a measure that had stopped
+    # refusing altogether would pass every one of them. A landmark mislaid
+    # for six frames is refused every time over these seeds, and that is
+    # what is asserted. (Error with no finite variance is refused on most
+    # runs and scores nothing on the rest; one landmark thirty times looser
+    # than its neighbours is not refused at all any more and scores nothing,
+    # which the affine fit and the conservative grain between them took care
+    # of. Only the certainty is asserted here.)
     mislaid = _mislaid(_track(STEADY, grain=GRAIN, seed=seed), 10.0, 6, 4)
-    heavy = _track(STEADY, grain=0.5, heavy=1.5, seed=seed)
-    uneven = _track(STEADY, grain=0.5, lopsided=30.0, seed=seed)
 
-    for wild in (mislaid, heavy, uneven):
-        signal = micro_motion(_faces(wild), STEADY)
+    signal = micro_motion(_faces(mislaid), STEADY)
 
-        assert signal.score is None
-        assert "wildly" in signal.why
+    assert signal.score is None
+    assert "wildly" in signal.why
+
+
+def test_a_detector_with_no_finite_variance_is_refused_more_often_than_not():
+    # How readily the refusal fires, and not merely that it can. Loosen the
+    # bar from three jumps in a hundred to eight and this family goes from
+    # eight runs in ten refused to one, while nothing else in this file
+    # changes at all -- the bar could then be anywhere and no test would
+    # mind. What those runs score when they are not refused is nothing,
+    # which is why the count and not the score is what is asserted.
+    refused = sum(
+        micro_motion(
+            _faces(_track(STEADY, grain=0.5, heavy=1.5, seed=seed)), STEADY
+        ).score
+        is None
+        for seed in range(10)
+    )
+
+    assert refused >= 6
 
 
 @pytest.mark.parametrize("heavy", [1.5, 2.0, 3.0])
@@ -744,9 +895,9 @@ def test_a_stall_does_not_widen_the_comparison_under_a_faint_stir(seed):
     )
 
     for clock in (halting, STALLING):
-        faint = _track(clock, stir=STIR / 20, grain=GRAIN, seed=seed)
+        faint = _track(clock, stir=STIR / 10, grain=GRAIN, seed=seed)
 
-        assert _score(faint, clock) > FAKE
+        assert _score(faint, clock) > 0.4
 
 
 @pytest.mark.parametrize("clock", UNEVEN.values(), ids=UNEVEN)
@@ -791,6 +942,29 @@ def test_a_run_of_just_enough_frames_still_reads_a_living_face():
 
     assert _score(living, short) > LIVE
     assert _score(_track(short, grain=GRAIN), short) == 0.0
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_a_face_that_grows_across_the_run_reads_the_same_as_one_that_does_not(
+    seed,
+):
+    # The same stirring, once from a face that holds its distance and once
+    # from one that ends the run nine times the width it began it. Each frame
+    # is measured against its own size, so the answer barely moves: at a
+    # faint stir, where the score is nowhere near its ceiling and a drift
+    # would show, the two differ by 0.030 at worst over these seeds. Measured
+    # against one size for the whole run -- the median of them, or the mean
+    # -- the same pair differs by 0.038 at best and 0.079 at worst, because
+    # the near frames then stir further than the far ones for doing the same
+    # thing. A visitor is not more alive at the door than at the gate.
+    still = _track(STEADY, stir=STIR / 10, grain=GRAIN, seed=seed)
+    walking = _track(
+        STEADY, stir=STIR / 10, grain=GRAIN, approach=9.0, seed=seed
+    )
+
+    assert _score(walking, STEADY) == pytest.approx(
+        _score(still, STEADY), abs=0.035
+    )
 
 
 @pytest.mark.parametrize("approach", [1.0, 3.0, 9.0])
@@ -969,11 +1143,15 @@ def test_what_was_measured_is_said_in_words_with_the_score():
 
     assert isinstance(signal, Signal)
     assert "120 frames" in signal.why and "4.0 s" in signal.why
-    # How many pairs, as well as how many frames: a run can hold plenty of
-    # frames and few pairs -- a stream that stalls, or one with a hole -- and
-    # the pairs are what the answer rests on. The verdict weighs a thin run
-    # differently, and it can only do that if it is told.
-    assert "117 pairs" in signal.why
+    # How many pairs and how far apart they really fell, as well as how
+    # many frames. A run can hold plenty of frames and few pairs -- a stream
+    # that stalls, or one with a hole -- and the pairs are what the answer
+    # rests on. The gap is not always the fifth of a second it asks for
+    # either: at seven frames a second the nearest frame to a fifth of a
+    # second away is the next one, 0.143 s off, and what the measure can see
+    # moves with it. The verdict weighs a thin or a close-paired run
+    # differently, and can only do that if it is told both.
+    assert "117 pairs 0.200 s apart" in signal.why
 
 
 def test_one_gap_in_the_middle_does_not_make_the_whole_run_slow():
@@ -1012,19 +1190,22 @@ def test_faces_and_times_of_different_lengths_are_refused(faces, times):
         np.zeros((5, 3), np.float32),
         np.zeros(10, np.float32),
         np.zeros((2, 2), np.float32),
+        np.zeros((3, 2), np.float32),
     ],
-    ids=["three columns", "flattened", "two points"],
+    ids=["three columns", "flattened", "two points", "three points"],
 )
 def test_landmarks_that_are_not_five_points_of_two_are_refused(landmarks):
-    # Fewer than three points a similarity fits exactly, so nothing would
-    # ever be left over to read as a stir: this one fails open and is
-    # refused rather than answered.
+    # The fit takes out every affine map, and an affine map has three of the
+    # points a face carries in it: on three landmarks it fits exactly, so
+    # nothing would ever be left over to read as a stir and every face would
+    # pass for a flat thing moving. That is the fail-open direction, so the
+    # count is refused rather than answered.
     faces = [
         Face(box=(0, 0, 10, 10), score=0.9, landmarks=landmarks)
         for _ in STEADY
     ]
 
-    with pytest.raises(ValueError, match="landmark"):
+    with pytest.raises(ValueError, match="points of two"):
         micro_motion(faces, STEADY)
 
 
@@ -1034,85 +1215,86 @@ def test_landmarks_that_are_not_a_number_are_refused():
     living = _track(STEADY, stir=STIR, grain=GRAIN)
     living[7, 2] = np.nan
 
-    with pytest.raises(ValueError, match="landmark"):
+    with pytest.raises(ValueError, match="not a number"):
         # The box is given rather than drawn round the landmarks, since a box
         # cannot be drawn round a point that is not a number either.
         micro_motion(_faces(living, box=(220, 150, 200, 200)), STEADY)
 
 
-# What this measure cannot catch. Both of these score as a living face does,
-# and both are pinned here so that nobody downstream reads a high score as
-# more than it is. Telling them apart is Task 4's and the pulse's work, and
-# the verdict must not reach "live" on this signal alone.
+# Flat things moving, which used to be this measure's largest hole and are
+# now accounted for, and what is left over after them. The fit takes out
+# every affine map, which is every way a flat thing can be turned, dragged
+# or skewed in front of a camera; a thing that is not flat, and a face shown
+# on a screen, are what remain.
 
 
-@pytest.mark.parametrize(
-    "degrees, reads",
-    [(2.0, 0.0), (5.0, 0.0), (10.0, 0.0), (20.0, 0.37), (30.0, 0.65),
-     (45.0, 0.82), (60.0, 0.89)],
-)
-def test_a_print_tilted_in_a_hand_reads_as_stirring_that_parallax_must_catch(
-    degrees, reads
-):
-    # A flat thing turned about its own vertical axis is not a rigid movement
-    # of what the camera sees: the face narrows and the landmarks close on
-    # each other, and no translation, rotation or scale can account for that.
-    # The whole curve is written down rather than one point of it, because
-    # this is the measure's largest hole and whoever closes it should be able
-    # to see its shape: under ten degrees nothing comes through at all, and
-    # past twenty it reads as a face. What tells a plane turning from a head
-    # turning is the parallax, which is measured elsewhere.
+@pytest.mark.parametrize("degrees", [2.0, 5.0, 10.0, 20.0, 30.0, 45.0, 60.0])
+def test_a_print_tilted_in_a_hand_is_not_stirring(degrees):
+    # A flat thing turned about its own vertical axis narrows as the cosine
+    # of the angle, and the landmarks close on each other: no turn, shift or
+    # size can account for that, which is why this used to read as a face --
+    # 0.37 at twenty degrees, 0.65 at thirty, 0.82 at forty-five and 0.89 at
+    # sixty, where a living face reads 0.94. A stretch can account for it
+    # exactly, and the fit takes out every stretch there is.
     tilted = _track(STEADY, tilt=degrees, grain=GRAIN)
 
-    assert _score(tilted, STEADY) == pytest.approx(reads, abs=0.03)
+    assert _score(tilted, STEADY) == 0.0
 
 
 @pytest.mark.parametrize(
-    "rate, reads",
-    [(0.1, 0.69), (0.3, 0.65), (1.0, 0.0), (3.0, 0.42), (7.0, 0.0),
-     (14.9, 0.69), (29.7, 0.65), (60.3, 0.65)],
+    "rate", [0.1, 0.3, 1.0, 3.0, 5.0, 7.0, 10.0, 14.9, 29.7, 60.3]
 )
-def test_a_print_flapping_faster_than_the_frames_folds_back_into_a_stir(
-    rate, reads
-):
-    # The sweep that matters, which is over the rate of something that
-    # deforms rather than of something rigid: a print held at the corner and
-    # flapping, thirty degrees each way. Where the flap is slow it reads as
-    # stirring; where it is near the rate the pairs are apart it is
-    # subtracted away with the grain and reads as nothing; and above half the
-    # frame rate it folds back down and reads exactly as a slow flap does --
-    # sixty times a second comes back at 0.65, the same as three tenths of a
-    # time a second. Nothing here can tell those apart, which is why the rate
-    # of a deformation is swept and written down rather than asked at one
-    # convenient value.
+def test_a_print_flapping_at_any_rate_at_all_is_not_stirring(rate):
+    # Swept over the rate of the deformation, which is the sweep that can
+    # fail: five and ten times a second are the resonances, where the flap is
+    # in the same place in both frames of every pair and nothing at all is
+    # taken off -- they were the old measure's worst points, not its safest,
+    # and a comment in this file used to say the opposite. Above half the
+    # frame rate a flap folds back down and reads as a slow one. Every rate
+    # of it is a flat thing moving, and every one of them now reads nothing.
     flapping = _track(STEADY, tilt=30.0, tilt_rate=rate, grain=GRAIN)
 
-    assert _score(flapping, STEADY) == pytest.approx(reads, abs=0.03)
+    assert _score(flapping, STEADY) == 0.0
 
 
 @pytest.mark.parametrize(
-    "pixels, rate, reads",
-    [(20.0, 0.3, 0.0), (80.0, 0.3, 0.26), (80.0, 1.0, 0.33),
-     (160.0, 0.5, 0.52)],
+    "pixels, rate", [(20.0, 0.3), (80.0, 0.3), (80.0, 1.0), (160.0, 0.5)]
 )
-def test_a_print_waved_before_a_rolling_shutter_is_sheared_into_a_stir(
-    pixels, rate, reads
+def test_a_print_waved_before_a_rolling_shutter_is_not_stirring(
+    pixels, rate
 ):
     # Every peephole sensor reads its rows one after another, so a print that
     # is moving is skewed by its own speed, and because the speed changes the
-    # skew changes with it. That is not a rigid movement in the image at all,
-    # and no similarity can account for it: waved half a metre a second it
-    # reads 0.26 and a metre and a half a second 0.52. A print slid at a
-    # steady speed reads nothing, since a skew that never changes is part of
-    # the shape the run is fitted with. The skew is an affine one, so the
-    # parallax's planar fit accounts for it exactly -- which is where this is
-    # handed, and it is written down here so that it is handed rather than
-    # forgotten.
+    # skew changes with it. That is not rigid in the image at all and used to
+    # read as stirring -- 0.29 waved at a hundred and fifty pixels a second
+    # and 0.53 at five hundred. A skew is an affine map like any other.
     waved = _track(
         STEADY, tremor=pixels, rate=rate, grain=GRAIN, readout=1 / 30
     )
 
-    assert _score(waved, STEADY) == pytest.approx(reads, abs=0.05)
+    assert _score(waved, STEADY) == 0.0
+
+
+@pytest.mark.parametrize(
+    "amount, reads",
+    [(0.02, 0.0), (0.05, 0.43), (0.1, 0.64), (0.2, 0.79)],
+)
+def test_a_print_that_curls_in_the_hand_still_reads_as_stirring(
+    amount, reads
+):
+    # What is left when the flat things are accounted for: paper that bends.
+    # A curl moves the landmarks by the square of their height rather than by
+    # its first power, and no affine map has a square in it. This is the
+    # honest residue of the paper attack and the curve is written out so that
+    # whoever meets it can see its shape -- a barely perceptible curl reads
+    # nothing, and a pronounced one reads as a face.
+    #
+    # It is handed to the parallax with a warning rather than a promise: a
+    # curled print is not a plane either, so a planar fit will not call it
+    # flat. The pulse and the moire are what have to catch this one.
+    curled = _track(STEADY, curl=amount, grain=GRAIN)
+
+    assert _score(curled, STEADY) == pytest.approx(reads, abs=0.04)
 
 
 @pytest.mark.parametrize("slide", [100.0, 500.0, 2000.0])
