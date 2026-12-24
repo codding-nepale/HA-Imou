@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 DOMAIN = "imou_vd1_local"
 
@@ -374,15 +374,21 @@ class BundleFile:
 
 @dataclass(frozen=True)
 class ModelSource:
-    """Where a model's bundle is served from, and the files that make it up."""
+    """Where a model's bundle is served from, and the files that make it up.
+
+    ``files`` must all be there. Those in ``optional`` may be: a model need
+    not publish one, but one that is present must match like any other.
+    """
 
     url: str
     files: dict[str, BundleFile]
+    optional: dict[str, BundleFile] = field(default_factory=dict)
 
 
 # NOT YET RECORDED. The bundles are made by the conversion tool, which does not
 # exist yet: it is what fills in each file's digest and size, and nothing has
-# been published under the URLs below. A blank is never downloaded. Do not
+# been published under the URLs below. A blank is never downloaded: a required
+# file left blank stops the fetch, an optional one is passed over. Do not
 # type a value in by hand -- take it from the file the tool wrote.
 _UNRECORDED = BundleFile(sha256="", size=0)
 
@@ -392,6 +398,8 @@ MODELS: dict[str, ModelSource] = {
     name: ModelSource(
         f"{_MODEL_RELEASES}/model-{name}",
         {"graph.json": _UNRECORDED, "weights.npz": _UNRECORDED},
+        # What onnxruntime runs, where it can be imported.
+        {"model.onnx": _UNRECORDED},
     )
     # The detector, the identity model, and the two that make up liveness.
     for name in ("yunet", "sface", "liveness_v2", "liveness_v1se")

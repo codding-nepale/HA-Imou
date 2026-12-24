@@ -12,6 +12,7 @@ import asyncio
 import hashlib
 import re
 import shutil
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -30,6 +31,7 @@ BASE = "https://models.example/tiny-v1"
 GRAPH = b'{"format": 1}'
 WEIGHTS = b"tensors, or near enough"
 BODIES = {"graph.json": GRAPH, "weights.npz": WEIGHTS}
+ONNX = b"the model as it was published"
 
 
 def _recorded(body: bytes) -> BundleFile:
@@ -39,6 +41,15 @@ def _recorded(body: bytes) -> BundleFile:
 def _source(url: str = BASE, **files: BundleFile) -> ModelSource:
     return ModelSource(
         url, files or {name: _recorded(body) for name, body in BODIES.items()}
+    )
+
+
+def _with_onnx(recorded: BundleFile | None = None) -> ModelSource:
+    """The small model, which may also come with its original ONNX file."""
+    return ModelSource(
+        BASE,
+        {name: _recorded(body) for name, body in BODIES.items()},
+        {"model.onnx": recorded or _recorded(ONNX)},
     )
 
 
@@ -98,7 +109,7 @@ async def test_a_model_already_present_is_not_fetched_again(hass, aioclient_mock
         lambda d: (d / "weights.npz").write_bytes(WEIGHTS.upper()),
         lambda d: (d / "weights.npz").write_bytes(WEIGHTS[:-1]),
         lambda d: (d / "weights.npz").unlink(),
-        # The engine would open it, and nothing has vouched for it.
+        # Not a file this model records: nothing has vouched for it.
         lambda d: (d / "model.onnx").write_bytes(b"from somewhere else"),
     ],
     ids=["altered", "cut short", "missing", "one file too many"],
@@ -115,6 +126,123 @@ async def test_a_bundle_that_no_longer_matches_is_fetched_afresh(
     assert aioclient_mock.call_count == 4
     assert _on_disk(root) == ["tiny", "tiny/graph.json", "tiny/weights.npz"]
     assert (directory / "weights.npz").read_bytes() == WEIGHTS
+
+
+async def test_a_bundle_carrying_its_onnx_model_is_kept(
+    hass, aioclient_mock, root, monkeypatch
+):
+    monkeypatch.setitem(MODELS, "tiny", _with_onnx())
+    _serve_all(aioclient_mock)
+    _serve(aioclient_mock, "model.onnx", ONNX)
+    directory = await async_fetch_model(hass, "tiny")
+    assert (directory / "model.onnx").read_bytes() == ONNX
+    aioclient_mock.clear_requests()
+
+    await async_fetch_model(hass, "tiny")
+
+    assert aioclient_mock.call_count == 0
+    assert (directory / "model.onnx").read_bytes() == ONNX
+
+
+async def test_an_onnx_model_that_does_not_match_is_refused(
+    hass, aioclient_mock, root, monkeypatch
+):
+    monkeypatch.setitem(MODELS, "tiny", _with_onnx())
+    _serve_all(aioclient_mock)
+    _serve(aioclient_mock, "model.onnx", ONNX.upper())
+
+    with pytest.raises(VisionDownloadError, match="tiny/model.onnx: digest"):
+        await async_fetch_model(hass, "tiny")
+
+    assert _on_disk(root) == []
+
+
+async def test_an_onnx_model_altered_on_disk_is_not_trusted(
+    hass, aioclient_mock, monkeypatch
+):
+    monkeypatch.setitem(MODELS, "tiny", _with_onnx())
+    _serve_all(aioclient_mock)
+    _serve(aioclient_mock, "model.onnx", ONNX)
+    directory = await async_fetch_model(hass, "tiny")
+    (directory / "model.onnx").write_bytes(ONNX.upper())
+
+    await async_fetch_model(hass, "tiny")
+
+    assert aioclient_mock.call_count == 6
+    assert (directory / "model.onnx").read_bytes() == ONNX
+
+
+@pytest.mark.parametrize("status", [404, 410])
+async def test_an_optional_file_that_is_not_published_is_done_without(
+    hass, aioclient_mock, root, monkeypatch, status
+):
+    monkeypatch.setitem(MODELS, "tiny", _with_onnx())
+    _serve_all(aioclient_mock)
+    _serve(aioclient_mock, "model.onnx", b"not found", status=status)
+
+    await async_fetch_model(hass, "tiny")
+
+    assert _on_disk(root) == ["tiny", "tiny/graph.json", "tiny/weights.npz"]
+    aioclient_mock.clear_requests()
+    await async_fetch_model(hass, "tiny")
+    assert aioclient_mock.call_count == 0
+
+
+async def test_an_optional_file_that_fails_otherwise_fails_the_bundle(
+    hass, aioclient_mock, root, monkeypatch
+):
+    monkeypatch.setitem(MODELS, "tiny", _with_onnx())
+    _serve_all(aioclient_mock)
+    _serve(aioclient_mock, "model.onnx", b"broken", status=500)
+
+    with pytest.raises(VisionDownloadError, match="500"):
+        await async_fetch_model(hass, "tiny")
+
+    assert _on_disk(root) == []
+
+
+@pytest.mark.parametrize("status", [404, 410])
+async def test_a_required_file_that_is_not_published_fails_the_bundle(
+    hass, aioclient_mock, root, status
+):
+    _serve(aioclient_mock, "graph.json", GRAPH, status=status)
+    _serve(aioclient_mock, "weights.npz", WEIGHTS)
+
+    with pytest.raises(VisionDownloadError, match=str(status)):
+        await async_fetch_model(hass, "tiny")
+
+    assert _on_disk(root) == []
+
+
+async def test_an_optional_file_with_nothing_recorded_is_left_alone(
+    hass, aioclient_mock, root, monkeypatch
+):
+    monkeypatch.setitem(
+        MODELS, "tiny", _with_onnx(BundleFile(sha256="", size=0))
+    )
+    _serve_all(aioclient_mock)
+    _serve(aioclient_mock, "model.onnx", ONNX)
+
+    await async_fetch_model(hass, "tiny")
+
+    assert aioclient_mock.call_count == 2
+    assert _on_disk(root) == ["tiny", "tiny/graph.json", "tiny/weights.npz"]
+
+
+@pytest.mark.parametrize(
+    "half",
+    [BundleFile(sha256="", size=13), BundleFile(sha256="0" * 64, size=0)],
+    ids=["no digest", "no size"],
+)
+async def test_an_optional_file_half_recorded_is_refused(
+    hass, aioclient_mock, monkeypatch, half
+):
+    monkeypatch.setitem(MODELS, "tiny", _with_onnx(half))
+
+    with pytest.raises(VisionDownloadError, match="model.onnx: .*not recorded"):
+        await async_fetch_model(hass, "tiny")
+
+    assert aioclient_mock.call_count == 0
 
 
 async def test_a_file_whose_digest_is_wrong_is_refused_and_removed(
@@ -255,10 +383,30 @@ async def test_redirects_that_never_end_are_given_up_on(hass, aioclient_mock):
     assert aioclient_mock.call_count == 6
 
 
+async def test_a_redirect_to_a_garbled_address_is_a_failed_download(
+    hass, aioclient_mock, root
+):
+    aioclient_mock.get(
+        f"{BASE}/graph.json", status=302, headers={"Location": "https://["}
+    )
+
+    with pytest.raises(VisionDownloadError, match="garbled redirect"):
+        await async_fetch_model(hass, "tiny")
+
+    assert _on_disk(root) == []
+
+
 @pytest.mark.parametrize(
     "failure",
-    [ClientError("gone"), TimeoutError(), RuntimeError("a bug"), asyncio.CancelledError()],
-    ids=["network", "timeout", "unforeseen", "cancelled"],
+    [
+        ClientError("gone"),
+        TimeoutError(),
+        RuntimeError("a bug"),
+        # A bug's own ValueError must not pass for a failed download.
+        ValueError("a bug"),
+        asyncio.CancelledError(),
+    ],
+    ids=["network", "timeout", "unforeseen", "value", "cancelled"],
 )
 async def test_a_refused_download_leaves_no_half_written_directory(
     hass, aioclient_mock, root, failure
@@ -290,14 +438,28 @@ async def test_what_an_interrupted_run_left_behind_is_swept_away(
     hass, aioclient_mock, root
 ):
     # As a power cut would: nothing got to run its cleanup.
-    abandoned = root / ".tiny.abandoned"
-    abandoned.mkdir(parents=True)
+    root.mkdir(parents=True)
+    # Named by the same call that names the real thing.
+    abandoned = Path(tempfile.mkdtemp(prefix=".tiny.", dir=root))
     (abandoned / "weights.npz").write_bytes(b"half")
     _serve_all(aioclient_mock)
 
     await async_fetch_model(hass, "tiny")
 
     assert not abandoned.exists()
+
+
+async def test_the_sweep_leaves_another_models_download_alone(
+    hass, aioclient_mock, root
+):
+    root.mkdir(parents=True)
+    # In flight for a model whose name merely begins the same way.
+    other = Path(tempfile.mkdtemp(prefix=".tiny.x.", dir=root))
+    _serve_all(aioclient_mock)
+
+    await async_fetch_model(hass, "tiny")
+
+    assert other.exists()
 
 
 async def test_two_callers_at_once_download_once(hass, aioclient_mock):
@@ -328,7 +490,27 @@ async def test_a_file_name_that_is_a_path_is_refused(
     assert not root.exists()
 
 
-@pytest.mark.parametrize("name", ["../escaped", "/tmp/escaped", ".."])
+@pytest.mark.parametrize("filename", ["../escaped", "/tmp/escaped", ".."])
+async def test_an_optional_file_name_that_is_a_path_is_refused(
+    hass, aioclient_mock, monkeypatch, filename
+):
+    monkeypatch.setitem(
+        MODELS,
+        "tiny",
+        ModelSource(
+            BASE, {"graph.json": _recorded(GRAPH)}, {filename: _recorded(ONNX)}
+        ),
+    )
+
+    with pytest.raises(VisionDownloadError, match="not a plain name"):
+        await async_fetch_model(hass, "tiny")
+
+    assert aioclient_mock.call_count == 0
+
+
+@pytest.mark.parametrize(
+    "name", ["../escaped", "/tmp/escaped", "..", ".tiny.abcdefgh"]
+)
 async def test_a_model_name_that_is_a_path_is_refused(
     hass, aioclient_mock, root, monkeypatch, name
 ):
@@ -365,11 +547,14 @@ async def test_a_file_with_nothing_recorded_is_never_asked_for(
 
 
 def test_every_model_the_engine_needs_is_listed_over_https():
-    assert set(MODELS) - {"tiny"} == {"yunet", "sface", "liveness_v2", "liveness_v1se"}
-    for name, source in MODELS.items():
+    listed = {name: source for name, source in MODELS.items() if name != "tiny"}
+    assert set(listed) == {"yunet", "sface", "liveness_v2", "liveness_v1se"}
+    for name, source in listed.items():
         assert source.url.startswith("https://"), name
         assert {"graph.json", "weights.npz"} <= set(source.files), name
-        for recorded in source.files.values():
+        # Without it here a fetched bundle could never reach onnxruntime.
+        assert "model.onnx" in source.optional, name
+        for recorded in (*source.files.values(), *source.optional.values()):
             # Blank until the conversion tool fills it in, and never a
             # string that only looks like a digest.
             assert re.fullmatch(r"|[0-9a-f]{64}", recorded.sha256), name

@@ -33,6 +33,8 @@ from .errors import VisionDownloadError
 
 _CHUNK = 64 * 1024
 _REDIRECTS = (301, 302, 303, 307, 308)
+# How a server says that it does not have a file, now or any more.
+_NOT_PUBLISHED = (404, 410)
 _LOCKS = f"{DOMAIN}_model_locks"
 
 
@@ -43,6 +45,9 @@ async def async_fetch_model(hass: HomeAssistant, name: str) -> Path:
     recorded -- as after an update that records a newer model. The files are
     gathered in a directory of their own and moved into place in one step,
     once every one of them has matched.
+
+    Every call reads and hashes the whole bundle, tens of megabytes for the
+    largest: call it once when a model is set up, not for each frame.
     """
     source = MODELS.get(name)
     if source is None:
@@ -60,8 +65,7 @@ async def async_fetch_model(hass: HomeAssistant, name: str) -> Path:
         try:
             await _async_replace(hass, directory, source)
         # A full disk and a dropped connection are alike to the caller.
-        # ValueError is what a garbled redirect address raises.
-        except (ClientError, OSError, ValueError) as error:
+        except (ClientError, OSError) as error:
             raise VisionDownloadError(
                 f"{name}: download failed ({type(error).__name__})"
             ) from error
@@ -70,28 +74,48 @@ async def async_fetch_model(hass: HomeAssistant, name: str) -> Path:
 
 def _check_source(name: str, source: ModelSource) -> None:
     """Refuse, before anything is touched, an entry that cannot be trusted."""
-    for part in (name, *source.files):
+    for part in (name, *source.files, *source.optional):
         # Joined to a path, ``..`` or a leading slash would lead anywhere.
         if part in ("", "..") or Path(part).name != part:
             raise VisionDownloadError(f"{part!r} is not a plain name")
-    for filename, expected in source.files.items():
+    # A leading dot is how a download in progress is told from a model.
+    if name.startswith("."):
+        raise VisionDownloadError(f"{name!r} is not a plain name")
+    wanted = {**source.files, **_published(source)}
+    for filename, expected in wanted.items():
         if not re.fullmatch("[0-9a-f]{64}", expected.sha256) or expected.size < 1:
             raise VisionDownloadError(
                 f"{name}/{filename}: its size and digest are not recorded"
             )
 
 
+def _published(source: ModelSource) -> dict[str, BundleFile]:
+    """The optional files there is something recorded about.
+
+    One left wholly blank cannot be checked, so it is neither asked for nor
+    accepted. One half filled in is a mistake, and is left to be refused.
+    """
+    return {
+        filename: expected
+        for filename, expected in source.optional.items()
+        if expected.sha256 or expected.size
+    }
+
+
 def _is_verified(directory: Path, source: ModelSource) -> bool:
-    """Whether ``directory`` holds the recorded files, and nothing else.
+    """Whether ``directory`` holds the required files, and no unrecorded one.
 
     Read again each time rather than taken on trust: the record changes with
     an update, a disk can damage a file, and the engine would open a
     ``model.onnx`` that had simply been left lying there.
     """
     try:
-        if {path.name for path in directory.iterdir()} != set(source.files):
+        present = {path.name for path in directory.iterdir()}
+        recorded = {**source.files, **_published(source)}
+        if not set(source.files) <= present <= set(recorded):
             return False
-        for filename, expected in source.files.items():
+        for filename in present:
+            expected = recorded[filename]
             path = directory / filename
             if path.stat().st_size != expected.size:
                 return False
@@ -109,13 +133,14 @@ async def _async_replace(
     """Download the bundle beside ``directory``, then move it there."""
     staging = await hass.async_add_executor_job(_make_staging, directory)
     try:
-        for filename, expected in source.files.items():
+        for filename, expected in {**source.files, **_published(source)}.items():
             await _async_download(
                 hass,
                 URL(source.url) / filename,
                 staging / "new" / filename,
                 expected,
                 f"{directory.name}/{filename}",
+                optional=filename not in source.files,
             )
         await hass.async_add_executor_job(_publish, staging, directory)
     # Whatever happened, a cancellation included.
@@ -134,8 +159,12 @@ def _make_staging(directory: Path) -> Path:
     """
     root, prefix = directory.parent, f".{directory.name}."
     root.mkdir(parents=True, exist_ok=True)
-    for leftover in root.glob(f"{prefix}*"):
-        shutil.rmtree(leftover, ignore_errors=True)
+    # Only what ``mkdtemp`` would have named: ``.tiny.x.`` followed by its
+    # suffix also begins with ``.tiny.``, and is another model's download.
+    abandoned = re.compile(re.escape(prefix) + "[a-z0-9_]{8}")
+    for leftover in root.iterdir():
+        if abandoned.fullmatch(leftover.name):
+            shutil.rmtree(leftover, ignore_errors=True)
     staging = Path(tempfile.mkdtemp(prefix=prefix, dir=root))
     (staging / "new").mkdir()
     return staging
@@ -154,8 +183,13 @@ async def _async_download(
     path: Path,
     expected: BundleFile,
     label: str,
+    *,
+    optional: bool,
 ) -> None:
     """Write what ``url`` serves to ``path``, if it is what was recorded.
+
+    An ``optional`` file the server does not have is not an error: nothing is
+    written.
 
     Redirects are followed by hand: left to itself the session would follow
     one to plain HTTP without a word. Errors name the file by ``label`` and
@@ -173,8 +207,13 @@ async def _async_download(
             timeout=ClientTimeout(total=MODEL_DOWNLOAD_TIMEOUT),
         ) as response:
             if response.status in _REDIRECTS:
-                url = url.join(URL(response.headers.get("Location", "")))
+                try:
+                    url = url.join(URL(response.headers.get("Location", "")))
+                except ValueError as error:
+                    raise VisionDownloadError(f"{label}: garbled redirect") from error
                 continue
+            if optional and response.status in _NOT_PUBLISHED:
+                return
             if response.status != 200:
                 raise VisionDownloadError(f"{label}: HTTP status {response.status}")
             declared = response.headers.get("Content-Length")

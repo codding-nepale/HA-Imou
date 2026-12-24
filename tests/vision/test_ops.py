@@ -330,8 +330,7 @@ def test_a_concat_without_its_axis_is_refused():
         OPS["Concat"](_f32([1.0]), _f32([2.0]), attrs={})
 
 
-@pytest.mark.parametrize("op", ["Concat", "Softmax"])
+@pytest.mark.parametrize("op", sorted(OPS))
 def test_a_null_attribute_is_refused_rather_than_read_as_every_axis(op):
-    inputs = [_f32([[1.0, 2.0]])] * _REQUIRED[op]
     with pytest.raises(ValueError, match=f"{op}: null attribute 'axis'"):
-        OPS[op](*inputs, attrs={"axis": None})
+        OPS[op](_f32([1.0]), attrs={"axis": None})

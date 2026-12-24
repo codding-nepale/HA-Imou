@@ -56,13 +56,13 @@ def _operator(
         )
 
         def run(*inputs: np.ndarray | None, attrs: Attrs) -> np.ndarray:
+            for key, value in attrs.items():
+                if value is None:
+                    raise ValueError(f"{name}: null attribute {key!r}")
             unknown = sorted(set(attrs).difference(honoured))
             if unknown:
                 keys = ", ".join(map(repr, unknown))
                 raise ValueError(f"{name}: unsupported attribute {keys}")
-            for key, value in attrs.items():
-                if value is None:
-                    raise ValueError(f"{name}: null attribute {key!r}")
             needed = max(len(inputs), 1) if variadic else required
             for slot in range(needed):
                 if slot >= len(inputs) or inputs[slot] is None:
