@@ -45,24 +45,32 @@ class Engine:
     def run(self, feeds: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
         """Run the model on ``feeds`` and return its outputs by name.
 
-        A session that opened and then fails is given up for good, and the
-        call is answered by numpy instead: trying it again on every frame
-        would be worse than never having had it.
+        When a session fails, numpy is given the same feeds to tell whose
+        fault it was. If numpy answers, the session is at fault: it is given
+        up for good, since trying it again on every frame would be worse than
+        never having had it. If numpy fails too, the feeds are at fault: its
+        error, the clearer of the two, reaches the caller and the session is
+        kept.
         """
-        if self._session is not None:
-            try:
-                return self._run_session(feeds)
-            # As wide as at opening, for the same reason.
-            except Exception:
-                # Louder than a missing onnxruntime: this is a fault on the
-                # machine, and its owner has lost the fast path to it.
-                _LOGGER.warning(
-                    "onnxruntime failed to run the model, using numpy from now on",
-                    exc_info=True,
-                )
-                self._session = None
-                self.backend = "numpy"
-        return run_graph(self._bundle, feeds)
+        if self._session is None:
+            return run_graph(self._bundle, feeds)
+        try:
+            return self._run_session(feeds)
+        # As wide as at opening, for the same reason.
+        except Exception as error:
+            failure = error
+        # Outside the handler, so that an error from here is not reported as
+        # having happened while handling the session's.
+        results = run_graph(self._bundle, feeds)
+        # Louder than a missing onnxruntime: this is a fault on the machine,
+        # and its owner has lost the fast path to it.
+        _LOGGER.warning(
+            "onnxruntime failed to run the model, using numpy from now on",
+            exc_info=failure,
+        )
+        self._session = None
+        self.backend = "numpy"
+        return results
 
     def _run_session(
         self, feeds: dict[str, np.ndarray]

@@ -50,6 +50,8 @@ class _Stub:
     ) -> None:
         self.opened: list[tuple[str, _Options, list[str]]] = []
         self.ran: list[tuple[list[str], dict[str, np.ndarray]]] = []
+        # Read at each run, so that a test can let a later one succeed.
+        self.run_error = run_error
         self.module: Any = types.ModuleType("onnxruntime")
         self.module.SessionOptions = _Options
         stub = self
@@ -66,8 +68,8 @@ class _Stub:
                 self, output_names: list[str], feeds: dict[str, np.ndarray]
             ) -> list[np.ndarray]:
                 stub.ran.append((output_names, feeds))
-                if run_error is not None:
-                    raise run_error
+                if stub.run_error is not None:
+                    raise stub.run_error
                 return [FROM_THE_STUB]
 
         self.module.InferenceSession = InferenceSession
@@ -187,6 +189,24 @@ def test_a_session_that_failed_to_run_is_not_tried_again(
 
     assert len(stub.ran) == 1
     assert_allclose(out["output"], EXPECTED, atol=1e-6)
+
+
+def test_feeds_that_numpy_refuses_too_do_not_cost_the_fast_path(
+    monkeypatch, caplog, dir_with_onnx
+):
+    stub = _install(monkeypatch, run_error=RuntimeError("missing input"))
+    engine = Engine.open(dir_with_onnx)
+
+    # numpy's own words, not the session's: they say what the caller did.
+    with pytest.raises(ValueError, match="no feed for graph input 'input'"):
+        engine.run({})
+
+    assert len(stub.ran) == 1
+    assert engine.backend == "onnxruntime"
+    assert not [r for r in caplog.records if r.levelno > logging.DEBUG]
+
+    stub.run_error = None
+    assert engine.run({"input": INPUT})["output"] is FROM_THE_STUB
 
 
 def test_the_module_does_not_import_onnxruntime_at_import_time(monkeypatch):
