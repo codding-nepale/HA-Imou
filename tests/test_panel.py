@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import re
@@ -11,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import numpy as np
 import pytest
 from homeassistant.components import websocket_api
 from homeassistant.components.frontend import websocket_get_translations
@@ -20,7 +22,10 @@ from homeassistant.helpers.translation import async_get_translations
 from custom_components.imou_vd1_local import panel as panel_module
 from custom_components.imou_vd1_local.const import DOMAIN
 from custom_components.imou_vd1_local.panel import async_register_panel
+from custom_components.imou_vd1_local.people import MAX_PHOTOS
+from custom_components.imou_vd1_local.portrait import Models
 from custom_components.imou_vd1_local.recorder import MEDIA_SUBDIR
+from faces import FakeDetector, FakeEmbedder, blur, draw, jpeg, unit
 
 CLIPS = ("2026-12-19/08-00-00.mp4", "2026-12-20/12-04-11.mp4")
 # The clip folder is the device id slugified, never the device name: a name
@@ -511,6 +516,434 @@ async def test_a_face_setting_the_pair_allows_is_saved(
     assert reply["result"]["face_doubt"] == 60
 
 
+# -- the people, and the photographs behind them -------------------------------
+#
+# The models are not published, so the two the gate needs are stood in for
+# here -- except where the point is exactly what happens when there are none,
+# which is what every installation does today.
+
+
+@pytest.fixture
+def faces(hass, tmp_path):
+    """A configuration directory of this test's own to keep faces in."""
+    hass.config.config_dir = str(tmp_path / "config")
+    return tmp_path / "config"
+
+
+@pytest.fixture
+def models(hass, faces):
+    """A detector and an embedder that answer for the drawn portrait."""
+    frame, face = draw()
+    shelf = {"detector": FakeDetector(face), "embedder": FakeEmbedder()}
+    hass.data[panel_module.FACE_MODELS_DATA] = {
+        "models": Models(detector=shelf["detector"], embedder=shelf["embedder"]),
+        "why": None,
+    }
+    return shelf
+
+
+def _photo(frame=None) -> str:
+    if frame is None:
+        frame, _ = draw()
+    return base64.b64encode(jpeg(frame)).decode("ascii")
+
+
+async def _person(client, name="Raphaël"):
+    reply = await call(client, "people/add", name=name)
+    assert reply["success"], reply
+    return reply["result"]
+
+
+async def _enrol(client, person_id, frame=None):
+    return await call(
+        client, "people/photo/add", person_id=person_id, image=_photo(frame)
+    )
+
+
+async def test_nobody_is_enrolled_to_begin_with(hass, hass_ws_client, entry, media, faces):
+    client = await hass_ws_client(hass)
+    reply = await call(client, "people")
+    assert reply["success"]
+    assert reply["result"]["people"] == []
+    assert reply["result"]["limits"]["photos"] == MAX_PHOTOS
+
+
+async def test_with_no_models_the_page_is_told_before_it_offers_to_check(
+    hass, hass_ws_client, entry, media, faces
+):
+    """The tab has to be able to say it up front, not only after a refusal.
+
+    Nothing is published under the model URLs yet, so this is the answer
+    every installation gets today, and the page says so where a photograph
+    would be chosen.
+    """
+    client = await hass_ws_client(hass)
+    reply = await call(client, "people")
+    assert reply["result"]["models"] == {"ready": False, "why": "no_models"}
+
+
+async def test_a_person_is_added_and_listed(hass, hass_ws_client, entry, media, faces):
+    client = await hass_ws_client(hass)
+    person = await _person(client)
+    assert person["name"] == "Raphaël"
+    assert person["photos"] == []
+    listed = (await call(client, "people"))["result"]["people"]
+    assert [p["id"] for p in listed] == [person["id"]]
+
+
+@pytest.mark.parametrize("name", ["", "   ", "x" * 65, "a\x00b", 7, None])
+async def test_a_name_that_is_not_a_name_is_refused(
+    hass, hass_ws_client, entry, media, faces, name
+):
+    client = await hass_ws_client(hass)
+    reply = await call(client, "people/add", name=name)
+    assert not reply["success"]
+    assert reply["error"]["code"] == "invalid_format"
+    assert (await call(client, "people"))["result"]["people"] == []
+
+
+async def test_a_photograph_that_cannot_be_checked_is_not_kept(
+    hass, hass_ws_client, entry, media, faces
+):
+    """No models, no check, no photograph. Said, and not silently accepted."""
+    client = await hass_ws_client(hass)
+    person = await _person(client)
+    reply = await _enrol(client, person["id"])
+    assert reply["success"], reply
+    assert reply["result"]["accepted"] is False
+    assert reply["result"]["why"] == "no_models"
+    assert reply["result"]["failed"] == []
+    listed = (await call(client, "people"))["result"]["people"]
+    assert listed[0]["photos"] == []
+    assert not list((faces / DOMAIN / "faces").rglob("*.jpg"))
+
+
+async def test_a_good_photograph_is_kept_with_its_readings_and_a_thumbnail(
+    hass, hass_ws_client, entry, media, faces, models
+):
+    client = await hass_ws_client(hass)
+    person = await _person(client)
+    reply = await _enrol(client, person["id"])
+    assert reply["success"], reply
+    assert reply["result"]["accepted"] is True, reply["result"]["failed"]
+    assert reply["result"]["why"] is None
+    # The readings behind the verdict, not only the verdict.
+    assert reply["result"]["measured"]["sharp"]["value"] > 0
+
+    listed = (await call(client, "people"))["result"]["people"]
+    photos = listed[0]["photos"]
+    assert len(photos) == 1
+    assert photos[0]["thumbnail"].startswith("data:image/jpeg;base64,")
+    assert photos[0]["measured"]["size"]["bar"] == 112
+    # A vector is biometric data and the browser has no use for one.
+    assert "embedding" not in json.dumps(listed)
+    kept = list((faces / DOMAIN / "faces").rglob("*.jpg"))
+    assert len(kept) == 2  # the photograph and its thumbnail
+
+
+async def test_a_photograph_that_fails_the_gate_is_refused_by_name_and_not_kept(
+    hass, hass_ws_client, entry, media, faces, models
+):
+    client = await hass_ws_client(hass)
+    person = await _person(client)
+    frame, _ = draw()
+    reply = await _enrol(client, person["id"], blur(frame, 6.0))
+    assert reply["success"]
+    assert reply["result"]["accepted"] is False
+    assert "sharp" in reply["result"]["failed"]
+    assert reply["result"]["why"] is None  # it was checked, and found wanting
+    listed = (await call(client, "people"))["result"]["people"]
+    assert listed[0]["photos"] == []
+    assert not list((faces / DOMAIN / "faces").rglob("*.jpg"))
+
+
+async def test_a_second_photograph_is_held_against_the_first(
+    hass, hass_ws_client, entry, media, faces, models
+):
+    """Somebody else's face, offered under a name already enrolled."""
+    client = await hass_ws_client(hass)
+    person = await _person(client)
+    assert (await _enrol(client, person["id"]))["result"]["accepted"] is True
+    models["embedder"].given = unit(0.0, 1.0)  # another person entirely
+    reply = await _enrol(client, person["id"])
+    assert reply["result"]["accepted"] is False
+    assert "agrees" in reply["result"]["failed"]
+    assert len((await call(client, "people"))["result"]["people"][0]["photos"]) == 1
+
+
+async def test_a_photograph_for_somebody_who_is_not_enrolled(
+    hass, hass_ws_client, entry, media, faces, models
+):
+    client = await hass_ws_client(hass)
+    reply = await _enrol(client, "a" * 32)
+    assert reply["error"]["code"] == "not_found"
+
+
+@pytest.mark.parametrize(
+    "person_id",
+    ["", "..", "../../etc", "a" * 31, "a" * 33, "A" * 32, "../" + "a" * 29, "a/b"],
+)
+async def test_an_id_that_is_not_an_id_is_refused_by_every_command(
+    hass, hass_ws_client, entry, media, faces, models, person_id
+):
+    """The same bad id at every door that takes one."""
+    client = await hass_ws_client(hass)
+    person = await _person(client)
+    await _enrol(client, person["id"])
+    photo = (await call(client, "people"))["result"]["people"][0]["photos"][0]
+
+    asks = (
+        ("people/remove", {"person_id": person_id}),
+        ("people/photo/add", {"person_id": person_id, "image": _photo()}),
+        ("people/photo/remove", {"person_id": person_id, "photo_id": photo["id"]}),
+        ("people/photo/remove", {"person_id": person["id"], "photo_id": person_id}),
+    )
+    for command, payload in asks:
+        reply = await call(client, command, **payload)
+        assert not reply["success"], (command, person_id)
+        assert reply["error"]["code"] == "invalid_format", (command, person_id)
+    # And the real person came through it untouched.
+    listed = (await call(client, "people"))["result"]["people"]
+    assert len(listed) == 1 and len(listed[0]["photos"]) == 1
+
+
+@pytest.mark.parametrize(
+    "image",
+    [
+        "not base64 at all!",
+        "data:image/jpeg;base64,/9j/4AAQ",
+        "////",  # base64, but nothing a decoder will take
+        "",
+    ],
+)
+async def test_what_is_not_a_picture_is_refused(
+    hass, hass_ws_client, entry, media, faces, models, image
+):
+    client = await hass_ws_client(hass)
+    person = await _person(client)
+    reply = await call(
+        client, "people/photo/add", person_id=person["id"], image=image
+    )
+    if reply["success"]:
+        # A decoder may take it and find nothing in it: either way, refused.
+        assert reply["result"]["accepted"] is False
+        assert reply["result"]["why"] == "not_an_image"
+    else:
+        assert reply["error"]["code"] == "invalid_format"
+    assert not list((faces / DOMAIN / "faces").rglob("*.jpg"))
+
+
+async def test_a_picture_too_big_to_arrive_is_refused_before_it_is_read(
+    hass, hass_ws_client, entry, media, faces, models
+):
+    """Bounded at the door, not after it has been decoded in the house."""
+    client = await hass_ws_client(hass)
+    person = await _person(client)
+    huge = "A" * (panel_module.MAX_IMAGE_BASE64 + 4)
+    reply = await call(
+        client, "people/photo/add", person_id=person["id"], image=huge
+    )
+    assert not reply["success"]
+    assert reply["error"]["code"] == "invalid_format"
+    assert "too" in reply["error"]["message"]
+
+
+async def test_a_photograph_is_removed_from_the_list_and_from_the_disk(
+    hass, hass_ws_client, entry, media, faces, models
+):
+    client = await hass_ws_client(hass)
+    person = await _person(client)
+    await _enrol(client, person["id"])
+    photo = (await call(client, "people"))["result"]["people"][0]["photos"][0]
+
+    reply = await call(
+        client, "people/photo/remove", person_id=person["id"], photo_id=photo["id"]
+    )
+    assert reply["success"]
+    assert (await call(client, "people"))["result"]["people"][0]["photos"] == []
+    assert not list((faces / DOMAIN / "faces").rglob("*.jpg"))
+
+
+async def test_a_photograph_already_gone_answers_not_found(
+    hass, hass_ws_client, entry, media, faces, models
+):
+    client = await hass_ws_client(hass)
+    person = await _person(client)
+    await _enrol(client, person["id"])
+    photo = (await call(client, "people"))["result"]["people"][0]["photos"][0]
+    payload = {"person_id": person["id"], "photo_id": photo["id"]}
+    assert (await call(client, "people/photo/remove", **payload))["success"]
+    assert (await call(client, "people/photo/remove", **payload))["error"][
+        "code"
+    ] == "not_found"
+
+
+async def test_removing_a_person_takes_their_faces_off_the_disk(
+    hass, hass_ws_client, entry, media, faces, models
+):
+    """Deleting means deleting: the vector and the pixels, both."""
+    client = await hass_ws_client(hass)
+    person = await _person(client)
+    await _enrol(client, person["id"])
+    assert list((faces / DOMAIN / "faces").rglob("*.jpg"))
+
+    reply = await call(client, "people/remove", person_id=person["id"])
+    assert reply["success"]
+    assert (await call(client, "people"))["result"]["people"] == []
+    assert not list((faces / DOMAIN / "faces").rglob("*.jpg"))
+    assert not (faces / DOMAIN / "faces" / person["id"]).exists()
+    reply = await call(client, "people/remove", person_id=person["id"])
+    assert reply["error"]["code"] == "not_found"
+
+
+async def test_every_face_command_is_an_administrators(
+    hass, hass_ws_client, hass_read_only_access_token, entry, media, faces, models
+):
+    """Who is enrolled is as much a secret as the faces themselves."""
+    admin = await hass_ws_client(hass)
+    person = await _person(admin)
+    await _enrol(admin, person["id"])
+    photo = (await call(admin, "people"))["result"]["people"][0]["photos"][0]
+
+    client = await hass_ws_client(hass, hass_read_only_access_token)
+    asks = (
+        ("people", {}),
+        ("people/add", {"name": "intruder"}),
+        ("people/remove", {"person_id": person["id"]}),
+        ("people/photo/add", {"person_id": person["id"], "image": _photo()}),
+        ("people/photo/remove", {"person_id": person["id"], "photo_id": photo["id"]}),
+    )
+    for command, payload in asks:
+        reply = await call(client, command, **payload)
+        assert reply["error"]["code"] == "unauthorized", command
+    # Nothing of it happened: the person, the photograph and the file stand.
+    listed = (await call(admin, "people"))["result"]["people"]
+    assert len(listed) == 1 and len(listed[0]["photos"]) == 1
+    assert len(list((faces / DOMAIN / "faces").rglob("*.jpg"))) == 2
+
+
+async def test_a_model_that_cannot_be_run_is_said_and_nothing_is_kept(
+    hass, hass_ws_client, entry, media, faces
+):
+    """A broken model is this machine's problem, not the photograph's."""
+    frame, face = draw()
+
+    class Broken:
+        def faces(self, frame):
+            raise ValueError("is this YuNet, at this input size?")
+
+    hass.data[panel_module.FACE_MODELS_DATA] = {
+        "models": Models(detector=Broken(), embedder=FakeEmbedder()),
+        "why": None,
+    }
+    client = await hass_ws_client(hass)
+    person = await _person(client)
+    reply = await _enrol(client, person["id"])
+    assert reply["result"]["accepted"] is False
+    assert reply["result"]["why"] == "engine_failed"
+    assert not list((faces / DOMAIN / "faces").rglob("*.jpg"))
+
+
+async def test_models_that_cannot_be_opened_are_said_as_that_and_not_as_absent(
+    hass, hass_ws_client, entry, media, faces
+):
+    """Two kinds of "no models", and the owner can act on only one of them.
+
+    Not installed is a download. Installed and unopenable is a damaged file
+    on this machine. The gate itself cannot tell them apart -- it was simply
+    handed none -- so the better answer has to come from here.
+    """
+    hass.data[panel_module.FACE_MODELS_DATA] = {
+        "models": None,
+        "why": "models_unreadable",
+    }
+    client = await hass_ws_client(hass)
+    assert (await call(client, "people"))["result"]["models"] == {
+        "ready": False,
+        "why": "models_unreadable",
+    }
+    person = await _person(client)
+    reply = await _enrol(client, person["id"])
+    assert reply["result"]["accepted"] is False
+    assert reply["result"]["why"] == "models_unreadable"
+
+
+def test_models_that_are_not_there_are_told_apart_from_models_that_are_broken(
+    tmp_path,
+):
+    """The guard's own reading of whether it can guard, both ways.
+
+    Read off the real lookup, not a stand-in: this is the one path that will
+    run on every installation until the weights are published.
+    """
+    assert panel_module._open_models(tmp_path / "nothing") == (None, "no_models")
+
+    half = tmp_path / "half"
+    (half / "yunet").mkdir(parents=True)
+    (half / "yunet" / "graph.json").write_text("{}")
+    assert panel_module._open_models(half) == (None, "no_models")
+
+    whole = tmp_path / "whole"
+    for name in panel_module.FACE_MODEL_NAMES:
+        (whole / name).mkdir(parents=True)
+        (whole / name / "graph.json").write_text("not a graph")
+        (whole / name / "weights.npz").write_bytes(b"not an archive")
+    # Every file is there and not one of them can be read: that is a
+    # different sentence on the page, and a different thing to do about it.
+    assert panel_module._open_models(whole) == (None, "models_unreadable")
+
+
+async def test_the_photographs_of_one_person_are_bounded(
+    hass, hass_ws_client, entry, media, faces, models
+):
+    client = await hass_ws_client(hass)
+    person = await _person(client)
+    for _ in range(MAX_PHOTOS):
+        assert (await _enrol(client, person["id"]))["result"]["accepted"] is True
+    reply = await _enrol(client, person["id"])
+    assert not reply["success"]
+    assert reply["error"]["code"] == "invalid_format"
+    assert "too_many_photos" in reply["error"]["message"]
+
+
+async def test_a_photograph_over_the_bound_is_refused_before_the_models_run(
+    hass, hass_ws_client, entry, media, faces
+):
+    """The bound is held twice, and the first time is the one that matters.
+
+    The store refuses an over-full person as well, so the photograph is
+    never written either way -- which is why a test that only reads the
+    error cannot tell the two apart. The difference is the work done before
+    the refusal: without the earlier check a caller can spend a decode and
+    a run of both models, over and over, on photographs that were never
+    going to be kept.
+    """
+    frame, face = draw()
+    runs = []
+
+    class Counted(FakeDetector):
+        def faces(self, frame):
+            runs.append(1)
+            return super().faces(frame)
+
+    hass.data[panel_module.FACE_MODELS_DATA] = {
+        "models": Models(detector=Counted(face), embedder=FakeEmbedder()),
+        "why": None,
+    }
+    client = await hass_ws_client(hass)
+    person = await _person(client)
+    for _ in range(MAX_PHOTOS):
+        assert (await _enrol(client, person["id"]))["result"]["accepted"] is True
+    assert len(runs) == MAX_PHOTOS
+
+    reply = await _enrol(client, person["id"])
+
+    assert not reply["success"]
+    assert "too_many_photos" in reply["error"]["message"]
+    # Not one more run of the detector: the refusal came first.
+    assert len(runs) == MAX_PHOTOS
+
+
 # -- the words the page shows --------------------------------------------------
 #
 # They live where the rest of the integration's words live: a "panel" section
@@ -556,11 +989,51 @@ def _floor():
 
 
 def _settings_offered():
-    """Every setting the form puts on the screen, read off the form itself."""
-    offered = _page().split("return [")[1].split("];")[0]
-    names = re.findall(r'name: "([a-z_]+)", selector', offered)
-    names += re.findall(r'number\("([a-z_]+)"', offered)
+    """Every setting the page puts on a form, read off the page itself.
+
+    Over the whole file, because there is more than one form now: the face
+    settings moved to a tab of their own. Reading one form would leave the
+    other's wording held to nothing at all, which is exactly the hole this
+    test exists to close.
+    """
+    page = _page()
+    names = re.findall(r'name: "([a-z_]+)", selector', page)
+    names += re.findall(r'number\("([a-z_]+)"', page)
     return names
+
+
+def _schema_names(constant):
+    """The settings one tab's form offers, by name, in order."""
+    body = _page().split(f"const {constant} = [", 1)[1].split("];", 1)[0]
+    return re.findall(r'"([a-z_]+)"', body)
+
+
+def test_the_face_settings_left_the_general_list_for_the_tab_about_faces():
+    """Five settings about faces, in the middle of a list about recording.
+
+    That is what the owner was looking at when he asked for a tab of their
+    own, so the move is pinned here: the general form must no longer carry
+    one of them, and the faces form must carry all five.
+    """
+    general = _schema_names("GENERAL_SETTINGS")
+    faces = _schema_names("FACE_SETTINGS")
+    assert [name for name in general if name.startswith("face_")] == []
+    assert faces == [
+        "face_enabled",
+        "face_certain",
+        "face_doubt",
+        "face_accept_undetermined",
+        "face_debug",
+    ]
+    # And between them they still offer every setting the integration keeps,
+    # so that moving them did not quietly drop one off the page.
+    from custom_components.imou_vd1_local.store import DEFAULT_SETTINGS
+
+    assert set(general) | set(faces) == set(DEFAULT_SETTINGS)
+    # Every name in those two lists is a control the page can really build:
+    # one named in a list and missing from the table would reach ha-form as
+    # nothing at all, which is a blank form and no error anywhere.
+    assert set(general) | set(faces) == set(_settings_offered())
 
 
 def _placeholders(text):
@@ -719,8 +1192,8 @@ def test_the_page_and_the_version_the_browser_caches_it_by_move_together():
     """
     digest = hashlib.sha256(PAGE.read_bytes()).hexdigest()
     assert (panel_module.PANEL_VERSION, digest) == (
-        "5",
-        "e958842844a8e5ca483774a418c2155b71df1da8324c68948e8e1ab781ebc6c1",
+        "6",
+        "f8c756ad40c604a6495d97326090d08d1a8d453d031b1bdff57f1206a1c0b3dd",
     ), "panel.js changed: bump PANEL_VERSION and pin the new digest here"
 
 
@@ -815,7 +1288,26 @@ globalThis.customElements = {
   define: (name, cls) => { Panel = cls; },
   whenDefined: () => new Promise(() => {}),
 };
-globalThis.document = { createElement: () => ({ append() {}, setAttribute() {} }) };
+// Enough of an element for the page to build with: it keeps what it is
+// given, so that a tab can be rendered here and read back. Nothing draws.
+function element(tag) {
+  return {
+    tagName: tag,
+    children: [],
+    attributes: {},
+    listeners: {},
+    textContent: "",
+    classList: { toggle() {}, add() {}, remove() {} },
+    append(...kids) { for (const kid of kids) this.children.push(kid); },
+    replaceChildren(...kids) { this.children = kids.slice(); },
+    setAttribute(name, value) { this.attributes[name] = value; },
+    removeAttribute(name) { delete this.attributes[name]; },
+    addEventListener(name, fn) { (this.listeners[name] = this.listeners[name] || []).push(fn); },
+    querySelector() { return null; },
+    remove() {},
+  };
+}
+globalThis.document = { createElement: element };
 globalThis.window = {
   setInterval: () => 0, clearInterval() {}, setTimeout: () => 0, clearTimeout() {},
   localStorage: { getItem: () => null, setItem() {} },
@@ -888,6 +1380,28 @@ const settle = async () => { for (let i = 0; i < 5; i += 1) await new Promise((r
   report.told_with_a_number = told.t("record", { seconds: 30 });
   report.redrew_once_told = told.drawn;
 
+  // What the page says about a photograph that was refused. The heart of
+  // "say which of them failed, so a better one can be taken" -- and of the
+  // rule that a check which could not be made says so instead of giving
+  // advice about a photograph it never read.
+  const faces = Panel.FACES;
+  report.refusal = faces.refusal(told, {
+    accepted: false,
+    why: null,
+    failed: ["sharp", "turn", "eyes"],
+    measured: {
+      sharp: { value: 0.0471, bar: 0.12 },
+      turn: { value: 0.3, bar: 0.2 },
+      eyes: { value: null, bar: 0.35 },
+      lit: { value: 136.4, bar: [45, 200] },
+    },
+  });
+  report.refusal_with_no_models = faces.refusal(told, {
+    accepted: false, why: "no_models", failed: [], measured: {},
+  });
+  report.reading_of_a_band = faces.readingOf(told, "lit", { value: 136.4, bar: [45, 200] });
+  report.reading_of_nothing = faces.readingOf(told, "eyes", { value: null, bar: 0.35 });
+
   // Answered, with one word missing from the answer.
   const holed = section(frPath);
   delete holed.set_face_debug;
@@ -895,6 +1409,70 @@ const settle = async () => { for (let i = 0; i < 5; i += 1) await new Promise((r
   await settle();
   report.missing_word = half.t("set_face_debug");
   report.missing_word_neighbour = half.t("set_face_debug_hint");
+
+  // The bar, and the faces tab built and filled as a browser would build
+  // it: nothing is drawn here, but every line of it is run -- and the name,
+  // which is whatever somebody typed, comes back as text and not as markup.
+  report.tabs = Panel.TABS.map((tab) => [tab.id, tab.labelKey, !!tab.admin]);
+  const shown = open(() => Promise.resolve({ resources: resources(section(frPath)) }));
+  await settle();
+  const facesTab = Panel.TABS.find((tab) => tab.id === "faces");
+  const built = facesTab.render(shown);
+  await settle();
+  shown.people = [
+    {
+      id: "a".repeat(32),
+      name: "<script>alert(1)</script>",
+      photos: [
+        { id: "b".repeat(32), added: null, measured: {}, thumbnail: "data:image/jpeg;base64,AAA" },
+        { id: "c".repeat(32), added: null, measured: {}, thumbnail: "javascript:alert(1)" },
+      ],
+    },
+  ];
+  shown.models = { ready: false, why: "no_models" };
+  shown.limits = { image: 1000 };
+  facesTab.update(built, shown);
+  const walk = (node) => [node, ...(node.children || []).flatMap(walk)];
+  const nodes = walk(built);
+  report.faces_said = nodes.map((node) => node.textContent || "").join("\n");
+  report.faces_sources = nodes.filter((node) => node.src).map((node) => node.src);
+  report.faces_name_is_text = nodes.some(
+    (node) => node.textContent === "<script>alert(1)</script>",
+  );
+  report.faces_built_nodes = nodes.length;
+
+  // A tab's Save sends that tab's own settings and nobody else's. Both
+  // forms hold a copy of the whole dict, so the one thing that tells them
+  // apart is the list of names each was built from. ha-form has to be
+  // loadable for this one, or the tab puts a notice where its form goes.
+  customElements.get = (name) => (name === "ha-form" ? class {} : undefined);
+  const saving = open(() => Promise.resolve({ resources: resources(section(frPath)) }));
+  await settle();
+  const formTab = Panel.TABS.find((tab) => tab.id === "faces");
+  const sheet = formTab.render(saving);
+  await settle();
+  saving.settings = {
+    clip_seconds: 30, keep_days: 7, steady_light: false,
+    face_enabled: false, face_certain: 75, face_doubt: 55,
+    face_accept_undetermined: false, face_debug: false,
+  };
+  formTab.update(sheet, saving);
+  const sheetRefs = sheet._refs.settings;
+  report.faces_tab_has_a_form = !!sheetRefs;
+  // Somebody raises the certainty here, on the tab about faces.
+  sheetRefs.draft = { ...saving.settings, face_certain: 90 };
+  sheetRefs.dirty = true;
+  // And while they are typing, another administrator changes a recording
+  // setting elsewhere and the poll brings it in. This form is dirty, so it
+  // keeps what is in it -- including a stale copy of the setting it does
+  // not own, which it must not send back over the top of the new one.
+  saving.settings = { ...saving.settings, clip_seconds: 45 };
+  let sent = null;
+  saving.saveSettings = (changes) => { sent = changes; return Promise.resolve(null); };
+  sheetRefs.save.listeners.click[0]();
+  await settle();
+  report.faces_form_sent = sent;
+  customElements.get = () => undefined;
 
   // Answered with nothing in it at all.
   const empty = open(() => Promise.resolve({}));
@@ -1009,6 +1587,134 @@ def test_an_answer_in_a_language_nobody_is_in_any_more_is_dropped(page_answers):
     French under an English profile, with no further event to put it right.
     """
     assert page_answers["after_two_languages_crossed"] == _panel_words("en")["tab_live"]
+
+
+def test_the_bar_carries_a_tab_of_its_own_for_faces(page_answers):
+    """What the owner asked for, in the order he will see it.
+
+    An administrator's, like Settings: who is enrolled is as much a secret
+    as the faces themselves, and nobody else may add or remove one.
+    """
+    assert page_answers["tabs"] == [
+        ["live", "tab_live", False],
+        ["recordings", "tab_recordings", False],
+        ["faces", "tab_faces", True],
+        ["settings", "tab_settings", True],
+    ]
+
+
+def test_the_faces_tab_builds_and_fills_without_a_browser_falling_over(
+    page_answers,
+):
+    """Rendered and updated with a person on it, for real, in node.
+
+    Nothing else runs this code: an exception in it would leave the tab
+    blank, with the page's own error handling nowhere near it.
+    """
+    french = _panel_words("fr")
+    assert page_answers["faces_built_nodes"] > 10
+    said = page_answers["faces_said"]
+    assert french["faces_where"] in said
+    assert french["faces_not_live"] in said
+    assert french["faces_models_missing"] in said
+    assert french["faces_add_photo"] in said
+    # One photograph has a picture; the other's is gone and is said to be.
+    assert french["faces_photo_missing"] in said
+
+
+def test_a_name_somebody_typed_is_put_on_the_page_as_text(page_answers):
+    """A name is a name, and a public integration will be typed at.
+
+    It is set with textContent, so a name that looks like markup is shown
+    as the characters it is -- and the test holds the hostile one, not a
+    polite one.
+    """
+    assert page_answers["faces_name_is_text"] is True
+
+
+def test_a_tab_saves_the_settings_it_offers_and_leaves_the_others_alone(
+    page_answers,
+):
+    """The faces form carries five settings; it may send those five.
+
+    Both forms are handed a copy of the whole settings dict, so neither can
+    be told from the other by what is in its draft -- only by the list of
+    names it was built from. The scenario behind this is the one that does
+    damage: a form left dirty while somebody else changes a setting on the
+    other tab, then saved. Sending every key would push the stale copy back
+    over the other administrator's change without a word to either of them.
+    """
+    assert page_answers["faces_tab_has_a_form"] is True
+    assert page_answers["faces_form_sent"] == {"face_certain": 90}
+
+
+def test_nothing_but_a_picture_this_integration_made_reaches_a_src(page_answers):
+    """A thumbnail is a data URL we encoded. Anything else is not loaded."""
+    assert page_answers["faces_sources"] == ["data:image/jpeg;base64,AAA"]
+
+
+def test_the_page_never_builds_markup_from_anything():
+    """No innerHTML, now or at any later reading of this file."""
+    page = _page()
+    for forbidden in (
+        "innerHTML",
+        "outerHTML",
+        "insertAdjacentHTML",
+        "document.write",
+        "new Function",
+        "eval(",
+    ):
+        assert forbidden not in page, forbidden
+
+
+def test_a_refused_photograph_is_told_check_by_check_in_the_users_language(
+    page_answers,
+):
+    """What the owner asked for: not "invalid photo", but which of them.
+
+    Each failed check carries its own sentence and the number behind it, so
+    that the next photograph can be a better one rather than another guess.
+    """
+    french = _panel_words("fr")
+    said = page_answers["refusal"]
+    assert said.startswith(french["faces_photo_refused"])
+    assert french["face_why_sharp"] in said
+    assert french["face_why_turn"] in said
+    # The reading behind the verdict, in the user's own figures.
+    assert "0,05" in said and "0,12" in said
+    # And nothing about a check that was not among the failures.
+    assert french["face_why_lit"] not in said
+
+
+def test_a_check_that_could_not_be_made_says_so_rather_than_giving_advice(
+    page_answers,
+):
+    """A guard that cannot see has to say so, in the same breath as its verdict.
+
+    "The eyes cannot be made out, take off dark glasses" is advice about a
+    photograph that was read. When the eye region could not be measured at
+    all, that sentence would be an invention: the page says the measure
+    could not be taken, and names which one.
+    """
+    french = _panel_words("fr")
+    said = page_answers["refusal"]
+    expected = french["faces_unmeasured"].replace("{what}", french["face_check_eyes"])
+    assert expected in said
+    assert french["face_why_eyes"] not in said
+    assert page_answers["reading_of_nothing"] == ""
+
+
+def test_a_photograph_nothing_could_be_checked_about_says_only_that(page_answers):
+    french = _panel_words("fr")
+    said = page_answers["refusal_with_no_models"]
+    assert french["face_why_no_models"] in said
+    assert said.count("\n") == 1  # the heading and the reason, nothing else
+
+
+def test_a_reading_against_a_band_says_both_ends(page_answers):
+    """A number against half a band is a number nobody can act on."""
+    said = page_answers["reading_of_a_band"]
+    assert "136,4" in said and "45" in said and "200" in said
 
 
 def test_one_word_missing_from_the_answer_is_shown_in_english(page_answers):

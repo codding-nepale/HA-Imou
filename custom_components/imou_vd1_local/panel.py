@@ -4,12 +4,29 @@ Clip names are paths relative to the camera's folder and double as the keys
 of the keep-marks. Every command that takes one resolves it against that
 folder first and refuses anything that does not stay inside it: this code
 deletes files.
+
+The face commands are the other half, and they carry biometric data: who is
+enrolled, their photographs and the vectors taken from them. All of them are
+an administrator's, listing included -- who lives here is as much a secret
+as their faces. A person and a photograph are named by ids generated in
+``people.py``; nothing a user typed is ever joined to a path, and every
+command that takes an id refuses anything that is not one. ``people.py``
+says where the faces live and why they never leave this machine.
+
+Nothing heavy is imported here. ``people`` and ``portrait`` pull in numpy and
+Pillow, and the page is a page: they are imported inside the handlers that
+need them, so an instance that never opens the faces tab never loads them.
 """
 
 from __future__ import annotations
 
+import asyncio
+import base64
+import binascii
+import logging
 import re
 from datetime import timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -27,11 +44,13 @@ from .push import SIGNAL_MOTION, _signal
 from .recorder import MAX_CLIP_SECONDS, async_recorder_for
 from .retention import clips
 
+_LOGGER = logging.getLogger(__name__)
+
 PANEL_URL_PATH = "imou_vd1_recordings"
 PANEL_MODULE_PATH = "/imou_vd1_local/panel.js"
 # Bumped by hand whenever panel.js changes, like prepare.js's version, so a
 # browser that cached the previous page fetches the new one.
-PANEL_VERSION = "5"
+PANEL_VERSION = "6"
 PANEL_REGISTERED = f"{DOMAIN}_panel"
 MOTION_DATA = f"{DOMAIN}_last_motion"
 SWEEP_EVERY = timedelta(hours=1)
@@ -39,6 +58,22 @@ SWEEP_EVERY = timedelta(hours=1)
 # <day>/<time>.mp4, exactly what the recorder writes. Anything else is not
 # one of our clips, whatever else it may be.
 _CLIP_NAME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}/[0-9]{2}-[0-9]{2}-[0-9]{2}\.mp4")
+
+# Where the people store and the models are kept for the instance.
+PEOPLE_DATA = f"{DOMAIN}_people_store"
+FACE_MODELS_DATA = f"{DOMAIN}_face_models"
+# The two models the gate needs. Liveness is not among them: a file is a
+# photograph by definition, and asking a single-frame model whether a
+# photograph is a photograph can only end one way. Standing at the door is
+# what makes that check mean anything, and the page says so.
+FACE_MODEL_NAMES = ("yunet", "sface")
+_BUNDLE_FILES = ("graph.json", "weights.npz")
+# What a photograph may be, in the characters it arrives as. Home Assistant's
+# websocket drops a message over four megabytes and closes the connection, so
+# the bound is set below that and said in words instead. The page shrinks a
+# picture before sending it, which is where an ordinary phone photograph
+# loses most of this.
+MAX_IMAGE_BASE64 = 3 * 1024 * 1024
 
 _BOOLEANS = (
     "enabled",
@@ -74,6 +109,11 @@ async def async_register_panel(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_clips_keep)
     websocket_api.async_register_command(hass, ws_clips_delete)
     websocket_api.async_register_command(hass, ws_status)
+    websocket_api.async_register_command(hass, ws_people)
+    websocket_api.async_register_command(hass, ws_people_add)
+    websocket_api.async_register_command(hass, ws_people_remove)
+    websocket_api.async_register_command(hass, ws_people_photo_add)
+    websocket_api.async_register_command(hass, ws_people_photo_remove)
     # The flag goes up before the first await and comes back down if any of
     # this fails. Up first, because a second entry setting up at the same
     # moment would otherwise register the panel twice and Home Assistant
@@ -410,3 +450,279 @@ async def ws_status(hass: HomeAssistant, connection, msg) -> None:
             "last_motion": hass.data.get(MOTION_DATA, {}).get(msg["entry_id"]),
         },
     )
+
+
+# -- the people, and the photographs behind them -------------------------------
+
+
+async def _people(hass: HomeAssistant):
+    """The instance's people store, loaded once.
+
+    People are global to the instance and not to a peephole: a household has
+    people, and the signal says which camera saw them.
+    """
+    from .people import PeopleStore
+
+    data = hass.data.setdefault(PEOPLE_DATA, {"lock": asyncio.Lock(), "store": None})
+    async with data["lock"]:
+        if data["store"] is None:
+            store = PeopleStore(hass)
+            await store.async_load()
+            data["store"] = store
+        return data["store"]
+
+
+async def _face_models(hass: HomeAssistant):
+    """The models the gate needs, or ``None`` and why there are none.
+
+    Opened for each enrolment and not kept: weights resident in Home
+    Assistant while nobody is enrolling is exactly what the design forbids,
+    and it also means two enrolments at once never share one model between
+    two threads. What that costs has not been measured, because nothing is
+    published under the model URLs yet to measure it with.
+    """
+    shelf = hass.data.get(FACE_MODELS_DATA)
+    if shelf is not None and "models" in shelf:
+        return shelf["models"], shelf.get("why")
+    return await hass.async_add_executor_job(
+        _open_models, Path(hass.config.path(DOMAIN, "models"))
+    )
+
+
+def _open_models(root: Path):
+    """Open the two bundles under ``root``. Synchronous and heavy."""
+    from .portrait import Models
+    from .vision.detect import Detector
+    from .vision.embed import Embedder
+    from .vision.engine import Engine
+    from .vision.wrapper import size as bundle_size
+
+    for name in FACE_MODEL_NAMES:
+        folder = root / name
+        if not all((folder / each).is_file() for each in _BUNDLE_FILES):
+            return None, "no_models"
+    try:
+        found = Engine.open(root / "yunet")
+        detector = Detector(found, bundle_size(found))
+        embedder = Embedder(Engine.open(root / "sface"))
+    # Engine.open wraps nothing: a damaged bundle raises whatever reading it
+    # raised. Whatever it was, the page is told the models cannot be used
+    # rather than shown a traceback.
+    except Exception:
+        _LOGGER.warning(
+            "the face models are installed but cannot be opened", exc_info=True
+        )
+        return None, "models_unreadable"
+    return Models(detector=detector, embedder=embedder), None
+
+
+def _listing(store) -> list[dict[str, Any]]:
+    """Everybody, each photograph carrying its own small picture.
+
+    The thumbnail travels as a data URL rather than from an address of its
+    own: a face served over HTTP is one more endpoint to get wrong, and
+    these are small. Synchronous -- it reads files -- so it is handed to an
+    executor.
+    """
+    people = store.people()
+    for person in people:
+        small = store.thumbnails(person["id"])
+        for photo in person["photos"]:
+            data = small.get(photo["id"])
+            photo["thumbnail"] = (
+                "data:image/jpeg;base64," + base64.b64encode(data).decode("ascii")
+                if data
+                else None
+            )
+    return people
+
+
+def _bad_id(connection, msg, *values: Any) -> bool:
+    """Refuse anything that is not one of our own ids, before it is used."""
+    from .people import is_id
+
+    if all(is_id(value) for value in values):
+        return False
+    connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, "not_an_id")
+    return True
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/people"})
+@websocket_api.async_response
+async def ws_people(hass: HomeAssistant, connection, msg) -> None:
+    from .people import MAX_NAME, MAX_PEOPLE, MAX_PHOTOS
+
+    store = await _people(hass)
+    models, why = await _face_models(hass)
+    people = await hass.async_add_executor_job(_listing, store)
+    connection.send_result(
+        msg["id"],
+        {
+            "people": people,
+            # Said before a photograph is offered, not only after one is
+            # refused: a gate that cannot check has to say so where the
+            # choosing happens.
+            "models": {"ready": models is not None, "why": why},
+            "limits": {
+                "people": MAX_PEOPLE,
+                "photos": MAX_PHOTOS,
+                "name": MAX_NAME,
+                "image": MAX_IMAGE_BASE64,
+            },
+        },
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/people/add", vol.Required("name"): str}
+)
+@websocket_api.async_response
+async def ws_people_add(hass: HomeAssistant, connection, msg) -> None:
+    store = await _people(hass)
+    try:
+        person = await store.async_add_person(msg["name"])
+    except ValueError as error:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_INVALID_FORMAT, str(error)
+        )
+        return
+    connection.send_result(msg["id"], person)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/people/remove",
+        vol.Required("person_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_people_remove(hass: HomeAssistant, connection, msg) -> None:
+    """Take the person, their photographs and their vectors. All of it."""
+    if _bad_id(connection, msg, msg["person_id"]):
+        return
+    store = await _people(hass)
+    if not await store.async_remove_person(msg["person_id"]):
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_FOUND, "no such person"
+        )
+        return
+    connection.send_result(msg["id"])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/people/photo/add",
+        vol.Required("person_id"): str,
+        vol.Required("image"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_people_photo_add(hass: HomeAssistant, connection, msg) -> None:
+    """Measure a photograph, and keep it only if it passed.
+
+    A refusal is an answer and not an error: the page has to show which of
+    the checks failed, and what each of them read, so that a better
+    photograph can be taken.
+    """
+    from .people import MAX_PHOTOS
+    from .portrait import judge
+
+    if _bad_id(connection, msg, msg["person_id"]):
+        return
+    image = msg["image"]
+    if len(image) > MAX_IMAGE_BASE64:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_INVALID_FORMAT, "image_too_big"
+        )
+        return
+    store = await _people(hass)
+    person = store.person(msg["person_id"])
+    if person is None:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_FOUND, "no such person"
+        )
+        return
+    if len(person["photos"]) >= MAX_PHOTOS:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_INVALID_FORMAT, "too_many_photos"
+        )
+        return
+    try:
+        data = base64.b64decode(image, validate=True)
+    except (binascii.Error, ValueError):
+        connection.send_error(
+            msg["id"], websocket_api.ERR_INVALID_FORMAT, "not_an_image"
+        )
+        return
+
+    models, why = await _face_models(hass)
+    known = store.vectors(msg["person_id"])
+    # Decoding and three models' worth of arithmetic: not on the event loop.
+    portrait = await hass.async_add_executor_job(
+        partial(judge, data, models, known)
+    )
+    verdict = portrait.verdict
+    # The gate knows it was handed no models; only this knows which kind of
+    # none -- not installed at all, or installed and unopenable. The page
+    # says different things about those, so the better answer wins.
+    reason = verdict.why
+    if reason == "no_models" and why:
+        reason = why
+    answer: dict[str, Any] = {
+        "accepted": verdict.accepted,
+        # `why` is the gate saying it could not check; `failed` is the gate
+        # saying it checked and found something wanting. They are different
+        # answers and the page says them differently.
+        "why": reason,
+        "failed": list(verdict.failed),
+        "unmeasured": list(verdict.unmeasured),
+        "measured": verdict.measured(),
+        "photo": None,
+    }
+    if not verdict.accepted:
+        connection.send_result(msg["id"], answer)
+        return
+    try:
+        answer["photo"] = await store.async_add_photo(
+            msg["person_id"],
+            portrait.image,
+            verdict.measured(),
+            portrait.embedding,
+        )
+    except KeyError:
+        # Removed while the photograph was being measured.
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_FOUND, "no such person"
+        )
+        return
+    except ValueError as error:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_INVALID_FORMAT, str(error)
+        )
+        return
+    connection.send_result(msg["id"], answer)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/people/photo/remove",
+        vol.Required("person_id"): str,
+        vol.Required("photo_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_people_photo_remove(hass: HomeAssistant, connection, msg) -> None:
+    if _bad_id(connection, msg, msg["person_id"], msg["photo_id"]):
+        return
+    store = await _people(hass)
+    if not await store.async_remove_photo(msg["person_id"], msg["photo_id"]):
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_FOUND, "no such photograph"
+        )
+        return
+    connection.send_result(msg["id"])

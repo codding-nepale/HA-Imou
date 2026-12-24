@@ -109,6 +109,9 @@
   // mdiCog
   const ICON_SETTINGS =
     "M12,15.5A3.5,3.5 0 0,1 8.5,12A3.5,3.5 0 0,1 12,8.5A3.5,3.5 0 0,1 15.5,12A3.5,3.5 0 0,1 12,15.5M19.43,12.97C19.47,12.65 19.5,12.33 19.5,12C19.5,11.67 19.47,11.34 19.43,11L21.54,9.37C21.73,9.22 21.78,8.95 21.66,8.73L19.66,5.27C19.54,5.05 19.27,4.96 19.05,5.05L16.56,6.05C16.04,5.66 15.5,5.32 14.87,5.07L14.5,2.42C14.46,2.18 14.25,2 14,2H10C9.75,2 9.54,2.18 9.5,2.42L9.13,5.07C8.5,5.32 7.96,5.66 7.44,6.05L4.95,5.05C4.73,4.96 4.46,5.05 4.34,5.27L2.34,8.73C2.21,8.95 2.27,9.22 2.46,9.37L4.57,11C4.53,11.34 4.5,11.67 4.5,12C4.5,12.33 4.53,12.65 4.57,12.97L2.46,14.63C2.27,14.78 2.21,15.05 2.34,15.27L4.34,18.73C4.46,18.95 4.73,19.03 4.95,18.95L7.44,17.94C7.96,18.34 8.5,18.68 9.13,18.93L9.5,21.58C9.54,21.82 9.75,22 10,22H14C14.25,22 14.46,21.82 14.5,21.58L14.87,18.93C15.5,18.67 16.04,18.34 16.56,17.94L19.05,18.95C19.27,19.03 19.54,18.95 19.66,18.73L21.66,15.27C21.78,15.05 21.73,14.78 21.54,14.63L19.43,12.97Z";
+  // mdiFaceRecognition
+  const ICON_FACES =
+    "M9,11.75A1.25,1.25 0 0,0 7.75,13A1.25,1.25 0 0,0 9,14.25A1.25,1.25 0 0,0 10.25,13A1.25,1.25 0 0,0 9,11.75M15,11.75A1.25,1.25 0 0,0 13.75,13A1.25,1.25 0 0,0 15,14.25A1.25,1.25 0 0,0 16.25,13A1.25,1.25 0 0,0 15,11.75M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M12,20A8,8 0 0,1 4,12C3.97,11.71 3.97,11.43 4,11.14C6.38,10.1 8.27,8.17 9.26,5.77C11.13,8.42 14.17,10 17.42,10C18.18,10 18.93,9.91 19.67,9.74C20.92,14 18.5,18.43 14.26,19.67C13.5,19.89 12.76,20 12,20M0,2A2,2 0 0,1 2,0H6V2H2V6H0V2M24,22A2,2 0 0,1 22,24H18V22H22V18H24V22M2,24A2,2 0 0,1 0,22V18H2V22H6V24H2M22,0A2,2 0 0,1 24,2V6H22V2H18V0H22Z";
   // mdiMenu -- only our own bar needs it; Home Assistant's frame brings its own.
   const ICON_MENU = "M3,6H21V8H3V6M3,11H21V13H3V11M3,16H21V18H3V16Z";
 
@@ -223,8 +226,74 @@
     "set_face_accept_undetermined_hint": "A person's sensor normally waits for a face judged alive. At night, in infrared, that judgement often cannot be made at all — switch this on if the refusals cost you more than the risk.",
     "set_face_debug": "Draw what it saw on the picture",
     "set_face_debug_hint": "A box around each face, with the verdict and the name when there is one. For working out why a face is missed or mistaken, which no figure in a log explains as well.",
-    "set_steady_light": "Lift the veil a corridor light leaves",
-    "set_steady_light_hint": "A landing light scatters inside the lens and lays a grey floor over the whole picture — on measured frames from one peephole nothing was darker than 113 of 255, and the walls, the floor and a visitor all vanished into it. This stretches what is left back over the scale, live. It cannot bring back a window already burnt to white, and it costs processor time: a third more for the assistant's encoder, over two thirds more for the live one, measured. Leave it off on a small machine."
+    "set_steady_light": "Lift the veil a strong light leaves",
+    "set_steady_light_hint": "A bright light in view — a ceiling lamp, a street light, daylight at the end of a corridor — scatters inside the lens and lays a grey floor over the whole picture: nothing in it is truly dark any more, and walls, floor and people dissolve into it. This stretches what is left back over the scale, live. It cannot bring back what is already burnt to white, and it costs processor time: a third more for the assistants' encoder, over two thirds more for the live one, measured. Leave it off on a small machine.",
+    "tab_faces": "Faces",
+    "faces_where": "Faces are kept on this machine, under Home Assistant's own configuration folder, and nothing about them is ever sent anywhere. Both the photograph and the measurements taken from it are kept: the photograph so that everybody can be enrolled again by themselves when the models change, and so that you can see what you are about to delete.",
+    "faces_models_ready": "The models are installed, so a photograph offered here is measured before it is kept.",
+    "faces_models_missing": "The recognition models are not installed on this machine yet, so a photograph cannot be checked — and an unchecked photograph is not kept.",
+    "faces_models_unreadable": "The recognition models are installed but cannot be opened, so a photograph cannot be checked — and an unchecked photograph is not kept.",
+    "faces_not_live": "A photograph chosen from a file is not checked for being a living person: a file is a picture, whoever took it. Only a face standing at the peephole can be, and that is what the liveness setting below judges.",
+    "faces_wanted": "Face the camera, head level, eyes uncovered, in even light, with nobody else in the picture.",
+    "faces_none": "Nobody is enrolled yet.",
+    "faces_add_person": "Add a person",
+    "faces_name": "Name",
+    "faces_add": "Add",
+    "faces_photos_one": "{count} photograph",
+    "faces_photos_other": "{count} photographs",
+    "faces_no_photos": "No photograph yet.",
+    "faces_add_photo": "Add a photograph",
+    "faces_checking": "Measuring the photograph…",
+    "faces_photo_kept": "The photograph was kept.",
+    "faces_photo_refused": "This photograph was not kept:",
+    "faces_unreadable_file": "This browser could not read that file as a picture.",
+    "faces_photo_missing": "Picture missing",
+    "faces_remove_photo": "Remove this photograph",
+    "faces_remove_person": "Remove this person",
+    "faces_remove": "Remove",
+    "faces_remove_photo_title": "Remove this photograph?",
+    "faces_remove_photo_text": "The photograph and what was measured from it will be deleted from this machine. This cannot be undone.",
+    "faces_remove_person_title": "Remove {name}?",
+    "faces_remove_person_text_one": "{name}, {count} photograph and what was measured from it will be deleted from this machine. This cannot be undone.",
+    "faces_remove_person_text_other": "{name}, {count} photographs and what was measured from them will be deleted from this machine. This cannot be undone.",
+    "faces_reading": "{what}: {value}, which has to be {bar}",
+    "faces_reading_band": "{what}: {value}, which has to be between {low} and {high}",
+    "faces_unmeasured": "{what} could not be measured on this photograph at all.",
+    "face_why_no_models": "The models are not installed, so nothing about this photograph could be checked. Nothing was kept.",
+    "face_why_models_unreadable": "The models are installed but cannot be opened, so nothing about this photograph could be checked. Nothing was kept.",
+    "face_why_engine_failed": "The models could not be run on this photograph, so nothing about it could be checked. Nothing was kept.",
+    "face_why_not_an_image": "That file is not a picture.",
+    "face_why_too_large": "That picture is too big to open safely.",
+    "face_why_too_small": "That picture is too small to hold a face.",
+    "face_why_image_too_big": "That picture is too heavy to send. Choose a smaller one.",
+    "face_why_not_an_id": "The page asked about somebody it no longer knows. Reload it.",
+    "face_why_name_blank": "A person needs a name.",
+    "face_why_name_too_long": "That name is too long.",
+    "face_why_name_unprintable": "That name carries characters that cannot be shown.",
+    "face_why_too_many_people": "As many people are enrolled as this keeps.",
+    "face_why_too_many_photos": "There are as many photographs of this person as this keeps.",
+    "face_why_one_face": "There has to be exactly one face in the photograph — not none, and nobody standing behind.",
+    "face_check_one_face": "How many faces there are",
+    "face_why_in_frame": "The face runs off the edge of the photograph. Frame the whole head.",
+    "face_check_in_frame": "Whether the whole face is in the picture",
+    "face_why_size": "The face is too small to read. Come closer, or use a photograph taken closer.",
+    "face_check_size": "How wide the face is",
+    "face_why_turn": "The head is turned too far to one side. Face the camera.",
+    "face_check_turn": "How far the head is turned",
+    "face_why_tilt": "The head is leaning too far. Hold it level.",
+    "face_check_tilt": "How far the head leans",
+    "face_why_sharp": "The face is blurred. Hold still, and choose a photograph in focus.",
+    "face_check_sharp": "How sharp the face is",
+    "face_why_lit": "The face is too dark or too bright. Light it better and try again.",
+    "face_check_lit": "How light the face is",
+    "face_why_even": "The face is lit from one side only. Put some light on the other side.",
+    "face_check_even": "How evenly the light falls",
+    "face_why_eyes": "The eyes cannot be made out. Take off dark glasses, and anything shadowing them.",
+    "face_check_eyes": "How much can be seen of the eyes",
+    "face_why_mouth": "The mouth cannot be made out. Take off a mask or a scarf.",
+    "face_check_mouth": "How much can be seen of the mouth",
+    "face_why_agrees": "This does not look like the person already enrolled under that name. Add it to the right person, or take it again.",
+    "face_check_agrees": "How much it resembles the same person"
   };
 
   // The one message the page sends for its words, written whole so that the
@@ -587,10 +656,36 @@
 
   /* -- the settings tab ---------------------------------------------------- */
 
+  // Which tab offers which setting. The five that are about faces live on
+  // the Faces tab, beside the people they are about, rather than in the
+  // middle of a long list about recording; the rest stay here. A setting
+  // named in neither list is a setting nobody can reach.
+  const GENERAL_SETTINGS = [
+    "enabled",
+    "trigger_entity",
+    "trigger_to",
+    "skip_entity",
+    "skip_when",
+    "clip_seconds",
+    "continuous",
+    "segment_seconds",
+    "hold_ready",
+    "keep_days",
+    "keep_gigabytes",
+    "steady_light",
+  ];
+  const FACE_SETTINGS = [
+    "face_enabled",
+    "face_certain",
+    "face_doubt",
+    "face_accept_undetermined",
+    "face_debug",
+  ];
+
   // One form, built the way Home Assistant builds its own: a selector per
   // setting, so the entity fields are its entity picker and the states are
   // the states that entity really has.
-  function settingsSchema(panel) {
+  function settingsSchema(panel, names) {
     const { t } = panel;
     // Both ends of what the integration takes, handed to the field itself:
     // the bound is then part of the control the user is looking at, instead
@@ -608,25 +703,26 @@
         },
       },
     });
-    return [
-      { name: "enabled", selector: { boolean: {} } },
-      { name: "trigger_entity", selector: { entity: {} } },
-      { name: "trigger_to", selector: { state: {} }, context: { filter_entity: "trigger_entity" } },
-      { name: "skip_entity", selector: { entity: {} } },
-      { name: "skip_when", selector: { state: {} }, context: { filter_entity: "skip_entity" } },
-      number("clip_seconds", t("unit_seconds")),
-      { name: "continuous", selector: { boolean: {} } },
-      number("segment_seconds", t("unit_seconds")),
-      { name: "hold_ready", selector: { boolean: {} } },
-      number("keep_days", t("unit_days")),
-      number("keep_gigabytes", t("unit_gigabytes")),
-      { name: "face_enabled", selector: { boolean: {} } },
-      number("face_certain", t("unit_percent")),
-      number("face_doubt", t("unit_percent")),
-      { name: "face_accept_undetermined", selector: { boolean: {} } },
-      { name: "face_debug", selector: { boolean: {} } },
-      { name: "steady_light", selector: { boolean: {} } },
-    ];
+    const fields = {
+      enabled: { name: "enabled", selector: { boolean: {} } },
+      trigger_entity: { name: "trigger_entity", selector: { entity: {} } },
+      trigger_to: { name: "trigger_to", selector: { state: {} }, context: { filter_entity: "trigger_entity" } },
+      skip_entity: { name: "skip_entity", selector: { entity: {} } },
+      skip_when: { name: "skip_when", selector: { state: {} }, context: { filter_entity: "skip_entity" } },
+      clip_seconds: number("clip_seconds", t("unit_seconds")),
+      continuous: { name: "continuous", selector: { boolean: {} } },
+      segment_seconds: number("segment_seconds", t("unit_seconds")),
+      hold_ready: { name: "hold_ready", selector: { boolean: {} } },
+      keep_days: number("keep_days", t("unit_days")),
+      keep_gigabytes: number("keep_gigabytes", t("unit_gigabytes")),
+      steady_light: { name: "steady_light", selector: { boolean: {} } },
+      face_enabled: { name: "face_enabled", selector: { boolean: {} } },
+      face_certain: number("face_certain", t("unit_percent")),
+      face_doubt: number("face_doubt", t("unit_percent")),
+      face_accept_undetermined: { name: "face_accept_undetermined", selector: { boolean: {} } },
+      face_debug: { name: "face_debug", selector: { boolean: {} } },
+    };
+    return names.map((name) => fields[name]);
   }
 
   // What each setting costs the battery, said next to the setting itself.
@@ -659,8 +755,44 @@
     return text === key ? "" : text;
   }
 
-  async function saveSettings(panel, el) {
-    const r = el._refs;
+  // The form itself, which two tabs now build: the same control per setting
+  // and the same rules about what a poll may do to it. `getRefs` is a
+  // function because the element holding them is made after the form is.
+  function buildForm(panel, names, getRefs) {
+    const { h } = panel;
+    const form = h("ha-form", { className: "form" });
+    form.schema = settingsSchema(panel, names);
+    // Something to read from before the settings are in: ha-form reads its
+    // data for every field it draws.
+    form.data = {};
+    form.computeLabel = (schema) => panel.t(`set_${schema.name}`);
+    form.computeHelper = (schema) => hintFor(panel, schema.name);
+    form.addEventListener("value-changed", (ev) => {
+      ev.stopPropagation();
+      const refs = getRefs();
+      refs.draft = ev.detail.value;
+      refs.dirty = true;
+      refs.message = null;
+      panel.redraw();
+    });
+    return form;
+  }
+
+  function formRefs(form, save, alert, names) {
+    return {
+      form,
+      save,
+      alert,
+      names,
+      draft: {},
+      settings: undefined, // never equal to "no settings yet", which is null
+      dirty: false,
+      busy: false,
+      message: null,
+    };
+  }
+
+  async function saveSettings(panel, r) {
     const { t } = panel;
     // Nothing was ever read, so nothing can be compared, so nothing can be
     // sent: Save stays out of reach until the settings are in, and this is
@@ -668,7 +800,10 @@
     if (!panel.settings) return;
     const settings = panel.settings;
     const changes = {};
-    for (const key of Object.keys(settings)) {
+    // Only the settings this form carries. The other tab's are in the draft
+    // too -- it is a copy of the whole dict -- but they are not on this form
+    // and were never offered to anybody here.
+    for (const key of r.names) {
       // A field the user emptied comes back as nothing at all, or as an empty
       // string; the integration knows "nothing" as null.
       const chosen = r.draft[key];
@@ -694,6 +829,37 @@
     panel.redraw();
   }
 
+  // What every tab with a form does on each redraw.
+  function updateForm(panel, r) {
+    const { t } = panel;
+    r.form.hass = panel.hass;
+    // While the form is being edited it keeps what is in it: a poll must
+    // not type over the user.
+    if (!r.dirty && r.settings !== panel.settings) {
+      r.settings = panel.settings;
+      r.draft = { ...(panel.settings || {}) };
+      r.form.data = r.draft;
+    }
+
+    r.save.textContent = t("save");
+    // With no settings read there is nothing to compare a change against,
+    // so there is nothing Save could send: it stays off rather than doing
+    // nothing quietly.
+    r.save.disabled = !r.dirty || r.busy || !panel.settings;
+
+    // What a save said, or -- when the page could not read the settings at
+    // all -- why the form is empty. Without this the tab shows a blank form
+    // and not one word about the connection that failed under it.
+    const message =
+      r.message ||
+      (panel.problem ? { type: "error", text: t("error", { message: panel.problem }) } : null);
+    r.alert.hidden = !message;
+    if (message) {
+      r.alert.alertType = message.type;
+      r.alert.textContent = message.text;
+    }
+  }
+
   const settingsTab = {
     id: "settings",
     labelKey: "tab_settings",
@@ -709,24 +875,9 @@
         return el;
       }
 
-      const form = h("ha-form", { className: "form" });
-      form.schema = settingsSchema(panel);
-      // Something to read from before the settings are in: ha-form reads its
-      // data for every field it draws.
-      form.data = {};
-      form.computeLabel = (schema) => panel.t(`set_${schema.name}`);
-      form.computeHelper = (schema) => hintFor(panel, schema.name);
-      form.addEventListener("value-changed", (ev) => {
-        ev.stopPropagation();
-        const refs = el._refs;
-        refs.draft = ev.detail.value;
-        refs.dirty = true;
-        refs.message = null;
-        panel.redraw();
-      });
-
+      const form = buildForm(panel, GENERAL_SETTINGS, () => el._refs);
       const save = h("ha-button");
-      save.addEventListener("click", () => saveSettings(panel, el));
+      save.addEventListener("click", () => saveSettings(panel, el._refs));
       const alert = h("ha-alert", { hidden: true });
       const motion = h("div", { className: "sub" });
 
@@ -738,17 +889,7 @@
         alert,
         motion,
       );
-      el._refs = {
-        form,
-        save,
-        alert,
-        motion,
-        draft: {},
-        settings: undefined, // never equal to "no settings yet", which is null
-        dirty: false,
-        busy: false,
-        message: null,
-      };
+      el._refs = { ...formRefs(form, save, alert, GENERAL_SETTINGS), motion };
       return el;
     },
 
@@ -756,33 +897,7 @@
       const r = el._refs;
       if (!r) return; // ha-form was never loaded; the page says so instead
       const { t } = panel;
-
-      r.form.hass = panel.hass;
-      // While the form is being edited it keeps what is in it: a poll must
-      // not type over the user.
-      if (!r.dirty && r.settings !== panel.settings) {
-        r.settings = panel.settings;
-        r.draft = { ...(panel.settings || {}) };
-        r.form.data = r.draft;
-      }
-
-      r.save.textContent = t("save");
-      // With no settings read there is nothing to compare a change against,
-      // so there is nothing Save could send: it stays off rather than doing
-      // nothing quietly.
-      r.save.disabled = !r.dirty || r.busy || !panel.settings;
-
-      // What a save said, or -- when the page could not read the settings at
-      // all -- why the form is empty. Without this the tab shows a blank form
-      // and not one word about the connection that failed under it.
-      const message =
-        r.message ||
-        (panel.problem ? { type: "error", text: t("error", { message: panel.problem }) } : null);
-      r.alert.hidden = !message;
-      if (message) {
-        r.alert.alertType = message.type;
-        r.alert.textContent = message.text;
-      }
+      updateForm(panel, r);
 
       r.motion.hidden = !panel.status;
       if (panel.status) {
@@ -793,8 +908,469 @@
     },
   };
 
+  /* -- the faces tab -------------------------------------------------------
+   *
+   * The people this household knows by face, and the five settings about
+   * recognising them. The faces themselves are kept on the machine Home
+   * Assistant runs on and nowhere else; `people.py` says exactly where, and
+   * the tab says so too, because somebody handing over a photograph of
+   * their family is owed that in writing.
+   *
+   * Nothing here builds markup from anything a person typed: a name is set
+   * with textContent, a thumbnail is a data URL this integration encoded
+   * itself, and every id in a message is one the integration generated.
+   */
+
+  // Shrunk before it is sent. A photograph off a phone is several megabytes
+  // and Home Assistant's websocket drops a message over four; redrawing it
+  // through a canvas also means what leaves is pixels, not the file -- so
+  // where it was taken, and on what, stays on the phone. The long side
+  // mirrors MAX_SIDE in portrait.py, which shrinks to the same bound before
+  // measuring: sending more would only be thrown away.
+  const SEND_LONG_SIDE = 1600;
+  const SEND_QUALITY = 0.92;
+  const THUMBNAIL = "data:image/jpeg;base64,";
+  // What the models answer when they cannot be had, and the sentence for it.
+  const MODEL_WORDS = {
+    no_models: "faces_models_missing",
+    models_unreadable: "faces_models_unreadable",
+  };
+
+  function readPicture(file) {
+    if (typeof createImageBitmap === "function") return createImageBitmap(file);
+    // Older browsers, and anything that refuses a bitmap: an ordinary image
+    // element reads the same file.
+    return new Promise((resolve, reject) => {
+      const address = URL.createObjectURL(file);
+      const picture = new Image();
+      picture.onload = () => {
+        URL.revokeObjectURL(address);
+        resolve(picture);
+      };
+      picture.onerror = () => {
+        URL.revokeObjectURL(address);
+        reject(new Error("not a picture"));
+      };
+      picture.src = address;
+    });
+  }
+
+  async function asBase64Jpeg(file) {
+    const picture = await readPicture(file);
+    const width = picture.naturalWidth || picture.width;
+    const height = picture.naturalHeight || picture.height;
+    if (!width || !height) throw new Error("not a picture");
+    const fit = Math.min(1, SEND_LONG_SIDE / Math.max(width, height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(width * fit));
+    canvas.height = Math.max(1, Math.round(height * fit));
+    const paper = canvas.getContext("2d");
+    if (!paper) throw new Error("no canvas");
+    paper.drawImage(picture, 0, 0, canvas.width, canvas.height);
+    if (picture.close) picture.close();
+    const blob = await new Promise((resolve, reject) => {
+      canvas.toBlob(
+        (made) => (made ? resolve(made) : reject(new Error("no picture"))),
+        "image/jpeg",
+        SEND_QUALITY,
+      );
+    });
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    // In pieces: one call with a megabyte of arguments overflows the stack.
+    let binary = "";
+    for (let at = 0; at < bytes.length; at += 0x8000) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(at, at + 0x8000));
+    }
+    return btoa(binary);
+  }
+
+  // What one reading says, in words, with the number behind it. A bar is
+  // either a floor or a band, and the band has to say both ends or the
+  // number means nothing.
+  function readingOf(panel, name, reading) {
+    const { t } = panel;
+    const what = panel.t(`face_check_${name}`);
+    if (!reading || what === `face_check_${name}`) return "";
+    if (reading.value === null || reading.value === undefined) return "";
+    const value = panel.num(reading.value, 2);
+    if (Array.isArray(reading.bar)) {
+      return t("faces_reading_band", {
+        what,
+        value,
+        low: panel.num(reading.bar[0], 2),
+        high: panel.num(reading.bar[1], 2),
+      });
+    }
+    return t("faces_reading", { what, value, bar: panel.num(reading.bar, 2) });
+  }
+
+  // Why a photograph was not kept, check by check. A check that could not be
+  // measured at all says so, in place of the advice it cannot honestly give:
+  // "the face is blurred" and "sharpness could not be measured" are
+  // different answers, and only one of them is about the photograph.
+  function refusal(panel, result) {
+    const { t } = panel;
+    const lines = [t("faces_photo_refused")];
+    if (result && result.why) lines.push(panel.wordFor("face_why_", result.why));
+    const measured = (result && result.measured) || {};
+    for (const name of (result && result.failed) || []) {
+      const reading = measured[name];
+      const what = panel.t(`face_check_${name}`);
+      const unmeasured = !reading || reading.value === null || reading.value === undefined;
+      if (unmeasured && what !== `face_check_${name}`) {
+        lines.push(t("faces_unmeasured", { what }));
+        continue;
+      }
+      lines.push(panel.wordFor("face_why_", name));
+      const said = readingOf(panel, name, reading);
+      if (said) lines.push(said);
+    }
+    return lines.join("\n");
+  }
+
+  async function addPerson(panel, refs) {
+    const { t } = panel;
+    const name = (refs.field.value || "").trim();
+    if (!name) {
+      refs.message = { type: "error", text: t("face_why_name_blank") };
+      panel.redraw();
+      return;
+    }
+    refs.busy = true;
+    refs.message = null;
+    panel.redraw();
+    const answer = await panel.peopleAction("add", { name });
+    refs.busy = false;
+    if (answer.problem) {
+      refs.message = { type: "error", text: panel.wordFor("face_why_", answer.problem) };
+    } else {
+      refs.field.value = "";
+    }
+    await panel.refreshPeople(true);
+    panel.redraw();
+  }
+
+  async function removePerson(panel, person, refs) {
+    const { t } = panel;
+    const count = person.photos.length;
+    const sure = await panel.confirm({
+      title: t("faces_remove_person_title", { name: person.name }),
+      text: panel.plural("faces_remove_person_text", count, {
+        name: person.name,
+        count: panel.num(count, 0),
+      }),
+      confirmText: t("faces_remove"),
+      dismissText: t("cancel"),
+    });
+    if (!sure) return;
+    const answer = await panel.peopleAction("remove", { person_id: person.id });
+    refs.message = answer.problem
+      ? { type: "error", text: panel.wordFor("face_why_", answer.problem) }
+      : null;
+    await panel.refreshPeople(true);
+    panel.redraw();
+  }
+
+  async function removePhoto(panel, person, photo, refs) {
+    const { t } = panel;
+    const sure = await panel.confirm({
+      title: t("faces_remove_photo_title"),
+      text: t("faces_remove_photo_text"),
+      confirmText: t("faces_remove"),
+      dismissText: t("cancel"),
+    });
+    if (!sure) return;
+    const answer = await panel.peopleAction("photo/remove", {
+      person_id: person.id,
+      photo_id: photo.id,
+    });
+    refs.message = answer.problem
+      ? { type: "error", text: panel.wordFor("face_why_", answer.problem) }
+      : null;
+    await panel.refreshPeople(true);
+    panel.redraw();
+  }
+
+  async function offerPhoto(panel, person, file, refs) {
+    const { t } = panel;
+    if (!file || refs.busy) return;
+    refs.busy = true;
+    refs.message = { type: "info", text: t("faces_checking") };
+    panel.redraw();
+    let image = null;
+    try {
+      image = await asBase64Jpeg(file);
+    } catch (err) {
+      refs.busy = false;
+      refs.message = { type: "error", text: t("faces_unreadable_file") };
+      panel.redraw();
+      return;
+    }
+    // The integration's own bound, said here rather than discovered by
+    // having the connection closed under the message.
+    const bound = panel.limits && panel.limits.image;
+    if (bound && image.length > bound) {
+      refs.busy = false;
+      refs.message = { type: "error", text: t("face_why_image_too_big") };
+      panel.redraw();
+      return;
+    }
+    const answer = await panel.peopleAction("photo/add", {
+      person_id: person.id,
+      image,
+    });
+    refs.busy = false;
+    if (answer.problem) {
+      refs.message = { type: "error", text: panel.wordFor("face_why_", answer.problem) };
+    } else if (answer.result && answer.result.accepted) {
+      refs.message = { type: "success", text: t("faces_photo_kept") };
+    } else {
+      refs.message = { type: "error", text: refusal(panel, answer.result) };
+    }
+    await panel.refreshPeople(true);
+    panel.redraw();
+  }
+
+  function photoTile(panel, person, photo, refs) {
+    const { h, t } = panel;
+    const tile = h("div", { className: "face-tile" });
+    const address = photo.thumbnail;
+    // Only ever a picture this integration encoded itself, and checked as
+    // one here as well: nothing else is put into a src.
+    if (typeof address === "string" && address.startsWith(THUMBNAIL)) {
+      const picture = h("img", {
+        className: "face-thumb",
+        src: address,
+        alt: "",
+        loading: "lazy",
+        draggable: false,
+      });
+      tile.append(picture);
+    } else {
+      const gone = h("div", { className: "face-thumb face-gone" });
+      gone.textContent = t("faces_photo_missing");
+      tile.append(gone);
+    }
+    tile.append(
+      actionButton(panel, {
+        icon: "mdi:delete",
+        label: t("faces_remove_photo"),
+        className: "face-remove",
+        disabled: refs.busy,
+        onClick: () => removePhoto(panel, person, photo, refs),
+      }),
+    );
+    return tile;
+  }
+
+  function personRow(panel, person, refs) {
+    const { h, t } = panel;
+    const name = h("div", { className: "person-name" });
+    // The name as text, never as markup: it is whatever somebody typed.
+    name.textContent = person.name;
+    const count = h("div", { className: "sub" });
+    count.textContent = person.photos.length
+      ? panel.plural("faces_photos", person.photos.length, {
+          count: panel.num(person.photos.length, 0),
+        })
+      : t("faces_no_photos");
+
+    const strip = h("div", { className: "faces-strip" });
+    for (const photo of person.photos) {
+      strip.append(photoTile(panel, person, photo, refs));
+    }
+
+    const picker = h("input", {
+      type: "file",
+      accept: "image/jpeg,image/png,image/webp",
+      className: "file",
+    });
+    picker.addEventListener("change", () => {
+      const file = picker.files && picker.files[0];
+      // Cleared, so that choosing the same file again is still a change.
+      picker.value = "";
+      offerPhoto(panel, person, file, refs);
+    });
+    const add = h("ha-button");
+    add.setAttribute("appearance", "outlined");
+    add.textContent = t("faces_add_photo");
+    add.disabled = !!refs.busy;
+    add.addEventListener("click", () => {
+      if (!add.disabled) picker.click();
+    });
+
+    return h(
+      "div",
+      { className: "person" },
+      h(
+        "div",
+        { className: "person-head" },
+        h("div", { className: "person-text" }, name, count),
+        actionButton(panel, {
+          icon: "mdi:delete",
+          label: t("faces_remove_person"),
+          disabled: refs.busy,
+          onClick: () => removePerson(panel, person, refs),
+        }),
+      ),
+      strip,
+      h("div", { className: "person-actions" }, add, picker),
+    );
+  }
+
+  const facesTab = {
+    id: "faces",
+    labelKey: "tab_faces",
+    icon: ICON_FACES,
+    needs: ["ha-form", "ha-icon-button", "ha-icon"],
+    admin: true,
+
+    render(panel) {
+      const { h, t } = panel;
+      const where = h("div", { className: "hint" });
+      where.textContent = t("faces_where");
+      const models = h("ha-alert", { hidden: true });
+      const live = h("div", { className: "hint" });
+      live.textContent = t("faces_not_live");
+      const wanted = h("div", { className: "hint" });
+      wanted.textContent = t("faces_wanted");
+      const alert = h("ha-alert", { hidden: true });
+      const list = h("div", { className: "people" });
+
+      // Home Assistant's own text field where it is loaded, a plain one
+      // where it is not -- nothing on the way to this page fetches it. The
+      // length is the integration's own bound on a name, so that it is the
+      // field that stops at it rather than the save.
+      const plainField = panel.missing("ha-textfield");
+      const field = plainField
+        ? h("input", { className: "name-plain", type: "text", maxLength: 64 })
+        : h("ha-textfield", { className: "name" });
+      if (plainField) field.placeholder = t("faces_name");
+      else field.label = t("faces_name");
+      // Named for a screen reader either way: a placeholder is not a label.
+      field.setAttribute("aria-label", t("faces_name"));
+      const add = h("ha-button");
+      add.textContent = t("faces_add");
+
+      const el = h("div", { className: "tab faces" });
+      const refs = {
+        models,
+        alert,
+        list,
+        field,
+        add,
+        settings: null,
+        listKey: null,
+        message: null,
+        busy: false,
+      };
+      el._refs = refs;
+      add.addEventListener("click", () => addPerson(panel, refs));
+
+      el.append(
+        h(
+          "ha-card",
+          {},
+          h(
+            "div",
+            { className: "card-content" },
+            where,
+            models,
+            live,
+            wanted,
+            alert,
+            list,
+            h("div", { className: "add-person" }, field, add),
+          ),
+        ),
+      );
+
+      // The five settings, on the tab they are about rather than in the
+      // middle of a list about recording.
+      if (panel.missing("ha-form")) {
+        el.append(panel.unavailable("ha-form"));
+      } else {
+        const form = buildForm(panel, FACE_SETTINGS, () => el._refs.settings);
+        const save = h("ha-button");
+        const formAlert = h("ha-alert", { hidden: true });
+        save.addEventListener("click", () => saveSettings(panel, el._refs.settings));
+        refs.settings = formRefs(form, save, formAlert, FACE_SETTINGS);
+        el.append(
+          h("ha-card", {}, h("div", { className: "card-content" }, form)),
+          h("div", { className: "actions" }, save),
+          formAlert,
+        );
+      }
+
+      panel.refreshPeople(true);
+      return el;
+    },
+
+    update(el, panel) {
+      const r = el._refs;
+      const { t } = panel;
+      if (r.settings) updateForm(panel, r.settings);
+
+      // Whether the gate can guard at all, said where a photograph is
+      // chosen and not only after one has been refused.
+      const state = panel.models;
+      r.models.hidden = !state;
+      if (state) {
+        r.models.alertType = state.ready ? "info" : "warning";
+        const key = MODEL_WORDS[state.why];
+        r.models.textContent = state.ready
+          ? t("faces_models_ready")
+          : key
+            ? t(key)
+            : String(state.why || "");
+      }
+
+      r.add.disabled = !!r.busy;
+      const message =
+        r.message ||
+        (panel.peopleProblem
+          ? { type: "error", text: t("error", { message: panel.peopleProblem }) }
+          : null);
+      r.alert.hidden = !message;
+      if (message) {
+        r.alert.alertType = message.type;
+        r.alert.textContent = message.text;
+      }
+
+      const people = panel.people;
+      if (!people) {
+        if (r.listKey !== "loading") {
+          r.listKey = "loading";
+          const note = panel.h("div", { className: "sub" });
+          note.textContent = t("loading");
+          r.list.replaceChildren(note);
+        }
+        return;
+      }
+      // Rebuilt only when it would come out different, so that a redraw for
+      // a message does not snatch a button out from under a finger.
+      const key = JSON.stringify([
+        r.busy,
+        people.map((person) => [
+          person.id,
+          person.name,
+          person.photos.map((photo) => [photo.id, !!photo.thumbnail]),
+        ]),
+      ]);
+      if (r.listKey === key) return;
+      r.listKey = key;
+      if (!people.length) {
+        const note = panel.h("div", { className: "sub" });
+        note.textContent = t("faces_none");
+        r.list.replaceChildren(note);
+        return;
+      }
+      r.list.replaceChildren(...people.map((person) => personRow(panel, person, r)));
+    },
+  };
+
   // The extension point: one entry per tab, in the order of the bar.
-  const TABS = [liveTab, recordingsTab, settingsTab];
+  const TABS = [liveTab, recordingsTab, facesTab, settingsTab];
 
   /* -- making Home Assistant load an element ------------------------------- */
 
@@ -934,6 +1510,42 @@
       background: var(--secondary-background-color);
       border-radius: var(--ha-card-border-radius, 12px); }
     .form { display: block; }
+
+    /* The faces tab. A refusal is several lines -- one per check that
+       failed, with what it read -- so the alert there keeps its newlines. */
+    .faces ha-alert { white-space: pre-line; }
+    .people { display: flex; flex-direction: column; }
+    .person { display: flex; flex-direction: column; gap: 8px;
+      padding: 12px 0; border-top: 1px solid var(--divider-color); }
+    .person:first-child { border-top: none; }
+    .person-head { display: flex; align-items: center; gap: 8px; }
+    .person-text { flex: 1 1 auto; min-width: 0; }
+    .person-name { color: var(--primary-text-color);
+      font-weight: var(--ha-font-weight-medium, 500);
+      overflow-wrap: anywhere; }
+    .person-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .faces-strip { display: flex; flex-wrap: wrap; gap: 8px; }
+    .faces-strip:empty { display: none; }
+    .face-tile { position: relative; }
+    .face-thumb { display: block; width: 96px; height: 96px;
+      object-fit: cover; border-radius: var(--ha-card-border-radius, 12px);
+      background: var(--secondary-background-color); }
+    .face-gone { display: flex; align-items: center; justify-content: center;
+      text-align: center; padding: 4px; box-sizing: border-box;
+      color: var(--secondary-text-color);
+      font-size: var(--ha-font-size-s, 0.75rem); }
+    .face-remove { position: absolute; top: 0; right: 0;
+      color: var(--text-primary-color);
+      background: rgba(0, 0, 0, 0.45); border-radius: 50%; }
+    .add-person { display: flex; flex-wrap: wrap; align-items: center;
+      gap: 8px; padding-top: 12px; }
+    .name { flex: 1 1 12em; }
+    .name-plain { flex: 1 1 12em; font: inherit; padding: 8px;
+      color: var(--primary-text-color);
+      background: var(--card-background-color);
+      border: 1px solid var(--divider-color);
+      border-radius: var(--ha-card-border-radius, 12px); }
+    .file { display: none; }
   `;
 
   /* -- the element --------------------------------------------------------- */
@@ -955,6 +1567,15 @@
       this.problem = null;
       this.clips = null;
       this.clipsProblem = null;
+      // The household's enrolled people, whether the models that check a
+      // photograph are installed, and the bounds the integration keeps.
+      // People belong to the instance and not to a camera, so none of this
+      // is thrown away when another peephole is chosen.
+      this.people = null;
+      this.peopleProblem = null;
+      this.models = null;
+      this.limits = null;
+      this._peopleTicket = 0;
       // What a clip's file said about its own length, and the signed paths
       // its playback and its download are fetched with.
       this.durations = new Map();
@@ -1410,6 +2031,56 @@
     noteProblem(err) {
       this.clipsProblem = (err && err.message) || String(err);
       this._draw();
+    }
+
+    // The people, their photographs and whether the models are installed.
+    // Never polled: nothing but this page changes any of it, and every
+    // thumbnail travels with the answer -- asking again every few seconds
+    // would send the household's faces over and over for news that cannot
+    // have happened. It is asked for when the tab opens and after every
+    // change made on it.
+    async refreshPeople(force) {
+      if (!this._hass || this._gone) return;
+      if (!force && this.people) return;
+      const ticket = ++this._peopleTicket;
+      try {
+        const answer = await this._hass.callWS({ type: `${DOMAIN}/people` });
+        if (ticket !== this._peopleTicket || this._gone) return;
+        this.people = (answer && answer.people) || [];
+        this.models = (answer && answer.models) || null;
+        this.limits = (answer && answer.limits) || null;
+        this.peopleProblem = null;
+      } catch (err) {
+        if (ticket !== this._peopleTicket || this._gone) return;
+        this.peopleProblem = (err && err.message) || String(err);
+      }
+      this._draw();
+    }
+
+    // One call, and what it refused if it refused. The message is a code
+    // the page has wording for, so it is never swallowed and never shown
+    // raw when there is a sentence for it.
+    async peopleAction(action, payload) {
+      if (!this._hass) return { result: null, problem: null };
+      try {
+        const result = await this._hass.callWS({
+          type: `${DOMAIN}/people/${action}`,
+          ...payload,
+        });
+        return { result, problem: null };
+      } catch (err) {
+        return { result: null, problem: (err && err.message) || String(err) };
+      }
+    }
+
+    // A code from the integration, in the user's language. A code nobody
+    // has wording for is shown as it came rather than as its own key: the
+    // owner can at least read it to somebody.
+    wordFor(prefix, code) {
+      if (!code) return "";
+      const key = `${prefix}${code}`;
+      const text = this.t(key);
+      return text === key ? String(code) : text;
     }
 
     // Home Assistant's own question box, which loads itself when asked; the
@@ -1948,6 +2619,9 @@
   }
 
   ImouVd1Panel.TABS = TABS;
+  // The one part of the faces tab that is pure words rather than drawing,
+  // put where a test can reach it without a browser.
+  ImouVd1Panel.FACES = { refusal, readingOf };
 
   if (!customElements.get("imou-vd1-panel")) {
     customElements.define("imou-vd1-panel", ImouVd1Panel);
