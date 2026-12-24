@@ -14,9 +14,10 @@ model to the next, so loading checks none of them: the mapping is handed on
 as it was written.
 
 One key is required of every bundle all the same. ``meta["opset"]`` is the
-ONNX opset the model was exported with, an int of at least 13, without which
-the graph is refused when it is run: before 13 some operators read the same
-attributes differently.
+ONNX opset whose meaning the nodes follow, an int of at least 13, without
+which the graph is refused when it is run: before 13 some operators read the
+same attributes differently. A model exported at an older one has its nodes
+rewritten by the conversion tool.
 
 In a node's ``inputs``, ``null`` stands for an optional input the model left
 out, and holds its place so that those after it keep theirs. One in the slot

@@ -385,24 +385,80 @@ class ModelSource:
     optional: dict[str, BundleFile] = field(default_factory=dict)
 
 
-# NOT YET RECORDED. The bundles are made by the conversion tool, which does not
-# exist yet: it is what fills in each file's digest and size, and nothing has
-# been published under the URLs below. A blank is never downloaded: a required
-# file left blank stops the fetch, an optional one is passed over. Do not
-# type a value in by hand -- take it from the file the tool wrote.
+# What the conversion tool wrote (tools/README.md): take these from its
+# output, never type one in. A file with nothing recorded is never
+# downloaded: a required one stops the fetch, an optional one is passed over.
+# Nothing has been published under the URLs below yet.
 _UNRECORDED = BundleFile(sha256="", size=0)
+
+_RECORDED: dict[str, dict[str, BundleFile]] = {
+    # The detector. Only its original file is recorded: its graph holds a
+    # Resize, which the engine cannot run yet, so there is no bundle of it.
+    "yunet": {
+        "model.onnx": BundleFile(
+            sha256="8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
+            size=232589,
+        ),
+    },
+    # The identity model.
+    "sface": {
+        "graph.json": BundleFile(
+            sha256="599bda5e3e78f814789f47c0a8f0f90a9189df62274def0738cffab72af6dbe7",
+            size=16636,
+        ),
+        "weights.npz": BundleFile(
+            sha256="42fd2171f68c7bca69a9c081b15e0088beffad4cc883b485d588fcfba9f92246",
+            size=38563186,
+        ),
+        "model.onnx": BundleFile(
+            sha256="0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
+            size=38696353,
+        ),
+    },
+    # The two that make up liveness.
+    "liveness_v2": {
+        "graph.json": BundleFile(
+            sha256="dcbdac6b1c6becff8837f076ffe9f2db307b8c23ded73f0ae0548ecd46d65167",
+            size=31250,
+        ),
+        "weights.npz": BundleFile(
+            sha256="502899f3acbd97874d9d889d5fd058da862e27ea489716e7dc0defdd6bbd097b",
+            size=1755048,
+        ),
+        "model.onnx": BundleFile(
+            sha256="8c7c558b83e5f94e9729d9b72383d96ebf4eb28ff17cadfa05f4921c43103991",
+            size=1743495,
+        ),
+    },
+    "liveness_v1se": {
+        "graph.json": BundleFile(
+            sha256="3375c1a5f0f71af226318fb2e0402679b247c975c171f3068da5a35afcef3ab9",
+            size=36551,
+        ),
+        "weights.npz": BundleFile(
+            sha256="ebe1b79f99eb9c8d59c62d8ca1b6d0e95ea0ea94de7364f8daf01666263a60ae",
+            size=1753072,
+        ),
+        "model.onnx": BundleFile(
+            sha256="d83cdd6f4cee0ed77aa273180c2d84e934d88fce08342c09d2ae7edb5f587cc4",
+            size=1742663,
+        ),
+    },
+}
 
 _MODEL_RELEASES = "https://github.com/codding-nepale/HA-Imou/releases/download"
 
 MODELS: dict[str, ModelSource] = {
     name: ModelSource(
         f"{_MODEL_RELEASES}/model-{name}",
-        {"graph.json": _UNRECORDED, "weights.npz": _UNRECORDED},
+        {
+            filename: recorded.get(filename, _UNRECORDED)
+            for filename in ("graph.json", "weights.npz")
+        },
         # What onnxruntime runs, where it can be imported.
-        {"model.onnx": _UNRECORDED},
+        {"model.onnx": recorded["model.onnx"]},
     )
-    # The detector, the identity model, and the two that make up liveness.
-    for name in ("yunet", "sface", "liveness_v2", "liveness_v1se")
+    for name, recorded in _RECORDED.items()
 }
 
 # Longest one file may take. The identity model is tens of megabytes and the
