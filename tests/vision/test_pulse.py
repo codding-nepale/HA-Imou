@@ -75,12 +75,15 @@ UNEVEN = {
 }
 
 
-# Hair, an ear and the edge of a head are not one colour, and a doorway
-# behind them is not either: the rim of a face's box carries detail, and the
-# measure wants some there to set the face against. A fixture whose rim is
-# one flat colour is a backlit doorstep or a photograph on a white mount,
-# which is a case of its own below and not the ordinary one.
-TEXTURE = np.random.default_rng(11).uniform(0.6, 1.4, (BOX[3], BOX[2], 1))
+# A doorway is not one colour: brick, paint, a doorframe, a coat, a shoulder.
+# The measure reads its reference from outside the face's box, and it wants
+# colour there -- not merely light and shade -- to set the face against. A
+# surround of one flat tone, or of one material under an uneven light, is a
+# case of its own below and not the ordinary one.
+SURROUND = np.random.default_rng(11).uniform(0.6, 1.4, (SIZE, SIZE, 3))
+# The head's own rim inside the box: hair and ears, which the measure no
+# longer reads at all, since that ring is forehead and jaw as often as hair.
+HAIR_GRAIN = np.random.default_rng(12).uniform(0.7, 1.3, (BOX[3], BOX[2], 1))
 
 
 def _paint(frame: np.ndarray, rect: tuple[int, int, int, int], colour) -> None:
@@ -106,10 +109,10 @@ def _run(
     seed: int = 0,
     lamp: float = 0.0,
     drift: np.ndarray | None = None,
-    rim_beat: np.ndarray | None = None,
-    rim_rate: float = 10.0,
-    rim_level: float | None = None,
-    rim_detail: float = 1.0,
+    around_beat: np.ndarray | None = None,
+    around_rate: float = 10.0,
+    around_level: float | None = None,
+    around_detail: float = 1.0,
     skin: np.ndarray = SKIN,
     box: tuple[int, int, int, int] = BOX,
     middle: tuple[int, int, int, int] = MIDDLE,
@@ -117,25 +120,26 @@ def _run(
     """A run of frames of one face, with whatever was asked moving in it.
 
     ``beat`` swings the middle's colour at ``rate``; ``lamp`` multiplies the
-    whole face, as a light dimming does; ``drift`` walks its colour across the
-    run; ``rim_beat`` swings the rim of the box, which is what stands behind
-    the head rather than the head itself. ``rim_level`` makes that rim one
-    flat level -- blown out, crushed, or a blank wall -- and ``rim_detail``
-    takes the detail of an ordinary rim down by degrees towards it.
+    whole face, as a light dimming does; ``drift`` walks its colour across
+    the run. ``around_beat`` swings everything outside the box, which is what
+    stands behind and beside the head rather than the head itself;
+    ``around_level`` makes all of that one flat level -- blown out, crushed,
+    or a blank wall -- and ``around_detail`` takes its colour down by degrees
+    towards that.
     """
     rng = np.random.default_rng(seed)
     span = float(times[-1] - times[0]) or 1.0
     frames = []
     for at in times:
         turn = 2 * np.pi * rate * at
-        frame = np.zeros((SIZE, SIZE, 3)) + DOORWAY
-        rim = HAIR if rim_beat is None else HAIR + rim_beat * np.cos(
-            2 * np.pi * rim_rate * at
+        doorway = DOORWAY if around_beat is None else (
+            DOORWAY + around_beat * np.cos(2 * np.pi * around_rate * at)
         )
-        if rim_level is None:
-            _paint(frame, box, rim * (1 + (TEXTURE - 1) * rim_detail))
+        if around_level is None:
+            frame = doorway * (1 + (SURROUND - 1) * around_detail)
         else:
-            _paint(frame, box, np.full(3, float(rim_level)))
+            frame = np.zeros((SIZE, SIZE, 3)) + float(around_level)
+        _paint(frame, box, HAIR * HAIR_GRAIN)
         face = np.array(skin, dtype=np.float64)
         if beat is not None:
             face = face + beat * np.cos(turn)
@@ -154,7 +158,7 @@ def _screen(
     times: np.ndarray,
     rate: float,
     seed: int = 0,
-    rim_level: float | None = None,
+    around_level: float | None = None,
 ) -> list[np.ndarray]:
     """A face replayed on a panel, the whole of which flickers at ``rate``.
 
@@ -164,8 +168,8 @@ def _screen(
     thing that tells it from blood.
     """
     return _run(
-        times, beat=BEAT * 6, rate=rate, rim_beat=BEAT * 6, rim_rate=rate,
-        seed=seed, rim_level=rim_level,
+        times, beat=BEAT * 6, rate=rate, around_beat=BEAT * 6,
+        around_rate=rate, seed=seed, around_level=around_level,
     )
 
 
@@ -176,7 +180,7 @@ def _printed(
     seed: int = 0,
     noise: float = 1.0,
     coloured: bool = True,
-    rim_level: float | None = None,
+    around_level: float | None = None,
 ) -> list[np.ndarray]:
     """A printed face held in a hand, sliding by less than a pixel.
 
@@ -186,8 +190,9 @@ def _printed(
     its neighbours, so the three move apart -- which is what the projection
     keeps, and what blood is supposed to be the only cause of.
 
-    ``rim_level`` mounts the print on a blank card, or blows its border out:
-    the rim of the box is then one flat level and has nothing on it to slide.
+    ``around_level`` mounts the print on a blank card, or blows the wall
+    behind it out: everything outside the box is then one flat level with
+    nothing on it to slide.
     """
     rng = np.random.default_rng(seed)
     wide = SIZE + 4
@@ -204,16 +209,12 @@ def _printed(
             + part * sheet[:, left + 1 : left + 1 + SIZE]
         )
         frame = shifted[2 : 2 + SIZE] + rng.normal(0, noise, (SIZE, SIZE, 3))
-        if rim_level is not None:
+        if around_level is not None:
             held = frame[
-                MIDDLE[1] : MIDDLE[1] + MIDDLE[3],
-                MIDDLE[0] : MIDDLE[0] + MIDDLE[2],
+                BOX[1] : BOX[1] + BOX[3], BOX[0] : BOX[0] + BOX[2]
             ].copy()
-            _paint(frame, BOX, np.full(3, float(rim_level)))
-            frame[
-                MIDDLE[1] : MIDDLE[1] + MIDDLE[3],
-                MIDDLE[0] : MIDDLE[0] + MIDDLE[2],
-            ] = held
+            frame[:] = float(around_level)
+            frame[BOX[1] : BOX[1] + BOX[3], BOX[0] : BOX[0] + BOX[2]] = held
         frames.append(np.clip(frame, 0, 255).astype(np.uint8))
     return frames
 
@@ -228,6 +229,39 @@ def _faces(
     ]
 
 
+def _head(
+    times: np.ndarray,
+    fills: float,
+    beat: np.ndarray = BEAT,
+    seed: int = 0,
+    noise: float = 1.5,
+    rate: float = 1.2,
+) -> list[np.ndarray]:
+    """A whole head, filling ``fills`` of its box, alive all the way across.
+
+    Not a patch of cheek with a quiet border round it but an ordinary
+    visitor: forehead, temples, cheeks and chin, every part of them carrying
+    the same blood, inside a box a detector drew tight about them.
+    """
+    rng = np.random.default_rng(seed)
+    rows, cols = np.indices((SIZE, SIZE))
+    down, across = BOX[1] + BOX[3] / 2 - 0.5, BOX[0] + BOX[2] / 2 - 0.5
+    skin = (
+        ((rows - down) / (fills * BOX[3] / 2)) ** 2
+        + ((cols - across) / (fills * BOX[2] / 2)) ** 2
+    ) <= 1.0
+    frames = []
+    for at in times:
+        frame = DOORWAY * SURROUND
+        frame[skin] = SKIN + beat * np.cos(2 * np.pi * rate * at)
+        frames.append(
+            np.clip(frame + rng.normal(0, noise, frame.shape), 0, 255).astype(
+                np.uint8
+            )
+        )
+    return frames
+
+
 FACES = _faces(len(STEADY))
 LIVING = _run(STEADY, beat=BEAT)
 # A photograph as a camera really sends one: nothing in it moving, and a
@@ -237,12 +271,21 @@ PHOTOGRAPH = _run(STEADY, seed=7)
 DEAD_STILL = _run(STEADY, noise=0.0)
 
 
-# What a living face must clear on an even clock, and what nothing else may:
-# over every fixture in this file a face read 0.65 or better on an even clock
-# and 0.50 or better on the four uneven ones, while grain, a screen, a lamp
-# and a wobbling print stayed at or under 0.34. The two bars sit in that gap,
-# and they are test bars: where the real one goes is for calibration at a
-# door, which has no fixture here to measure.
+# What a living face must clear on an even clock, and what nothing else may.
+# These are test bars and nothing more. Swept over four rates and six sensor
+# seeds on each of the five clocks -- a hundred and twenty runs -- a living
+# face read between 0.44 and 0.99, lowest on the clock that drops a quarter
+# of its frames, while grain reached 0.34 on the jittery clock and every
+# screen and print stayed at or under 0.02. The gap a real bar has to sit in
+# is therefore about 0.34 to 0.44 at worst, which is **thin**, and it is
+# thinner still at a real door for a reason this file cannot fix:
+#
+#   **the blood in these fixtures is five to thirty times louder than a real
+#   face gives.** BEAT is five counts of green on a hundred and forty, which
+#   is three and a half per cent; a real pulse moves skin by a fraction of
+#   one. Every separation quoted anywhere in this file is therefore an upper
+#   bound on what a doorstep will give, and nobody downstream should read
+#   these numbers as a promise.
 LIVING_BAR = 0.6
 UNEVEN_BAR = 0.4
 
@@ -256,6 +299,50 @@ def test_a_synthetic_pulse_at_a_known_rate_is_found(rate):
     # away with it.
     assert pulse(_run(STEADY, beat=BEAT, rate=rate), FACES, STEADY,
                  DAYLIGHT).score > LIVING_BAR
+
+
+@pytest.mark.parametrize("fills", [0.4, 0.5, 0.6, 0.7, 0.85, 1.0])
+@pytest.mark.parametrize("seed", range(2))
+def test_a_whole_head_alive_across_its_own_box_is_found(fills, seed):
+    # The visitor a door viewer actually sees: a head filling its box, every
+    # part of it carrying the same blood. The reference used to be taken
+    # from the ring inside that box -- forehead, temples, jaw -- which
+    # carries the very blood being looked for, so the measure subtracted the
+    # pulse from itself. A tenth as much blood in that ring took a living
+    # face from 0.84 to 0.07, and a head filling seven tenths of its box
+    # read 0.03: not a refusal but a confident "no pulse" on a living
+    # visitor, which is the worst answer this can give. The reference comes
+    # from outside the box now, and these read 0.97 and better.
+    living = _head(STEADY, fills, seed=seed)
+
+    assert pulse(living, FACES, STEADY, DAYLIGHT).score > LIVING_BAR
+
+
+def test_a_head_larger_than_the_box_drawn_round_it_is_not_claimed_to_be_dead():
+    # The other side of that: a head spilling past its own box leaves the
+    # reference standing on skin, and skin has the same blood in it. The
+    # measure cannot separate them and must not pretend to -- what it may
+    # not do is call such a visitor a photograph. It scores 0.05 here, which
+    # is the honest answer to "how much more does the face do than what
+    # surrounds it" when the two are the same thing, and the verdict is left
+    # to read that as thin evidence rather than as evidence against.
+    spilling = _head(STEADY, 1.2)
+
+    signal = pulse(spilling, FACES, STEADY, DAYLIGHT)
+
+    assert signal.score is None or signal.score < UNEVEN_BAR
+
+
+def test_a_face_that_fills_the_frame_is_refused_not_read_from_its_own_cheek():
+    # Nothing outside the box to set the face against, because the box is
+    # nearly all there is. Reaching back inside it for a reference is what
+    # this measure used to do, and the ring in there is forehead and jaw.
+    whole = [frame[6:26, 6:26].copy() for frame in LIVING]
+    filling = _faces(len(STEADY), box=(1, 1, 18, 18))
+
+    signal = pulse(whole, filling, STEADY, DAYLIGHT)
+
+    assert signal.score is None and "beside it" in signal.why
 
 
 def test_a_still_photograph_has_no_pulse():
@@ -507,9 +594,9 @@ BLANK_RIMS = [
 @pytest.mark.parametrize(
     "subject",
     [
-        lambda level: _printed(STEADY, 0.5, rim_level=level),
-        lambda level: _screen(STEADY, 29.0, rim_level=level),
-        lambda level: _run(STEADY, beat=BEAT, rim_level=level),
+        lambda level: _printed(STEADY, 0.5, around_level=level),
+        lambda level: _screen(STEADY, 29.0, around_level=level),
+        lambda level: _run(STEADY, beat=BEAT, around_level=level),
     ],
     ids=["a print on a blank mount", "a screen in a blank room",
          "a living face against a blank wall"],
@@ -538,19 +625,19 @@ def test_a_rim_with_nothing_on_it_is_refused_rather_than_believed(
 
 @pytest.mark.parametrize(
     "detail, read",
-    [(1.0, True), (0.75, True), (0.5, True), (0.4, False), (0.3, False),
-     (0.2, False), (0.0, False)],
+    [(1.0, True), (0.75, True), (0.6, True), (0.5, True), (0.4, False),
+     (0.3, False), (0.2, False), (0.0, False)],
 )
 def test_a_rim_is_only_a_witness_while_it_stands_above_the_grain(
     detail, read
 ):
     # The same thing by degrees rather than at once, since a rim does not go
-    # blank all at once. The fixture's rim is hair at seven times the grain;
-    # at half of that it stands at 3.5 and is still read, at two fifths it
-    # stands at 2.8 and is not, and at none it stands at 1.01 -- which is
-    # grain measured against itself, and the number a rim with nothing
-    # whatever on it gives.
-    living = _run(STEADY, beat=BEAT, rim_detail=detail)
+    # blank all at once. The fixture's doorway carries colour at eleven
+    # times the grain; at half of that it stands at 5.4 and is still read,
+    # at two fifths it stands at 4.4 and is not, and at none it stands at
+    # 1.00 -- which is grain measured against itself, and the number a
+    # surround with no colour whatever on it gives.
+    living = _run(STEADY, beat=BEAT, around_detail=detail)
 
     signal = pulse(living, FACES, STEADY, DAYLIGHT)
 
@@ -563,47 +650,62 @@ def _mounted(
     grain: float = 1.0,
     seed: int = 0,
 ) -> list[np.ndarray]:
-    """``frames`` with the rim of the box replaced by a mount of ``pattern``.
+    """``frames`` with everything outside the box replaced by ``pattern``.
 
-    The middle is left as it was, so the face goes on doing whatever it was
-    doing while the rim is given something that cannot witness it.
+    The box is left as it was, so the face goes on doing whatever it was
+    doing while what surrounds it is given something that cannot witness it.
     """
     rng = np.random.default_rng(seed)
     mounted = []
     for frame in frames:
         laid = frame.astype(np.float64)
         held = laid[
-            MIDDLE[1] : MIDDLE[1] + MIDDLE[3],
-            MIDDLE[0] : MIDDLE[0] + MIDDLE[2],
+            BOX[1] : BOX[1] + BOX[3], BOX[0] : BOX[0] + BOX[2]
         ].copy()
-        _paint(laid, BOX, pattern + rng.normal(0, grain, pattern.shape))
-        laid[
-            MIDDLE[1] : MIDDLE[1] + MIDDLE[3],
-            MIDDLE[0] : MIDDLE[0] + MIDDLE[2],
-        ] = held
+        laid[:] = pattern + rng.normal(0, grain, pattern.shape)
+        laid[BOX[1] : BOX[1] + BOX[3], BOX[0] : BOX[0] + BOX[2]] = held
         mounted.append(np.clip(laid, 0, 255).astype(np.uint8))
     return mounted
 
 
 def _two_tone(dark: float, light: float) -> np.ndarray:
-    """A mount of two flat tones, with one edge down the middle of it."""
-    pattern = np.zeros((BOX[3], BOX[2], 3)) + dark
-    pattern[:, BOX[2] // 2 :] = light
+    """A surround of two flat tones, with one edge down the middle of it."""
+    pattern = np.zeros((SIZE, SIZE, 3)) + dark
+    pattern[:, SIZE // 2 :] = light
     return pattern
 
 
 def _striped(dark: float, light: float, pitch: int) -> np.ndarray:
-    """A mount of flat stripes, one light column every ``pitch``."""
-    pattern = np.zeros((BOX[3], BOX[2], 3)) + dark
+    """A surround of flat stripes, one light column every ``pitch``."""
+    pattern = np.zeros((SIZE, SIZE, 3)) + dark
     pattern[:, ::pitch] = light
     return pattern
 
 
+def _one_material(seed: int = 1) -> np.ndarray:
+    """One material under an uneven light: all the shade, none of the colour.
+
+    Concrete, a beige wall, a wooden door, a hand. Measured in brightness
+    this has detail in abundance; measured in colour it has none, and slid
+    under the camera it moves all three channels by the same share, which
+    the projection cancels exactly.
+    """
+    rough = np.random.default_rng(seed).uniform(0.5, 1.5, (SIZE, SIZE, 1))
+    return DOORWAY * rough
+
+
 def _one_sided(seed: int = 1) -> np.ndarray:
-    """A mount with detail along its top edge and nothing anywhere else."""
-    pattern = np.zeros((BOX[3], BOX[2], 3)) + DOORWAY
-    rough = np.random.default_rng(seed).uniform(0.6, 1.4, (4, BOX[2], 1))
-    pattern[:4] = DOORWAY * rough
+    """Colour on the band above the face, and none on the other three.
+
+    The band is where the measure looks -- just outside the box -- and not
+    the far corner of the frame, which it never reads.
+    """
+    pattern = np.zeros((SIZE, SIZE, 3)) + DOORWAY
+    above = slice(BOX[1] - BOX[3] // 4, BOX[1])
+    rough = np.random.default_rng(seed).uniform(
+        0.5, 1.5, (BOX[3] // 4, SIZE, 3)
+    )
+    pattern[above] = DOORWAY * rough
     return pattern
 
 
@@ -615,7 +717,8 @@ MOUNTS = {
     "stripes every third": _striped(30.0, 225.0, 3),
     "stripes every fourth": _striped(30.0, 225.0, 4),
     "stripes every eighth": _striped(30.0, 225.0, 8),
-    "detail down one side only": _one_sided(),
+    "one material under an uneven light": _one_material(),
+    "colour down one side only": _one_sided(),
 }
 
 
@@ -647,25 +750,120 @@ def test_a_mount_that_cannot_show_a_disturbance_is_refused(
     assert signal.score is None and "blank" in signal.why
 
 
-@pytest.mark.parametrize("wobble", [0.3, 0.5, 1.0])
+@pytest.mark.parametrize("wobble", [0.5, 1.0, 1.5])
+@pytest.mark.parametrize("gradient", [(0.6, 1.6), (0.3, 1.9)])
+@pytest.mark.parametrize(
+    "tint", [(1.0, 1.0, 1.0), (0.7, 1.0, 1.3), (1.3, 1.0, 0.7)]
+)
 @pytest.mark.parametrize("seed", range(3))
-def test_a_print_wobbling_under_a_light_that_falls_off_is_not_a_pulse(
-    wobble, seed
+def test_a_print_wobbling_under_a_raking_light_is_not_a_pulse(
+    wobble, gradient, tint, seed
 ):
-    # The light on a doorstep is never even: it falls off across the frame,
-    # and a sheet of paper sliding under it carries its own grain through a
-    # gradient as well as through itself. Read with a weight tuned to itself
-    # the rim sometimes cancelled the very disturbance it was there to
-    # report -- the weight cancels whatever dominates the trace it is tuned
-    # on -- and a print wobbling by a pixel then scored 0.74. Read with the
-    # face's own weight it scores nothing.
-    slope = np.linspace(0.6, 1.6, SIZE)[None, :, None]
+    # The light on a doorstep is never even and rarely white: it rakes
+    # across the frame and it is warmer at one end than the other, and a
+    # sheet of paper sliding under it carries its own grain through that
+    # gradient as well as through itself. Swept over all four -- how far it
+    # slides, how steeply the light falls, what colour it falls in, and
+    # which sheet of paper it is -- because this test once fixed the last
+    # three and swept only the first, and at that one point the measure was
+    # perfect while two of its neighbours let a print through at 0.83.
+    #
+    # One of these also answers for the weight the reference is read with:
+    # at a slide of half a pixel, a gradient of 0.3 to 1.9 and a warm tint,
+    # a reference left to tune its own weight cancels the very disturbance
+    # it is there to report and the print scores 0.74, where read with the
+    # face's weight it scores 0.03.
+    slope = (
+        np.linspace(*gradient, SIZE)[None, :, None]
+        * np.array(tint)[None, None, :]
+    )
     lit = [
         np.clip(frame * slope, 0, 255).astype(np.uint8)
         for frame in _printed(STEADY, wobble, seed=seed)
     ]
 
     signal = pulse(lit, FACES, STEADY, DAYLIGHT)
+
+    assert signal.score is None or signal.score < UNEVEN_BAR
+
+
+def _one_sheet(
+    times: np.ndarray,
+    wobble: float,
+    colour: float,
+    seed: int = 0,
+    noise: float = 1.0,
+    rate: float = 1.2,
+) -> list[np.ndarray]:
+    """A print and the wall behind it sliding as one, the wall with less
+    colour in it than the print has.
+
+    The honest shape of the attack the reference is there to catch: the hand
+    carries everything, so what the surround can report depends on how much
+    colour there is in it to move. ``colour`` scales the surround's own, from
+    the print's full strength down to none at all.
+    """
+    rng = np.random.default_rng(seed)
+    wide = SIZE + 4
+    shade = rng.uniform(0.55, 1.45, (wide, wide, 1))
+    tint = rng.uniform(0.7, 1.3, (wide, wide, 3))
+    in_box = np.zeros((wide, wide, 1), dtype=bool)
+    in_box[
+        2 + BOX[1] : 2 + BOX[1] + BOX[3], 2 + BOX[0] : 2 + BOX[0] + BOX[2]
+    ] = True
+    sheet = shade * np.where(in_box, tint, 1 + (tint - 1) * colour) * SKIN
+    frames = []
+    for at in times:
+        slid = wobble * np.cos(2 * np.pi * rate * at)
+        whole = int(np.floor(slid))
+        part = slid - whole
+        left = 2 + whole
+        shifted = (
+            (1 - part) * sheet[:, left : left + SIZE]
+            + part * sheet[:, left + 1 : left + 1 + SIZE]
+        )
+        frames.append(
+            np.clip(
+                shifted[2 : 2 + SIZE] + rng.normal(0, noise, (SIZE, SIZE, 3)),
+                0,
+                255,
+            ).astype(np.uint8)
+        )
+    return frames
+
+
+@pytest.mark.parametrize("colour", [1.0, 0.5, 0.25, 0.0])
+@pytest.mark.parametrize("wobble", [0.5, 1.0, 1.5])
+@pytest.mark.parametrize("seed", range(3))
+def test_a_print_slid_against_a_wall_with_little_colour_in_it(
+    colour, wobble, seed
+):
+    # The hand carries the wall as well as the print, so what the surround
+    # can report depends on how much colour there is in it to be carried.
+    # With the wall's colour as strong as the print's the worst of these
+    # scores 0.16; at half of it they reach 0.97, which is where the bar for
+    # a reference comes from and what it refuses. This sweep is the one that
+    # found the bar, and it is also the one that would find it moving.
+    held = _one_sheet(STEADY, wobble, colour, seed=seed)
+
+    signal = pulse(held, FACES, STEADY, DAYLIGHT)
+
+    assert signal.score is None or signal.score < UNEVEN_BAR
+
+
+@pytest.mark.parametrize("wobble", [0.5, 1.0])
+@pytest.mark.parametrize("seed", range(3))
+def test_a_print_with_no_colour_in_its_grain_is_cancelled_by_the_projection(
+    wobble, seed
+):
+    # Why the colour print is the dangerous one, said out loud: a sheet
+    # whose grain is the same in all three channels moves all three by the
+    # same share when it slides, and that is exactly what the projection
+    # throws away. It is the chromatic grain of real ink -- halftone dots
+    # laid one colour at a time -- that comes through looking like blood.
+    grey = _printed(STEADY, wobble, seed=seed, coloured=False)
+
+    signal = pulse(grey, FACES, STEADY, DAYLIGHT)
 
     assert signal.score is None or signal.score < UNEVEN_BAR
 
@@ -741,24 +939,46 @@ def test_a_face_that_burns_out_halfway_is_read_from_what_held_throughout():
 
 
 @pytest.mark.parametrize("rate", [7.0, 10.0, 13.0])
-def test_a_rim_with_a_flicker_of_its_own_still_witnesses_the_screen(rate):
+@pytest.mark.parametrize(
+    "swing",
+    [np.array([1.0, 2.0, 0.5]) * size for size in (2.0, 5.0, 10.0, 20.0)],
+    ids=["x2", "x5", "x10", "x20"],
+)
+def test_a_reference_with_a_flicker_of_its_own_still_answers_for_the_screen(
+    swing, rate
+):
     # A television on the wall behind the head, going at its own rate, while
-    # the face in front is itself a panel replaying a video. The rim's own
-    # flicker falls outside the band and dilutes what the rim has to say
-    # about the band, which costs: the screen reads 0.23 here where a quiet
-    # rim holds it to 0.00. It does not cost enough to let it through.
+    # the face in front is itself a panel replaying a video. That flicker
+    # falls outside the band, and it waters down the *share* of the band the
+    # surroundings can claim while leaving the power they carry where it
+    # was: by share alone the panel scored 0.20 at an amplitude of ten and
+    # 0.52 at twenty, climbing with the flicker. The second reading -- who
+    # carries more of the band, not who leans into it further -- is not
+    # diluted by anything out of the band, and holds all of these at 0.00.
+    #
+    # Swept over the amplitude, since the leak grew with it. An earlier
+    # version of this test fixed one amplitude; when the fixture began
+    # refusing, the amplitude was cut by five times rather than the refusal
+    # being reported, which is the one thing that must not happen in this
+    # file. The amplitude is back where it was and the refusal, where it
+    # comes, is an answer the assertion accepts.
+    #
+    # The bar here is tight on purpose. Everything the panel does reaches
+    # the wall behind it in full, so the honest answer is nothing at all --
+    # these measure 0.000 and 0.001 -- and a tenth is already the grain
+    # talking. By share alone they reach 0.24 and climb with the flicker.
     frames = _screen(STEADY, 29.0)
     shaken = []
     for frame, at in zip(frames, STEADY):
-        swing = BEAT * 0.75 * np.cos(2 * np.pi * rate * at)
         loud = frame.astype(np.float64)
-        _paint(loud, BOX, loud[BOX[1] : BOX[1] + BOX[3],
-                               BOX[0] : BOX[0] + BOX[2]] + swing)
-        _paint(loud, MIDDLE, frame[MIDDLE[1] : MIDDLE[1] + MIDDLE[3],
-                                   MIDDLE[0] : MIDDLE[0] + MIDDLE[2]])
+        held = loud[BOX[1] : BOX[1] + BOX[3], BOX[0] : BOX[0] + BOX[2]].copy()
+        loud += swing * np.cos(2 * np.pi * rate * at)
+        loud[BOX[1] : BOX[1] + BOX[3], BOX[0] : BOX[0] + BOX[2]] = held
         shaken.append(np.clip(loud, 0, 255).astype(np.uint8))
 
-    assert pulse(shaken, FACES, STEADY, DAYLIGHT).score < UNEVEN_BAR
+    signal = pulse(shaken, FACES, STEADY, DAYLIGHT)
+
+    assert signal.score is None or signal.score < 0.1
 
 
 @pytest.mark.parametrize("wobble", [0.2, 0.3, 0.5, 1.0])
@@ -898,7 +1118,9 @@ def test_the_pulse_is_read_from_the_middle_of_the_box_not_from_its_rim():
     # A screen on the wall behind the head, flickering ten times a second.
     # It falls on the rim of the box, which is hair and doorway, and the
     # middle of the box is the only place a pulse can honestly be read from.
-    televised = _run(STEADY, beat=BEAT, rim_beat=np.array([12.0, 30.0, 6.0]))
+    televised = _run(
+        STEADY, beat=BEAT, around_beat=np.array([12.0, 30.0, 6.0])
+    )
 
     assert pulse(televised, FACES, STEADY, DAYLIGHT).score > 0.8
 
@@ -954,7 +1176,7 @@ def test_half_a_rim_blown_out_does_not_make_the_other_half_a_witness():
     # which is nothing. Counted in with the burnt ones it looks like a rim
     # of enormous detail, 255 against 120, and the screen in front of it
     # would then be measured against a witness that cannot see.
-    frames = _screen(STEADY, 29.0, rim_level=120)
+    frames = _screen(STEADY, 29.0, around_level=120)
     bleached = []
     for frame in frames:
         burnt = frame.copy()
@@ -988,7 +1210,7 @@ def test_the_score_stays_on_the_scale_it_promises(frames):
     # negative number without noticing it.
     score = pulse(frames, FACES, STEADY, DAYLIGHT).score
 
-    assert 0.0 <= score <= 1.0
+    assert score is None or 0.0 <= score <= 1.0
 
 
 def test_what_was_measured_is_said_in_words_with_the_score():
@@ -1027,8 +1249,8 @@ def test_what_is_not_a_frame_is_refused(frame):
 
 @pytest.mark.parametrize(
     "box",
-    [(-20, 8, 16, 16), (8, 8, 0, 16), (8, 8, 1, 1)],
-    ids=["wholly outside", "no width", "no room for a rim"],
+    [(-20, 8, 16, 16), (8, 8, 0, 16)],
+    ids=["wholly outside", "no width"],
 )
 def test_a_face_the_frame_does_not_hold_is_refused(box):
     with pytest.raises(ValueError, match="box"):

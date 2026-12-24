@@ -26,32 +26,54 @@ story told faster: at 28.8, 29, 31.2, 33, 58.8, 59, 61.2, 89 or 121 swings a
 second, none of which thirty frames a second can see, what folds down into
 the band scored 0.98 as well.
 
-So the face is not read alone. The same reading is taken from the rim of its
-own box -- hair, ears, the doorway behind the head -- and taken off. Light
-falls on both; a hand moves both; blood reaches only the face. That is the
-whole of the defence against those two, and it is a comparison rather than a
-bar, so nothing has to be invented for it. What it cannot catch is a spoof
-that moves the face and leaves its surroundings still, and nothing read from
-colour could: a face cut from a photograph and waved on its own is left to
-micro-motion and parallax, which were put in the design for exactly that.
+So the face is not read alone. The same reading is taken from what lies
+**outside** the detector's box -- the wall, the doorframe, a shoulder -- and
+set against it. Light falls on both; a hand carries both; blood reaches only
+the face.
 
-A rim only witnesses while there is something on it to witness with. Blown
-out by the sky behind a visitor, crushed to black, or simply blank -- a white
-mount around a photograph, a plain wall -- it has nothing but grain in it,
-the subtraction takes off nothing, and the measure quietly goes back to
-reading the face alone, which is where a screen scores 0.99. So the rim is
-asked first whether it can see: *neighbouring* pixels must stand further
-apart from each other than one pixel stands from itself a frame later, and
-they must not have stopped at an end of the scale. Neighbouring and not
-merely spread out, because a mount of two flat tones is spread from here to
-there and shows nothing at all; and asked of each side of the face
-separately, so that one detailed side cannot answer for three blank ones. A
-rim that cannot see is not a low score, it is no reading at all.
+Outside and not inside, which cost this measure four rounds to learn. A
+detector's box is tight to the face, so the ring inside it is forehead,
+temples, jaw and chin, which carry the very blood being looked for: a tenth
+as much blood in that ring took a living face from 0.84 to 0.07, and an
+ordinary head filling seven tenths of its own box read 0.03. Not a refusal
+but a confident "no pulse" on a living visitor, which is the worst answer
+this can give, and a door viewer sees such visitors all day. Where there is
+no outside -- a face that fills the frame -- the run is refused rather than
+read from the visitor's own cheek.
 
-What comes back is how much more of the face's trace leans into the band a
-heart beats in than the rim's does, from 0.0 to 1.0. Noise alone has no rate
-and so favours no band: it scores around zero, and so does a face whose
-colour swings at a rate no heart beats at.
+A surround only witnesses while there is something on it to witness with.
+Blown out by the sky behind a visitor, crushed to black, blank, or of one
+material under an uneven light, it has nothing but grain in it, the
+comparison takes off nothing, and the measure quietly goes back to reading
+the face alone, which is where a screen scores 0.99. So it is asked first
+whether it can see: *neighbouring* pixels must stand further apart **in
+colour** than one pixel stands from itself a frame later, and they must not
+have stopped at an end of the scale. In colour, because grey concrete or a
+beige wall has shade in abundance and no colour at all, and slid under the
+camera it moves all three channels by the same share, which the projection
+cancels exactly -- measured in brightness such a wall passed for a witness
+while reporting nothing. Neighbouring, because two flat tones are spread
+from here to there and show nothing. And asked of each side separately, so
+one colourful side cannot answer for three blank ones. A surround that
+cannot see is not a low score, it is no reading at all.
+
+What comes back is the weaker of two readings, from 0.0 to 1.0: how much
+further the face's trace leans into the band a heart beats in than its
+surroundings' does, and how much more of that band it carries than they do.
+The first alone let a panel through whose surroundings flickered out of the
+band besides -- the flicker watered down their lean and left their power
+where it was -- and the second alone let a print through under a light that
+fell off across it, where the surroundings saw the same thing faintly rather
+than not at all. Noise alone has no rate and so favours no band: it scores
+around zero, and so does a face whose colour swings at a rate no heart beats
+at.
+
+What none of this can catch is a disturbance that reaches the face and not
+its surroundings: a face cut from a photograph and waved on its own, a panel
+framed so that the box's edge falls on its own bezel, a print slid against a
+wall with too little colour in it to show the slide. The first two are left
+to micro-motion and parallax, which the design put there for them; the third
+is why the surround is asked how much colour it has before it is believed.
 
 The rates are read where the frames really fall, by Lomb and Scargle's
 least-squares periodogram, and not off an even time base laid under them.
@@ -135,25 +157,35 @@ _RATES_PER_FRAME = 4
 # awake should know that the slower it runs the longer it must run for.
 _WIDEST_SCATTER = 0.175
 
-# How far the rim's detail must stand above the sensor's grain for the rim to
-# be worth anything as a reference. A rim with nothing on it measures exactly
-# one -- neighbouring pixels differ by what one pixel differs from itself a
-# frame later, which is grain either way -- and there the subtraction below
-# takes off nothing at all: a wobbling print scored 0.96 and a screen 0.99,
-# against 0.98 for a living face.
+# How far the reference's colour must stand above the grain of the sensor
+# for it to be worth anything. A surround with no colour on it measures
+# exactly one -- neighbouring pixels differ in colour by what one pixel
+# differs from itself a frame later, which is grain either way -- and there
+# the comparison below takes off nothing at all.
 #
-# Measured by thinning the mount a print is laid on while leaving the
-# sensor's grain where it was: four wobbles from a fifth of a pixel to one,
-# three seeds, under a flat light and a steeply falling one. At three times
-# the grain and above, the worst of those prints stayed at 0.32; below it
-# they reach 0.45. Every blank mount measured in the tests -- two flat tones
-# at three contrasts, stripes at four pitches, detail down one side only --
-# stands between 0.95 and 1.78, and a doorway's hair stands at 7.
+# Colour and not brightness, which is the whole of the point: one material
+# under an uneven light -- grey concrete, a beige wall, a wooden door, a
+# hand -- has brightness detail in abundance and no colour detail, and slid
+# under the camera it moves all three channels by the same share, which the
+# projection cancels exactly. Measured in brightness such a surround passed
+# for a witness at six to eight times the grain while reporting nothing, and
+# a colour print wobbling in front of it scored up to 0.98.
 #
-# It is a floor and not a sufficiency: a rim barely over it still lets a
-# determined print reach 0.3 against a living face's 0.56, which is worth
-# saying out loud to whoever sets the bar for calling a pulse a pulse.
-_LEAST_WITNESS = 3.0
+# Where the bar goes was measured by thinning the colour of the surround a
+# print is laid against while that surround slides with the print, over four
+# slides, three sheets and three lights: with the surround's colour at the
+# print's own strength -- five times the grain and more -- the worst of them
+# scored 0.16; at half of it, where this reads three to four, they reach
+# 0.97. Five is where the protection begins.
+#
+# **The cost is heavy and whoever calibrates must weigh it.** Five times the
+# grain in *colour* is a doorway of brick, paint and coats, not one of grey
+# render under a porch light, and a surround that cannot show colour is
+# refused rather than guessed at. If a real door mostly sits below this,
+# then the pulse mostly will not vote there, and the design's own words
+# apply: that comes back to the owner as a question, not as a silent
+# downgrade.
+_LEAST_WITNESS = 5.0
 
 # How near an end of its scale a pixel may come and still be read. A sensor
 # answers less and less as it nears either end, and at the end itself not at
@@ -272,6 +304,17 @@ def pulse(
         )
 
     skin, around, witness, steady = _patches(frames, faces)
+    # The face is set against what lies outside its box, and some faces leave
+    # nothing outside: one that fills the frame, one pressed against the edge
+    # of it, one whose box is most of the picture. Reaching back inside the
+    # box for a reference is what this measure used to do, and the ring in
+    # there is forehead and jaw, which carry the very blood being looked for.
+    if not len(skin):
+        return Signal(
+            None,
+            "the face's box leaves too little of the frame beside it to "
+            "read a reference from",
+        )
     # Too much of the face, or of its rim, is sitting at an end of the scale
     # to be read: burnt out by the sky behind a visitor, or lost in the dark
     # of a doorway. What holds is read with the pixels that held, and below
@@ -299,7 +342,8 @@ def pulse(
     levels, rim_levels = skin.mean(axis=0), around.mean(axis=0)
 
     trace, weight = _project(skin / levels, clock)
-    face = _band_share(_periodogram(trace, clock, rates), inside)
+    spectrum = _periodogram(trace, clock, rates)
+    face = _band_share(spectrum, inside)
     # The same reading taken from the rim of the box, which is hair, ears and
     # whatever stands behind the head. Light reaches both; blood reaches only
     # the face. Anything shared -- a panel's refresh folded down into the
@@ -314,9 +358,23 @@ def pulse(
     # it scored 0.74 that way and scores 0.00 read with the face's weight,
     # which is what a reference is for: the same instrument, pointed aside.
     rim_trace, _ = _project(around / rim_levels, clock, weight)
-    rim = _band_share(_periodogram(rim_trace, clock, rates), inside)
+    beside = _periodogram(rim_trace, clock, rates)
+    rim = _band_share(beside, inside)
+    # Two questions, and the answer is the weaker of them. Does the face lean
+    # into the band further than its surroundings do, and does it carry more
+    # of the band than they do? The first alone let a panel through whose
+    # surroundings carried the same rhythm and a flicker besides: the flicker
+    # fell outside the band and watered down the surroundings' lean while
+    # leaving their power where it was, and the panel scored 0.52. The second
+    # alone let a print through under a light that fell off across it, where
+    # the surroundings saw the same thing faintly rather than not at all.
+    # Neither can be dropped, so the lower of them is taken.
+    power = spectrum[inside].mean()
+    rim_power = beside[inside].mean()
+    together = power + rim_power
+    ahead = (power - rim_power) / together if together > 0 else 0.0
     return Signal(
-        max(0.0, face - rim),
+        max(0.0, min(face - rim, ahead)),
         f"read from {len(frames)} frames over {span:.1f} s",
     )
 
@@ -358,91 +416,112 @@ def _patches(
     for frame, face in zip(frames, faces):
         check_frame(frame)
         places.append(_bounds(frame, face.box))
-    rows = min(box[1] - box[0] for box, _ in places)
-    cols = min(box[3] - box[2] for box, _ in places)
-    is_middle = _hold(places, rows, cols)
+    rows = min(wide[1] - wide[0] for wide, _, _ in places)
+    cols = min(wide[3] - wide[2] for wide, _, _ in places)
+    is_face = _rect(places, 2, rows, cols)
+    outside = ~_rect(places, 1, rows, cols)
+    # The reference must be at least as big as the face it answers for.
+    # Where there is not that much outside the box -- a face that fills the
+    # frame, or one pressed against the edge of it -- there is no reading to
+    # be had, and reaching back inside the box for one is what this measure
+    # used to do wrong.
+    if outside.sum() < is_face.sum():
+        return np.zeros((0, 3)), np.zeros((0, 3)), 0.0, 0.0
     # Pixels off both ends of the scale in every frame of the run, and only
     # those: the set itself must not move while the light does.
     stable = np.ones((rows, cols), dtype=bool)
-    for frame, (box, _) in zip(frames, places):
-        crop = frame[box[0] : box[0] + rows, box[2] : box[2] + cols]
+    for frame, (wide, _, _) in zip(frames, places):
+        crop = frame[wide[0] : wide[0] + rows, wide[2] : wide[2] + cols]
         stable &= ((crop > _DEAD) & (crop < 255 - _DEAD)).all(axis=2)
-    held, rim = stable & is_middle, stable & ~is_middle
-    steady = min(
-        held.sum() / is_middle.sum(), rim.sum() / (~is_middle).sum()
-    )
-    if not (held.any() and rim.any()):
-        return np.zeros((0, 3)), np.zeros((0, 3)), 0.0, 0.0
+    held, beside = stable & is_face, stable & outside
+    steady = min(held.sum() / is_face.sum(), beside.sum() / outside.sum())
+    if not (held.any() and beside.any()):
+        return np.zeros((len(frames), 3)), np.zeros((len(frames), 3)), 0.0, 0.0
 
     skin = np.empty((len(frames), 3), dtype=np.float64)
     around = np.empty((len(frames), 3), dtype=np.float64)
     sides = np.empty((len(frames), 4), dtype=np.float64)
     grain: list[float] = []
     before: np.ndarray | None = None
-    for at, (frame, (box, _)) in enumerate(zip(frames, places)):
-        crop = frame[box[0] : box[0] + rows, box[2] : box[2] + cols]
+    for at, (frame, (wide, _, _)) in enumerate(zip(frames, places)):
+        crop = frame[wide[0] : wide[0] + rows, wide[2] : wide[2] + cols]
         skin[at] = crop[held].mean(axis=0)
-        around[at] = crop[rim].mean(axis=0)
-        sides[at] = _sides(crop, rim, is_middle)
-        # Brought back to one level first, so that a light flickering on the
-        # whole rim -- which moves every pixel of it by its own share of the
-        # light -- is not counted as grain and does not hide the detail
-        # underneath it. What is left is what each pixel did on its own.
-        now = crop[rim] * (around[0] / around[at])
+        around[at] = crop[beside].mean(axis=0)
+        sides[at] = _sides(crop, beside, is_face, around[at])
+        # Each frame set against its own level before anything is compared,
+        # so that a light flickering on the whole of the reference -- which
+        # moves every pixel of it by its own share of the light -- is not
+        # counted as grain, and so that what is left is colour rather than
+        # brightness.
+        now = crop[beside] / around[at]
         if before is not None:
-            grain.append(_middling(np.abs(now - before)))
+            grain.append(_colourful(now - before))
         before = now
     return skin, around, _witness(sides, grain), float(steady)
 
 
-def _hold(
-    places: Sequence[tuple[tuple[int, ...], tuple[int, ...]]],
+def _rect(
+    places: Sequence[tuple[tuple[int, ...], ...]],
+    which: int,
     rows: int,
     cols: int,
 ) -> np.ndarray:
-    """Which of a ``rows`` by ``cols`` crop of the box is the face's middle.
+    """Which of a ``rows`` by ``cols`` crop holds one of the rectangles.
 
-    One rectangle for the whole run, from the middle of the boxes the
-    detector drew: they shift by a pixel or two from frame to frame, and a
-    patch that shifted with them would read that shift as a change of colour.
+    One rectangle for the whole run, from the middle of the ones the detector
+    drew: they shift by a pixel or two from frame to frame, and a patch that
+    shifted with them would read that shift as a change of colour.
     """
-    middle = np.zeros((rows, cols), dtype=bool)
+    marked = np.zeros((rows, cols), dtype=bool)
     edges = [
         int(np.median([
-            mid[side] - box[2 * (side // 2)] for box, mid in places
+            place[which][side] - place[0][2 * (side // 2)]
+            for place in places
         ]))
         for side in range(4)
     ]
-    top, bottom = min(edges[0], rows), min(edges[1], rows)
-    left, right = min(edges[2], cols), min(edges[3], cols)
-    middle[top:bottom, left:right] = True
-    if not middle.any():
-        raise ValueError("the middle of the face's box is not in the frame")
-    if middle.all():
-        raise ValueError("the face's box is too small to have a rim")
-    return middle
+    top, bottom = min(max(edges[0], 0), rows), min(max(edges[1], 0), rows)
+    left, right = min(max(edges[2], 0), cols), min(max(edges[3], 0), cols)
+    marked[top:bottom, left:right] = True
+    return marked
 
 
 def _sides(
-    crop: np.ndarray, rim: np.ndarray, is_middle: np.ndarray
+    crop: np.ndarray,
+    beside: np.ndarray,
+    is_face: np.ndarray,
+    level: np.ndarray,
 ) -> np.ndarray:
-    """The local detail of the rim on each side of the face, in counts."""
-    rows = np.flatnonzero(is_middle.any(axis=1))
-    cols = np.flatnonzero(is_middle.any(axis=0))
+    """The colour the reference carries on each side of the face."""
+    rows = np.flatnonzero(is_face.any(axis=1))
+    cols = np.flatnonzero(is_face.any(axis=0))
     bands = (
         (slice(0, rows[0]), slice(None)),
         (slice(rows[-1] + 1, None), slice(None)),
         (slice(None), slice(0, cols[0])),
         (slice(None), slice(cols[-1] + 1, None)),
     )
-    return np.array([_detail(crop[band], rim[band]) for band in bands])
+    return np.array(
+        [_detail(crop[band], beside[band], level) for band in bands]
+    )
 
 
-def _detail(patch: np.ndarray, usable: np.ndarray) -> float:
-    """How far neighbouring usable pixels of ``patch`` stand from each other.
+def _detail(
+    patch: np.ndarray, usable: np.ndarray, level: np.ndarray
+) -> float:
+    """How far neighbouring usable pixels of ``patch`` stand apart in colour.
+
+    In colour and not in brightness, because colour is the whole of what the
+    measure reads: one material under an uneven light -- grey concrete, a
+    beige wall, a wooden door, a hand -- has as much brightness detail as you
+    like and no colour detail at all, and slid under the camera it moves all
+    three channels by the same share, which the projection cancels exactly.
+    Measured in brightness, such a surround passed for a witness at six to
+    eight times the grain while reporting nothing, and a colour print
+    wobbling in front of it scored up to 0.98.
 
     A difference of two readings, as the grain it is set against is, so that
-    a patch with nothing on it gives the same number as its own grain.
+    a patch with no colour on it gives the same number as its own grain.
     """
     apart = []
     for axis in (0, 1):
@@ -451,23 +530,35 @@ def _detail(patch: np.ndarray, usable: np.ndarray) -> float:
             np.take(usable, range(usable.shape[axis] - 1), axis=axis),
         )
         if both.any():
-            steps = np.abs(np.diff(patch.astype(np.float64), axis=axis))
+            steps = np.diff(patch.astype(np.float64) / level, axis=axis)
             apart.append(steps[both])
-    return _middling(np.concatenate(apart)) if apart else 0.0
+    if not apart:
+        return 0.0
+    return _colourful(np.concatenate(apart))
 
 
-def _middling(apart: np.ndarray) -> float:
-    """The middling difference of a stack of them, over its channels."""
-    return float(np.median(apart.mean(axis=-1))) if len(apart) else 0.0
+def _colourful(apart: np.ndarray) -> float:
+    """The middling colour of a stack of differences, in parts of a level.
+
+    How far a difference's three channels stand from their own mean: nothing
+    at all when a difference is the same share of every channel, which is
+    what a change of light on one material is, and something whenever the
+    three moved apart, which is what the measure lives on.
+    """
+    if not len(apart):
+        return 0.0
+    away = np.abs(apart - apart.mean(axis=-1, keepdims=True)).mean(axis=-1)
+    return float(np.median(away))
 
 
 def _witness(sides: np.ndarray, grain: list[float]) -> float:
-    """How far the rim's detail stands above the grain of the sensor.
+    """How far the reference's colour stands above the grain of the sensor.
 
-    One for a rim with nothing on it, since then neighbouring pixels differ
-    by what one pixel differs from itself a moment later, which is grain
-    either way. More for a rim with something on it. The third best of the
-    four sides, so that one detailed side cannot answer for the rest.
+    One for a reference with no colour on it, since then neighbouring pixels
+    differ in colour by what one pixel differs from itself a moment later,
+    which is grain either way. More for a reference with any colour in it.
+    The third best of the four sides, so that one colourful side cannot
+    answer for the rest.
     """
     standing = np.median(sides, axis=0)
     standing = np.sort(standing[standing > 0])[::-1]
@@ -483,18 +574,26 @@ def _witness(sides: np.ndarray, grain: list[float]) -> float:
 
 def _bounds(
     frame: np.ndarray, box: tuple[int, int, int, int]
-) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int]]:
-    """Where ``box`` and its middle fall in ``frame``, each cut down to it.
+) -> tuple[tuple[int, ...], tuple[int, ...], tuple[int, ...]]:
+    """Three rectangles about ``box``, each cut down to ``frame``.
 
-    Each is ``(first row, last row, first column, last column)``, the last of
-    each pair one past the end, as a slice takes them.
+    The widest, the box itself, and the face's own middle, each as ``(first
+    row, last row, first column, last column)``, the last of each pair one
+    past the end, as a slice takes them.
 
     The middle is the middle half of the box in each direction, a quarter of
-    its area: cheeks and nose. The rest of the box is hair, ears and whatever
-    stands behind the head, which has no pulse in it and moves with the light
-    and with anything else going on in the room. The middle is kept by where
-    it is rather than by its colour, since a skin colour nobody measured
-    would read some faces and not others.
+    its area: cheeks and nose, the part surest to be skin and not hair. The
+    widest is the box grown by a quarter of itself on every side, and what
+    lies between it and the box is what the face is set against -- the wall,
+    the doorframe, the shoulders.
+
+    **Outside the box and not inside it.** A detector's box is tight to the
+    face, so the ring inside it is forehead, temples, jaw and chin, which
+    carry the very blood this measure is looking for: a reference taken there
+    subtracted the pulse from itself. A tenth as much blood in that ring took
+    a living face from 0.84 to 0.07, and an ordinary head filling seven
+    tenths of its own box read 0.03 -- not a refusal but a confident "no
+    pulse" on a living visitor, which is the worst answer this can give.
 
     Every edge is held inside the frame, the far ones as well as the near:
     an edge still negative when it is used as a slice counts back from the
@@ -505,6 +604,11 @@ def _bounds(
     if not (width > 0 and height > 0):
         raise ValueError(f"the face's box must have a size, not be {box}")
     rows, cols = frame.shape[:2]
+    out_x, out_y = max(1, width // 4), max(1, height // 4)
+    widest = (
+        *_within(y - out_y, y + height + out_y, rows),
+        *_within(x - out_x, x + width + out_x, cols),
+    )
     whole = (*_within(y, y + height, rows), *_within(x, x + width, cols))
     left, top = x + width // 4, y + height // 4
     middle = (
@@ -515,7 +619,7 @@ def _bounds(
         raise ValueError(
             f"the middle of the face's box {box} is not in the frame"
         )
-    return whole, middle
+    return widest, whole, middle
 
 
 def _within(first: int, last: int, end: int) -> tuple[int, int]:
