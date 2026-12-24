@@ -48,17 +48,12 @@ onnxruntime on the same noise, and refuses the bundle if they disagree. A model
 it cannot convert faithfully is named with the reason, leaves no bundle, and
 makes the exit status 1; the others are still converted.
 
-**As things stand, `yunet` is not converted**: its graph holds two `Resize`
-nodes (nearest, asymmetric, floor, by 2), which `vision/ops.py` does not have.
-Until it does, the run ends with status 1 and the other three bundles are
-complete.
-
 ## Recording the digests in `const.py`
 
 The run ends by printing the `_RECORDED` table of
 `custom_components/imou_vd1_local/const.py`, ready to paste over the one there.
 The same figures are in `<out>/manifest.json`. Never type a digest or a size by
-hand. Keep any entry the tool did not print (today, `yunet`'s `model.onnx`).
+hand. It holds only the models in `<out>`: keep the entries of any it did not print.
 
 The same versions give the same bytes. Another torch may export the liveness
 models differently: that is not a fault, but the new digests must then be

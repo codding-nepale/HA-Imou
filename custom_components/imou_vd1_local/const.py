@@ -392,9 +392,16 @@ class ModelSource:
 _UNRECORDED = BundleFile(sha256="", size=0)
 
 _RECORDED: dict[str, dict[str, BundleFile]] = {
-    # The detector. Only its original file is recorded: its graph holds a
-    # Resize, which the engine cannot run yet, so there is no bundle of it.
+    # The detector.
     "yunet": {
+        "graph.json": BundleFile(
+            sha256="669a94bcff223049af2170458cb7abf56a52e915cc5227dcec35393d0d6831f4",
+            size=27434,
+        ),
+        "weights.npz": BundleFile(
+            sha256="4abb749761a59e75950221828c24bff660b9187c3149010e24347cbfbf12190b",
+            size=244346,
+        ),
         "model.onnx": BundleFile(
             sha256="8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
             size=232589,

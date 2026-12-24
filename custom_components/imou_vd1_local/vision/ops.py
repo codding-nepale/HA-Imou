@@ -412,3 +412,52 @@ def _gemm(
 @_operator("MatMul")
 def _matmul(a: np.ndarray, b: np.ndarray, *, attrs: Attrs) -> np.ndarray:
     return a @ b
+
+
+# The one way of resizing that is done here, and what ONNX assumes for each
+# attribute left out, which for two of them is another way.
+_RESIZE_AS = (
+    ("mode", "nearest", "nearest"),
+    ("coordinate_transformation_mode", "half_pixel", "asymmetric"),
+    ("nearest_mode", "round_prefer_floor", "floor"),
+)
+
+
+@_operator("Resize", *(key for key, _, _ in _RESIZE_AS), "cubic_coeff_a")
+def _resize(
+    x: np.ndarray,
+    roi: np.ndarray | None = None,
+    scales: np.ndarray | None = None,
+    sizes: np.ndarray | None = None,
+    *,
+    attrs: Attrs,
+) -> np.ndarray:
+    # Another interpolation, or another rule for where a pixel is read from,
+    # would move every box by a fraction of a cell and raise nothing.
+    for key, onnx_default, done in _RESIZE_AS:
+        value = attrs.get(key, onnx_default)
+        if value != done:
+            raise ValueError(f"Resize: unsupported {key} {value!r}")
+    # Only cubic reads it, but exporters write it whatever the mode.
+    _default_only("Resize", attrs, "cubic_coeff_a", -0.75)
+    # Opset 11 had to fill the slot ahead of scales, and filled it with a
+    # tensor of no values.
+    if roi is not None and roi.size:
+        raise ValueError("Resize: unsupported input roi")
+    if sizes is not None:
+        raise ValueError("Resize: unsupported input sizes")
+    if scales is None:
+        raise ValueError("Resize: no scales")
+    if x.ndim != 4 or scales.shape != (4,):
+        raise ValueError(
+            f"Resize: scales of shape {scales.shape} for an image of shape {x.shape}"
+        )
+    batch, channels, down, across = scales.tolist()
+    # An infinity or a NaN leaves a remainder that is not zero either.
+    if (batch, channels) != (1, 1) or not all(
+        side >= 1 and side % 1 == 0 for side in (down, across)
+    ):
+        raise ValueError(f"Resize: unsupported scales {scales.tolist()}")
+    # With a whole scale, asymmetric and floor come to reading output pixel i
+    # from input pixel i // scale: each pixel repeated that many times.
+    return x.repeat(int(down), axis=2).repeat(int(across), axis=3)

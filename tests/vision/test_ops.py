@@ -299,6 +299,8 @@ _REQUIRED = {
     "BatchNormalization": 5,
     "Gemm": 2,
     "MatMul": 2,
+    # roi, scales and sizes are each optional in ONNX.
+    "Resize": 1,
 }
 
 

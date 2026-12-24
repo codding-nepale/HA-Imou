@@ -115,15 +115,14 @@ def test_an_unsupported_operator_is_named_rather_than_skipped():
         [
             _node("LRN", ["x"], ["a"]),
             _node("Relu", ["a"], ["b"], domain="com.example"),
-            _node("Resize", ["b", "", "s"], ["y"], mode=b"nearest"),
+            _node("NonZero", ["b"], ["y"]),
         ],
-        weights={"s": _floats(1, 1, 2, 2)},
     )
 
     with pytest.raises(convert.ConversionError) as error:
         _convert(graph)
 
-    assert "unsupported operators: LRN, Resize, com.example.Relu" in str(
+    assert "unsupported operators: LRN, NonZero, com.example.Relu" in str(
         error.value
     )
 
@@ -143,6 +142,32 @@ def test_an_omitted_input_is_written_as_null_and_keeps_its_place(tmp_path):
     )
     written = json.loads((tmp_path / "graph.json").read_text())
     assert written["nodes"][0]["inputs"] == ["x", None, "high"]
+
+
+def test_the_empty_roi_of_an_old_resize_is_written_and_run(tmp_path):
+    # As YuNet has it: an initializer of no values in the slot ahead of the
+    # scales, which has to come back from weights.npz still empty.
+    graph = _graph(
+        [
+            _node(
+                "Resize",
+                ["x", "roi", "scales"],
+                ["y"],
+                mode=b"nearest",
+                coordinate_transformation_mode=b"asymmetric",
+                nearest_mode=b"floor",
+                cubic_coeff_a=-0.75,
+            )
+        ],
+        weights={"roi": _floats(), "scales": _floats(1, 1, 1, 2)},
+    )
+
+    converted = _convert(graph, opset=11)
+
+    np.testing.assert_array_equal(
+        _run(converted, tmp_path, _floats(3, 4).reshape(1, 1, 1, 2)),
+        _floats(3, 3, 4, 4).reshape(1, 1, 1, 4),
+    )
 
 
 # -- auto_pad ---------------------------------------------------------------
