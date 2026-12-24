@@ -35,6 +35,16 @@ that moves the face and leaves its surroundings still, and nothing read from
 colour could: a face cut from a photograph and waved on its own is left to
 micro-motion and parallax, which were put in the design for exactly that.
 
+A rim only witnesses while there is something on it to witness with. Blown
+out by the sky behind a visitor, crushed to black, or simply blank -- a white
+mount around a photograph, a plain wall -- it has nothing but grain in it,
+the subtraction takes off nothing, and the measure quietly goes back to
+reading the face alone, which is where a screen scores 0.99. So the rim is
+asked first whether it can see: its pixels must stand further apart from each
+other than they do from themselves a frame later, and they must not all have
+stopped at an end of the scale. A rim that cannot see is not a low score, it
+is no reading at all.
+
 What comes back is how much more of the face's trace leans into the band a
 heart beats in than the rim's does, from 0.0 to 1.0. Noise alone has no rate
 and so favours no band: it scores around zero, and so does a face whose
@@ -121,6 +131,22 @@ _RATES_PER_FRAME = 4
 # frames a second, six at fifteen, twelve at nine. Whoever holds the camera
 # awake should know that the slower it runs the longer it must run for.
 _WIDEST_SCATTER = 0.175
+
+# How far the rim's detail must stand above the sensor's grain for the rim to
+# be worth anything as a reference. A rim with nothing on it measures exactly
+# one -- its pixels differ from each other by what they differ from
+# themselves a frame later, which is grain and nothing else -- and there the
+# subtraction below takes off nothing at all: a wobbling print scored 0.96
+# and a screen 0.99, against 0.98 for a living face. Twice that is asked.
+#
+# It is a floor and not a sufficiency. Measured by thinning the mount a print
+# is laid on, keeping the sensor's grain where it was, with four wobbles from
+# a fifth of a pixel to one and three seeds each: a rim eleven times the
+# grain held the worst of them to 0.13, nine times to 0.25, six to 0.40, and
+# two to 0.45. A living face reads 0.56 to 0.78. The bar for calling a pulse
+# a pulse has therefore to sit above a half, and a rim that is barely there
+# is worth saying out loud to whoever calibrates this.
+_LEAST_WITNESS = 2.0
 
 
 def pulse(
@@ -221,7 +247,18 @@ def pulse(
             "cannot tell a pulse from the grain",
         )
 
-    skin, around = _patches(frames, faces)
+    skin, around, witness = _patches(frames, faces)
+    # A rim with nothing on it witnesses nothing. Blown out by the sky behind
+    # a visitor, crushed to black, or simply blank -- a white mount around a
+    # photograph, a plain wall -- it reads as grain whatever falls on the
+    # face beside it, the subtraction below takes off nothing, and the
+    # measure goes back to reading the face alone, which a screen defeats.
+    # It says so instead: no reference, no reading.
+    if witness < _LEAST_WITNESS:
+        return Signal(
+            None,
+            "the rim of the face's box is too blank to tell light from blood",
+        )
     levels, rim_levels = skin.mean(axis=0), around.mean(axis=0)
     if not ((levels > 0).all() and (rim_levels > 0).all()):
         return Signal(None, "there is no light on the face to read a colour")
@@ -247,70 +284,131 @@ def pulse(
 
 def _patches(
     frames: Sequence[np.ndarray], faces: Sequence[Face]
-) -> tuple[np.ndarray, np.ndarray]:
-    """Two blue, green, red samples per frame: the face's middle, and its rim.
+) -> tuple[np.ndarray, np.ndarray, float]:
+    """A sample per frame from the face's middle and from its rim, and how
+    much of a witness that rim is.
 
     Whole patches averaged into three numbers each, because the colour a beat
     moves is smaller than the noise of a single pixel. The rim is the rest of
     the box around that middle, and it is read for the same things so that
     what is in both can be told from what is only in the face.
+
+    Only pixels off both ends of the scale are read. A pixel at 0 or at 255
+    has stopped answering: the light may change and it will not move, so a
+    rim of them would sit there looking undisturbed through anything.
+
+    The witness is the rim's own detail against the sensor's grain: how far
+    its pixels stand apart, over how far they stand apart from what they were
+    a frame earlier. A rim with something on it keeps its detail from frame
+    to frame and that ratio is large; a blank rim has nothing but grain and
+    the two are the same number. It matters because a rim with no detail
+    cannot show a sheet of paper sliding over it, and a rim with none of its
+    pixels still answering cannot show a light flickering on it; either way
+    it is no reference at all, which is a thing to say out loud rather than
+    to subtract nothing from the face and call the face clean.
     """
     skin = np.empty((len(frames), 3), dtype=np.float64)
     around = np.empty((len(frames), 3), dtype=np.float64)
+    detail = np.empty(len(frames), dtype=np.float64)
+    grain: list[float] = []
+    before: tuple[np.ndarray, np.ndarray] | None = None
     for at, (frame, face) in enumerate(zip(frames, faces)):
         check_frame(frame)
-        middle, box = _middle(frame, face.box), _box(frame, face.box)
-        held = middle.shape[0] * middle.shape[1]
-        rim = box.shape[0] * box.shape[1] - held
-        if rim <= 0:
+        box, middle = _bounds(frame, face.box)
+        inside_box = frame[box[0] : box[1], box[2] : box[3]]
+        is_middle = np.zeros(inside_box.shape[:2], dtype=bool)
+        is_middle[
+            middle[0] - box[0] : middle[1] - box[0],
+            middle[2] - box[2] : middle[3] - box[2],
+        ] = True
+        if is_middle.all():
             raise ValueError(
                 f"the face's box {face.box} is too small to have a rim"
             )
-        skin[at] = middle.reshape(-1, 3).mean(axis=0, dtype=np.float64)
-        around[at] = (
-            box.reshape(-1, 3).sum(axis=0, dtype=np.float64)
-            - skin[at] * held
-        ) / rim
-    return skin, around
+        answering = ((inside_box > 0) & (inside_box < 255)).all(axis=2)
+        held = inside_box[is_middle & answering]
+        whole_rim = inside_box[~is_middle]
+        answers = answering[~is_middle]
+        rim = whole_rim[answers]
+        # A patch with nothing left answering is read whole, so that its
+        # level is still a number; the witness below is what refuses it.
+        skin[at] = (held if len(held) else inside_box[is_middle]).mean(axis=0)
+        around[at] = (rim if len(rim) else whole_rim).mean(axis=0)
+        detail[at] = _spread(rim)
+        # What a frame of the rim differs from the frame before it by, over
+        # the pixels both of them still answer with. A detector's box moves
+        # and its crop can change size, so only the pairs that line up are
+        # asked. Grain counts twice over two frames, which is the root of two.
+        if before is not None and before[0].shape == whole_rim.shape:
+            both = answers & before[1]
+            if both.any():
+                # In counts, not in the frame's own unsigned type, where one
+                # count below another is two hundred and fifty five above it.
+                moved = whole_rim[both].astype(np.float64) - before[0][both]
+                grain.append(_spread(moved) / np.sqrt(2))
+        before = (whole_rim, answers)
+    return skin, around, _witness(detail, grain)
 
 
-def _middle(
+def _witness(detail: np.ndarray, grain: list[float]) -> float:
+    """How far the rim's detail stands above the grain of the sensor.
+
+    One for a rim with nothing on it, since then its pixels differ from each
+    other by exactly what they differ from themselves by a moment later. More
+    for a rim with anything at all on it, and nothing at all for a rim whose
+    pixels have all stopped answering or stopped moving.
+    """
+    if not grain:
+        return 0.0
+    standing, shaking = float(np.median(detail)), float(np.median(grain))
+    # A rim that does not change by so much as a count from frame to frame
+    # is no witness either, whatever is drawn on it: it is a rim whose pixels
+    # have all stopped at an end of the scale, or a picture with no grain in
+    # it at all, which no sensor sends. Both are a flat refusal here rather
+    # than a division by nothing.
+    return standing / shaking if shaking > 0 else 0.0
+
+
+def _spread(pixels: np.ndarray) -> float:
+    """How far a patch's pixels stand apart, in counts, over its channels."""
+    return float(pixels.std(axis=0).mean()) if len(pixels) else 0.0
+
+
+def _bounds(
     frame: np.ndarray, box: tuple[int, int, int, int]
-) -> np.ndarray:
-    """The middle half of ``box`` in each direction, cut down to the frame.
+) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int]]:
+    """Where ``box`` and its middle fall in ``frame``, each cut down to it.
 
-    The rim of a face's box is hair, ears and whatever stands behind the head,
-    none of which has a pulse and all of which moves with the light and with
-    anything else going on in the room. The middle quarter of its area is
-    cheeks and nose. Kept by where it is rather than by its colour, since a
-    skin colour nobody measured would read some faces and not others.
+    Each is ``(first row, last row, first column, last column)``, the last of
+    each pair one past the end, as a slice takes them.
+
+    The middle is the middle half of the box in each direction, a quarter of
+    its area: cheeks and nose. The rest of the box is hair, ears and whatever
+    stands behind the head, which has no pulse in it and moves with the light
+    and with anything else going on in the room. The middle is kept by where
+    it is rather than by its colour, since a skin colour nobody measured
+    would read some faces and not others.
+
+    Every edge is held inside the frame, the far ones as well as the near:
+    an edge still negative when it is used as a slice counts back from the
+    other side of the frame, and a box wholly off to the left would be read
+    as the whole room instead of refused.
     """
     x, y, width, height = box
     if not (width > 0 and height > 0):
         raise ValueError(f"the face's box must have a size, not be {box}")
     rows, cols = frame.shape[:2]
+    whole = (*_within(y, y + height, rows), *_within(x, x + width, cols))
     left, top = x + width // 4, y + height // 4
-    # Every edge held inside the frame, the far ones as well as the near:
-    # an edge still negative when it is used as a slice counts back from the
-    # other side of the frame, and a box wholly off to the left would be read
-    # as the whole room instead of refused.
-    first_col, last_col = _within(left, left + max(1, width // 2), cols)
-    first_row, last_row = _within(top, top + max(1, height // 2), rows)
-    patch = frame[first_row:last_row, first_col:last_col]
-    if patch.size == 0:
+    middle = (
+        *_within(top, top + max(1, height // 2), rows),
+        *_within(left, left + max(1, width // 2), cols),
+    )
+    if middle[0] == middle[1] or middle[2] == middle[3]:
         raise ValueError(
             f"the middle of the face's box {box} is not in the frame"
         )
-    return patch
-
-
-def _box(frame: np.ndarray, box: tuple[int, int, int, int]) -> np.ndarray:
-    """The whole of ``box``, cut down to the frame."""
-    x, y, width, height = box
-    rows, cols = frame.shape[:2]
-    first_col, last_col = _within(x, x + width, cols)
-    first_row, last_row = _within(y, y + height, rows)
-    return frame[first_row:last_row, first_col:last_col]
+    return whole, middle
 
 
 def _within(first: int, last: int, end: int) -> tuple[int, int]:

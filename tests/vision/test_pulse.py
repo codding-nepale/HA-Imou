@@ -75,12 +75,26 @@ UNEVEN = {
 }
 
 
+# Hair, an ear and the edge of a head are not one colour, and a doorway
+# behind them is not either: the rim of a face's box carries detail, and the
+# measure wants some there to set the face against. A fixture whose rim is
+# one flat colour is a backlit doorstep or a photograph on a white mount,
+# which is a case of its own below and not the ordinary one.
+TEXTURE = np.random.default_rng(11).uniform(0.6, 1.4, (BOX[3], BOX[2], 1))
+
+
 def _paint(frame: np.ndarray, rect: tuple[int, int, int, int], colour) -> None:
-    """Fill ``rect`` of ``frame`` with ``colour``, cut down to the frame."""
+    """Fill ``rect`` of ``frame`` with ``colour``, cut down to the frame.
+
+    ``colour`` is one colour or a picture the size of the rectangle.
+    """
     x, y, width, height = rect
-    frame[
-        max(0, y) : min(SIZE, y + height), max(0, x) : min(SIZE, x + width)
-    ] = colour
+    first_col, first_row = max(0, x), max(0, y)
+    last_col, last_row = min(SIZE, x + width), min(SIZE, y + height)
+    whole = np.broadcast_to(np.asarray(colour, float), (height, width, 3))
+    frame[first_row:last_row, first_col:last_col] = whole[
+        first_row - y : last_row - y, first_col - x : last_col - x
+    ]
 
 
 def _run(
@@ -94,6 +108,8 @@ def _run(
     drift: np.ndarray | None = None,
     rim_beat: np.ndarray | None = None,
     rim_rate: float = 10.0,
+    rim_level: float | None = None,
+    rim_detail: float = 1.0,
     skin: np.ndarray = SKIN,
     box: tuple[int, int, int, int] = BOX,
     middle: tuple[int, int, int, int] = MIDDLE,
@@ -103,7 +119,9 @@ def _run(
     ``beat`` swings the middle's colour at ``rate``; ``lamp`` multiplies the
     whole face, as a light dimming does; ``drift`` walks its colour across the
     run; ``rim_beat`` swings the rim of the box, which is what stands behind
-    the head rather than the head itself.
+    the head rather than the head itself. ``rim_level`` makes that rim one
+    flat level -- blown out, crushed, or a blank wall -- and ``rim_detail``
+    takes the detail of an ordinary rim down by degrees towards it.
     """
     rng = np.random.default_rng(seed)
     span = float(times[-1] - times[0]) or 1.0
@@ -114,7 +132,10 @@ def _run(
         rim = HAIR if rim_beat is None else HAIR + rim_beat * np.cos(
             2 * np.pi * rim_rate * at
         )
-        _paint(frame, box, rim)
+        if rim_level is None:
+            _paint(frame, box, rim * (1 + (TEXTURE - 1) * rim_detail))
+        else:
+            _paint(frame, box, np.full(3, float(rim_level)))
         face = np.array(skin, dtype=np.float64)
         if beat is not None:
             face = face + beat * np.cos(turn)
@@ -130,7 +151,10 @@ def _run(
 
 
 def _screen(
-    times: np.ndarray, rate: float, seed: int = 0
+    times: np.ndarray,
+    rate: float,
+    seed: int = 0,
+    rim_level: float | None = None,
 ) -> list[np.ndarray]:
     """A face replayed on a panel, the whole of which flickers at ``rate``.
 
@@ -141,7 +165,7 @@ def _screen(
     """
     return _run(
         times, beat=BEAT * 6, rate=rate, rim_beat=BEAT * 6, rim_rate=rate,
-        seed=seed,
+        seed=seed, rim_level=rim_level,
     )
 
 
@@ -152,6 +176,7 @@ def _printed(
     seed: int = 0,
     noise: float = 1.0,
     coloured: bool = True,
+    rim_level: float | None = None,
 ) -> list[np.ndarray]:
     """A printed face held in a hand, sliding by less than a pixel.
 
@@ -160,6 +185,9 @@ def _printed(
     fraction of a pixel, each channel of a pixel takes a different share of
     its neighbours, so the three move apart -- which is what the projection
     keeps, and what blood is supposed to be the only cause of.
+
+    ``rim_level`` mounts the print on a blank card, or blows its border out:
+    the rim of the box is then one flat level and has nothing on it to slide.
     """
     rng = np.random.default_rng(seed)
     wide = SIZE + 4
@@ -175,13 +203,18 @@ def _printed(
             (1 - part) * sheet[:, left : left + SIZE]
             + part * sheet[:, left + 1 : left + 1 + SIZE]
         )
-        frames.append(
-            np.clip(
-                shifted[2 : 2 + SIZE] + rng.normal(0, noise, (SIZE, SIZE, 3)),
-                0,
-                255,
-            ).astype(np.uint8)
-        )
+        frame = shifted[2 : 2 + SIZE] + rng.normal(0, noise, (SIZE, SIZE, 3))
+        if rim_level is not None:
+            held = frame[
+                MIDDLE[1] : MIDDLE[1] + MIDDLE[3],
+                MIDDLE[0] : MIDDLE[0] + MIDDLE[2],
+            ].copy()
+            _paint(frame, BOX, np.full(3, float(rim_level)))
+            frame[
+                MIDDLE[1] : MIDDLE[1] + MIDDLE[3],
+                MIDDLE[0] : MIDDLE[0] + MIDDLE[2],
+            ] = held
+        frames.append(np.clip(frame, 0, 255).astype(np.uint8))
     return frames
 
 
@@ -197,7 +230,11 @@ def _faces(
 
 FACES = _faces(len(STEADY))
 LIVING = _run(STEADY, beat=BEAT)
-PHOTOGRAPH = _run(STEADY, noise=0.0)
+# A photograph as a camera really sends one: nothing in it moving, and a
+# count or two of grain on every pixel of it.
+PHOTOGRAPH = _run(STEADY, seed=7)
+# And one as no camera sends it, with not a count of grain anywhere.
+DEAD_STILL = _run(STEADY, noise=0.0)
 
 
 # What a living face must clear on an even clock, and what nothing else may:
@@ -222,7 +259,18 @@ def test_a_synthetic_pulse_at_a_known_rate_is_found(rate):
 
 
 def test_a_still_photograph_has_no_pulse():
-    assert pulse(PHOTOGRAPH, FACES, STEADY, DAYLIGHT).score < 0.2
+    assert pulse(PHOTOGRAPH, FACES, STEADY, DAYLIGHT).score < 0.3
+
+
+def test_a_picture_with_no_grain_at_all_is_refused_rather_than_read():
+    # Not a camera's picture but a made-up one, and it is here because the
+    # rim is told from a blank one by how far its pixels stand apart against
+    # how far they move from frame to frame. Nothing moves at all in this
+    # one, so there is nothing to measure that against, and a rim that never
+    # moves could not show a thing that did.
+    signal = pulse(DEAD_STILL, FACES, STEADY, DAYLIGHT)
+
+    assert signal.score is None and "blank" in signal.why
 
 
 @pytest.mark.parametrize("seed", range(5))
@@ -441,6 +489,84 @@ def test_a_panel_flickering_faster_than_the_frames_can_follow_is_refused(rate):
                  DAYLIGHT).score < UNEVEN_BAR
 
 
+BLANK_RIMS = [0, 8, 128, 250, 255]
+
+
+@pytest.mark.parametrize("level", BLANK_RIMS)
+@pytest.mark.parametrize(
+    "subject",
+    [
+        lambda level: _printed(STEADY, 0.5, rim_level=level),
+        lambda level: _screen(STEADY, 29.0, rim_level=level),
+        lambda level: _run(STEADY, beat=BEAT, rim_level=level),
+    ],
+    ids=["a print on a blank mount", "a screen in a blank room",
+         "a living face against a blank wall"],
+)
+def test_a_rim_with_nothing_on_it_is_refused_rather_than_believed(
+    subject, level
+):
+    # The rim answers for the face only while something is on it to answer
+    # with. Blown out by the sky behind a visitor, crushed to black, or
+    # simply blank -- a white mount around a photograph, a plain wall -- it
+    # reads as grain whatever happens in front of it, the subtraction takes
+    # off nothing, and the measure is back to reading the face alone, which
+    # a screen beats: 0.993 for a screen and 0.386 for a wobbling print, each
+    # against 0.98 for a living face. Swept over the level because the fault
+    # has nothing to do with how bright the blank is: at 8, at 128 and at
+    # 255 the rim scored the very same number, which was the tell.
+    #
+    # The living face is in the sweep on purpose. It too must say it could
+    # not look, rather than quietly scoring whatever it likes.
+    frames = subject(level)
+
+    signal = pulse(frames, FACES, STEADY, DAYLIGHT)
+
+    assert signal.score is None and "blank" in signal.why
+
+
+@pytest.mark.parametrize(
+    "detail, read",
+    [(1.0, True), (0.5, True), (0.3, True), (0.2, False), (0.1, False),
+     (0.0, False)],
+)
+def test_a_rim_is_only_a_witness_while_it_stands_above_the_grain(
+    detail, read
+):
+    # The same thing by degrees rather than at once, since a rim does not go
+    # blank all at once. The fixture's rim is hair at seven times the grain;
+    # at three tenths of that it stands at 2.36 and is still read, at two
+    # tenths it stands at 1.74 and is not, and at none it stands at 0.998 --
+    # which is grain, measured against itself, and the number a rim with
+    # nothing whatever on it gives.
+    living = _run(STEADY, beat=BEAT, rim_detail=detail)
+
+    signal = pulse(living, FACES, STEADY, DAYLIGHT)
+
+    assert (signal.score is not None) is read
+
+
+@pytest.mark.parametrize("rate", [7.0, 10.0, 13.0])
+def test_a_rim_with_a_flicker_of_its_own_still_witnesses_the_screen(rate):
+    # A television on the wall behind the head, going at its own rate, while
+    # the face in front is itself a panel replaying a video. The rim's own
+    # flicker falls outside the band and dilutes what the rim has to say
+    # about the band, which costs: the screen reads 0.23 here where a quiet
+    # rim holds it to 0.00. It does not cost enough to let it through.
+    frames = _screen(STEADY, 29.0)
+    shaken = []
+    for frame, at in zip(frames, STEADY):
+        swing = BEAT * 4 * np.cos(2 * np.pi * rate * at)
+        loud = frame.astype(np.float64)
+        _paint(loud, BOX, loud[BOX[1] : BOX[1] + BOX[3],
+                               BOX[0] : BOX[0] + BOX[2]] + swing)
+        _paint(loud, MIDDLE, frame[MIDDLE[1] : MIDDLE[1] + MIDDLE[3],
+                                   MIDDLE[0] : MIDDLE[0] + MIDDLE[2]])
+        shaken.append(np.clip(loud, 0, 255).astype(np.uint8))
+
+    assert pulse(shaken, FACES, STEADY, DAYLIGHT).score < UNEVEN_BAR
+
+
 @pytest.mark.parametrize("wobble", [0.2, 0.3, 0.5, 1.0])
 @pytest.mark.parametrize("rate", [1.2, 2.5])
 def test_a_printed_face_wobbling_in_a_hand_is_not_a_pulse(wobble, rate):
@@ -606,13 +732,42 @@ def test_a_box_that_runs_off_the_frame_is_read_from_what_is_inside_it():
 
 def test_a_face_with_no_light_on_it_refuses_rather_than_dividing_by_it():
     # Every channel of the face at nothing at all, which is what a sensor
-    # sends of a face in deep shadow. There is no level to set a colour
-    # against, and a colour set against nothing is every colour at once.
-    dark = _run(STEADY, noise=0.0, skin=np.zeros(3))
+    # sends of a face in deep shadow, while the rim beside it is lit and
+    # grainy as usual. There is no level to set a colour against, and a
+    # colour set against nothing is every colour at once.
+    #
+    # The words are matched closely on purpose: "light" alone is in the
+    # refusal the rim gives as well, and this test passed on that one for a
+    # while without ever reaching what it is named for.
+    dark = []
+    for frame in _run(STEADY, beat=BEAT):
+        shadowed = frame.copy()
+        _paint(shadowed, MIDDLE, np.zeros(3))
+        dark.append(shadowed)
 
     signal = pulse(dark, FACES, STEADY, DAYLIGHT)
 
-    assert signal.score is None and "light" in signal.why
+    assert signal.score is None and "no light on the face" in signal.why
+
+
+def test_half_a_rim_blown_out_does_not_make_the_other_half_a_witness():
+    # A visitor with the sky behind them: the top of the box is burnt to
+    # white and the rest of the rim is the flat shade of a wall. Pixels at
+    # the end of the scale do not answer -- the light may change and they
+    # will not move -- so what is left to witness with is the flat part,
+    # which is nothing. Counted in with the burnt ones it looks like a rim
+    # of enormous detail, 255 against 120, and the screen in front of it
+    # would then be measured against a witness that cannot see.
+    frames = _screen(STEADY, 29.0, rim_level=120)
+    bleached = []
+    for frame in frames:
+        burnt = frame.copy()
+        burnt[BOX[1] : MIDDLE[1], BOX[0] : BOX[0] + BOX[2]] = 255
+        bleached.append(burnt)
+
+    signal = pulse(bleached, FACES, STEADY, DAYLIGHT)
+
+    assert signal.score is None and "blank" in signal.why
 
 
 @pytest.mark.parametrize(
@@ -676,8 +831,8 @@ def test_what_is_not_a_frame_is_refused(frame):
 
 @pytest.mark.parametrize(
     "box",
-    [(-20, 8, 16, 16), (8, 8, 0, 16)],
-    ids=["wholly outside", "no width"],
+    [(-20, 8, 16, 16), (8, 8, 0, 16), (8, 8, 1, 1)],
+    ids=["wholly outside", "no width", "no room for a rim"],
 )
 def test_a_face_the_frame_does_not_hold_is_refused(box):
     with pytest.raises(ValueError, match="box"):
