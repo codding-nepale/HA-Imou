@@ -29,7 +29,8 @@ def run_graph(
             f"the bundle must name an opset of at least {MIN_OPSET}, found {opset!r}"
         )
     for name in bundle.inputs:
-        if name not in feeds:
+        # None would reach an operator as an input the model left out.
+        if feeds.get(name) is None:
             raise ValueError(f"no feed for graph input {name!r}")
 
     # Only the declared inputs are taken from the feeds, so that a stray one

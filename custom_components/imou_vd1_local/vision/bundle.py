@@ -10,8 +10,18 @@ input size and score threshold, the five reference points SFace's faces
 are aligned to, the scale each liveness model crops at. The code that runs
 a model reads them from there instead of holding numbers of its own, so
 the conversion tool must write them. Which keys exist differs from one
-model to the next, so none is checked here: the mapping is handed on as it
-was written.
+model to the next, so loading checks none of them: the mapping is handed on
+as it was written.
+
+One key is required of every bundle all the same. ``meta["opset"]`` is the
+ONNX opset the model was exported with, an int of at least 13, without which
+the graph is refused when it is run: before 13 some operators read the same
+attributes differently.
+
+In a node's ``inputs``, ``null`` stands for an optional input the model left
+out, and holds its place so that those after it keep theirs. One in the slot
+of an input the operator cannot do without is refused when the graph is run,
+as is an attribute whose value is ``null``.
 """
 
 from __future__ import annotations

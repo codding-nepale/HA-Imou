@@ -92,6 +92,15 @@ def test_a_node_reading_what_is_not_there_yet_says_so_by_name():
         run_graph(bundle, {"input": INPUT})
 
 
+def test_a_feed_that_is_null_is_refused_by_name():
+    # Passed on, it would read as an optional input the model left out.
+    bundle = _bundle(
+        _node("Clip", ["zero", "input"], "output"), weights={"zero": _array(0)}
+    )
+    with pytest.raises(ValueError, match="'input'"):
+        run_graph(bundle, {"input": None})
+
+
 def test_an_omitted_input_keeps_its_place():
     # Clip's inputs are x, low, high. With the gap closed up, the 4 would be
     # read as the lower bound and give [4, 4, 9].

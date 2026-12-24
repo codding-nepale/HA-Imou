@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 DOMAIN = "imou_vd1_local"
 
 # Config entry
@@ -354,3 +356,49 @@ SERVICE_STOP_RECORD = "stop_record"
 # Read-only, for the moment a control refuses and nobody can say why.
 SERVICE_CAPABILITIES = "capabilities"
 EVENT_RECORDING_FAILED = "imou_vd1_local_recording_failed"
+
+
+# --- Vision models ----------------------------------------------------------
+# The weights are not in the repository: ``vision/fetch.py`` downloads them on
+# first use and refuses any file whose size or SHA-256 differs from what is
+# written here.
+
+
+@dataclass(frozen=True)
+class BundleFile:
+    """What one file of a bundle must be to be accepted."""
+
+    sha256: str
+    size: int
+
+
+@dataclass(frozen=True)
+class ModelSource:
+    """Where a model's bundle is served from, and the files that make it up."""
+
+    url: str
+    files: dict[str, BundleFile]
+
+
+# NOT YET RECORDED. The bundles are made by the conversion tool, which does not
+# exist yet: it is what fills in each file's digest and size, and nothing has
+# been published under the URLs below. A blank is never downloaded. Do not
+# type a value in by hand -- take it from the file the tool wrote.
+_UNRECORDED = BundleFile(sha256="", size=0)
+
+_MODEL_RELEASES = "https://github.com/codding-nepale/HA-Imou/releases/download"
+
+MODELS: dict[str, ModelSource] = {
+    name: ModelSource(
+        f"{_MODEL_RELEASES}/model-{name}",
+        {"graph.json": _UNRECORDED, "weights.npz": _UNRECORDED},
+    )
+    # The detector, the identity model, and the two that make up liveness.
+    for name in ("yunet", "sface", "liveness_v2", "liveness_v1se")
+}
+
+# Longest one file may take. The identity model is tens of megabytes and the
+# line may be slow; this only ends a transfer that is going nowhere.
+MODEL_DOWNLOAD_TIMEOUT = 600
+# A release download is redirected once to where the file really is.
+MODEL_MAX_REDIRECTS = 5

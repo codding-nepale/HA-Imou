@@ -271,3 +271,67 @@ def test_clip_refuses_bounds_written_the_old_way():
 def test_no_operator_passes_over_an_attribute_it_does_not_know(op):
     with pytest.raises(ValueError, match=f"{op}: unsupported attribute 'surprise'"):
         OPS[op](_f32([1.0]), attrs={"surprise": 1})
+
+
+# How many of each operator's inputs it cannot do without, written out from
+# ONNX rather than read off the code under test. Concat takes any number, all
+# of them needed, so it is checked with two.
+_REQUIRED = {
+    "Relu": 1,
+    "PRelu": 2,
+    "Sigmoid": 1,
+    "Softmax": 1,
+    "Add": 2,
+    "Sub": 2,
+    "Mul": 2,
+    "Div": 2,
+    "Concat": 2,
+    "Reshape": 2,
+    "Transpose": 1,
+    "Flatten": 1,
+    "Clip": 1,
+    "Slice": 3,
+    "Pad": 2,
+    "Conv": 2,
+    "MaxPool": 1,
+    "AveragePool": 1,
+    "GlobalAveragePool": 1,
+    "BatchNormalization": 5,
+    "Gemm": 2,
+    "MatMul": 2,
+}
+
+
+def test_every_operator_has_its_required_inputs_listed():
+    assert set(_REQUIRED) == set(OPS)
+
+
+@pytest.mark.parametrize(
+    ("op", "slot"),
+    [(op, slot) for op, count in _REQUIRED.items() for slot in range(count)],
+)
+def test_a_null_in_a_required_input_is_refused_by_name(op, slot):
+    inputs: list = [_f32([[1.0]])] * _REQUIRED[op]
+    inputs[slot] = None
+    with pytest.raises(ValueError, match=f"{op}: input {slot} is required"):
+        OPS[op](*inputs, attrs={})
+
+
+@pytest.mark.parametrize("op", sorted(_REQUIRED))
+def test_a_required_input_left_off_the_end_is_refused_by_name(op):
+    # Concat has no fixed count, so only none at all is too few for it.
+    given = 0 if op == "Concat" else _REQUIRED[op] - 1
+    with pytest.raises(ValueError, match=f"{op}: input {given} is required"):
+        OPS[op](*[_f32([[1.0]])] * given, attrs={})
+
+
+def test_a_concat_without_its_axis_is_refused():
+    with pytest.raises(ValueError, match="Concat: no axis"):
+        OPS["Concat"](_f32([1.0]), _f32([2.0]), attrs={})
+
+
+@pytest.mark.parametrize("op", ["Concat", "Softmax"])
+def test_a_null_attribute_is_refused_rather_than_read_as_every_axis(op):
+    inputs = [_f32([[1.0, 2.0]])] * _REQUIRED[op]
+    with pytest.raises(ValueError, match=f"{op}: null attribute 'axis'"):
+        OPS[op](*inputs, attrs={"axis": None})

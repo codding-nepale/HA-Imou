@@ -5,11 +5,14 @@ order ONNX lists them, then the node's attributes as ``attrs``. An
 optional input a model left out may be passed as ``None`` or not at all,
 so it is always one with a default. An attribute left out means what ONNX
 says it means. An attribute an operator does not act on is refused, since
-passing over it would give numbers that look right and are not.
+passing over it would give numbers that look right and are not. So is a
+``None`` where an operator cannot do without an input, and a ``None`` as the
+value of an attribute, which numpy tends to read as "every axis".
 """
 
 from __future__ import annotations
 
+import inspect
 import math
 from collections.abc import Callable
 from typing import Any
@@ -35,14 +38,35 @@ def _operator(
     slightest excuse, which would double what every later node has to hold
     and compute. Both are seen to here, once, so that no operator has to
     remember them.
+
+    Which inputs it cannot do without is read off the function: those with no
+    default, and every one of a ``*inputs``.
     """
 
     def register(function: Callable[..., Any]) -> Callable[..., np.ndarray]:
+        positional = [
+            parameter
+            for parameter in inspect.signature(function).parameters.values()
+            if parameter.kind is not parameter.KEYWORD_ONLY
+        ]
+        variadic = any(p.kind is p.VAR_POSITIONAL for p in positional)
+        required = sum(
+            p.default is p.empty and p.kind is not p.VAR_POSITIONAL
+            for p in positional
+        )
+
         def run(*inputs: np.ndarray | None, attrs: Attrs) -> np.ndarray:
             unknown = sorted(set(attrs).difference(honoured))
             if unknown:
                 keys = ", ".join(map(repr, unknown))
                 raise ValueError(f"{name}: unsupported attribute {keys}")
+            for key, value in attrs.items():
+                if value is None:
+                    raise ValueError(f"{name}: null attribute {key!r}")
+            needed = max(len(inputs), 1) if variadic else required
+            for slot in range(needed):
+                if slot >= len(inputs) or inputs[slot] is None:
+                    raise ValueError(f"{name}: input {slot} is required")
             return np.asarray(function(*inputs, attrs=attrs), dtype=np.float32)
 
         OPS[name] = run
@@ -115,6 +139,9 @@ def _div(a: np.ndarray, b: np.ndarray, *, attrs: Attrs) -> np.ndarray:
 
 @_operator("Concat", "axis")
 def _concat(*inputs: np.ndarray, attrs: Attrs) -> np.ndarray:
+    # ONNX gives it no default.
+    if "axis" not in attrs:
+        raise ValueError("Concat: no axis")
     return np.concatenate(inputs, axis=attrs["axis"])
 
 
