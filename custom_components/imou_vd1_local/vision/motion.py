@@ -138,8 +138,9 @@ _PAIR_WINDOW = 2.0
 # fraction of the grain itself times the square root of what the run holds.
 # Measured over eight thousand runs of five landmarks, from eleven frames at
 # five a second to three hundred at thirty, where it scattered about zero
-# with a standard deviation of 0.69 and never exceeded 3.6, whatever the size
-# of the grain; five is taken, which leaves two standard deviations over.
+# with a standard deviation of 0.67 and never exceeded 3.3, whatever the size
+# of the grain; five is taken, which leaves two and a half standard
+# deviations over.
 #
 # What the run holds is counted as the pairs times the landmarks less two,
 # because a similarity fitted to each frame uses four of the two numbers a
@@ -309,10 +310,21 @@ def micro_motion(faces: Sequence[Face], times: Sequence[float]) -> Signal:
                 "read as grain",
             )
 
+    # Both halves of the comparison over exactly the same frames, each
+    # counted as often as it was paired. A frame with no partner near the lag
+    # -- the two at the ends of every run, and any the far side of a gap --
+    # would otherwise raise the spread while raising nothing that is taken
+    # off it, and one landmark put thirty pixels wrong in one such frame read
+    # as a stir of 0.62 where the same thing in a paired frame read nothing.
+    # Counted this way the two agree exactly, pair by pair: the jump of a
+    # pair is the scatter of its first frame plus the scatter of its second,
+    # and those two frames are precisely what the spread is averaged over.
+    used = np.concatenate([first, second])
+    stayed = left[used]
     # About each landmark's own place over the run: a landmark the fit never
     # quite accounts for sits a little off in every frame, and sitting off is
     # not moving.
-    spread = float((np.abs(left - left.mean(axis=0)) ** 2).mean())
+    spread = float((np.abs(stayed - stayed.mean(axis=0)) ** 2).mean())
     jump = float(jumped.mean())
     # Scatter that has forgotten itself by the time the second frame is taken
     # jumps twice its own variance, so half the jump is what the grain
@@ -327,7 +339,7 @@ def micro_motion(faces: Sequence[Face], times: Sequence[float]) -> Signal:
     stir = float(np.sqrt(max(0.0, spread - jump / 2 - margin)))
     return Signal(
         stir / (stir + _ORDINARY_STIR),
-        f"read from {said} over {span:.1f} s",
+        f"read from {said} over {span:.1f} s, {len(first)} pairs of them",
     )
 
 

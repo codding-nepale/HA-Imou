@@ -414,6 +414,41 @@ def test_a_landmark_put_wrong_for_a_few_frames_is_not_stirring(
     assert signal.score is None or signal.score < FAKE
 
 
+@pytest.mark.parametrize(
+    "clock", dict(even=STEADY, **UNEVEN).values(),
+    ids=dict(even=STEADY, **UNEVEN),
+)
+@pytest.mark.parametrize("where", ["first", "second", "middle", "last but one",
+                                   "last"])
+def test_a_landmark_mislaid_in_one_frame_is_not_a_stir_wherever_it_falls(
+    clock, where
+):
+    # Swept across where in the run the frame falls as well as how far the
+    # landmark is put wrong, because the two together are what let this
+    # through: the grain was averaged over the frames that found a partner a
+    # fifth of a second away, while the spread it was taken from was averaged
+    # over every frame. A frame with no partner -- the two at the ends of any
+    # run, and any frame the far side of a gap -- then raised the spread
+    # without raising anything that was taken off it. One landmark thirty
+    # pixels wrong in a single such frame scored 0.62 on an even clock and
+    # 0.65 on a stalling one, where the same thing in the middle of an even
+    # run scored nothing: the asymmetry was the tell, and it is what this
+    # test asserts away. Both halves are now averaged over the same frames,
+    # each counted as often as it was paired.
+    at = {"first": 0, "second": 1, "middle": len(clock) // 2,
+          "last but one": len(clock) - 2, "last": len(clock) - 1}[where]
+
+    for pixels in (15.0, 30.0, 60.0, 120.0):
+        for seed in range(2):
+            mislaid = _track(clock, grain=GRAIN, seed=seed).astype(np.float64)
+            mislaid[at, 0] += pixels
+            signal = micro_motion(
+                _faces(mislaid.astype(np.float32)), clock
+            )
+
+            assert signal.score is None or signal.score == 0.0
+
+
 @pytest.mark.parametrize("seed", range(5))
 def test_landmarks_that_jump_wildly_are_refused_and_not_merely_scored_low(
     seed,
@@ -934,6 +969,11 @@ def test_what_was_measured_is_said_in_words_with_the_score():
 
     assert isinstance(signal, Signal)
     assert "120 frames" in signal.why and "4.0 s" in signal.why
+    # How many pairs, as well as how many frames: a run can hold plenty of
+    # frames and few pairs -- a stream that stalls, or one with a hole -- and
+    # the pairs are what the answer rests on. The verdict weighs a thin run
+    # differently, and it can only do that if it is told.
+    assert "117 pairs" in signal.why
 
 
 def test_one_gap_in_the_middle_does_not_make_the_whole_run_slow():
