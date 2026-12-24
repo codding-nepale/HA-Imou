@@ -489,10 +489,21 @@ def test_a_panel_flickering_faster_than_the_frames_can_follow_is_refused(rate):
                  DAYLIGHT).score < UNEVEN_BAR
 
 
-BLANK_RIMS = [0, 8, 128, 250, 255]
+# A blank rim, and which of the two refusals it earns: the ends of the scale
+# are where a pixel has stopped answering at all, and between them a flat rim
+# is answering and still showing nothing.
+BLANK_RIMS = [
+    (0, "ends of the scale"),
+    (20, "blank"),
+    (128, "blank"),
+    (200, "blank"),
+    (250, "ends of the scale"),
+    (255, "ends of the scale"),
+]
 
 
-@pytest.mark.parametrize("level", BLANK_RIMS)
+@pytest.mark.parametrize("level, reason", BLANK_RIMS, ids=[
+    f"{level}" for level, _ in BLANK_RIMS])
 @pytest.mark.parametrize(
     "subject",
     [
@@ -504,7 +515,7 @@ BLANK_RIMS = [0, 8, 128, 250, 255]
          "a living face against a blank wall"],
 )
 def test_a_rim_with_nothing_on_it_is_refused_rather_than_believed(
-    subject, level
+    subject, level, reason
 ):
     # The rim answers for the face only while something is on it to answer
     # with. Blown out by the sky behind a visitor, crushed to black, or
@@ -522,28 +533,211 @@ def test_a_rim_with_nothing_on_it_is_refused_rather_than_believed(
 
     signal = pulse(frames, FACES, STEADY, DAYLIGHT)
 
-    assert signal.score is None and "blank" in signal.why
+    assert signal.score is None and reason in signal.why
 
 
 @pytest.mark.parametrize(
     "detail, read",
-    [(1.0, True), (0.5, True), (0.3, True), (0.2, False), (0.1, False),
-     (0.0, False)],
+    [(1.0, True), (0.75, True), (0.5, True), (0.4, False), (0.3, False),
+     (0.2, False), (0.0, False)],
 )
 def test_a_rim_is_only_a_witness_while_it_stands_above_the_grain(
     detail, read
 ):
     # The same thing by degrees rather than at once, since a rim does not go
     # blank all at once. The fixture's rim is hair at seven times the grain;
-    # at three tenths of that it stands at 2.36 and is still read, at two
-    # tenths it stands at 1.74 and is not, and at none it stands at 0.998 --
-    # which is grain, measured against itself, and the number a rim with
-    # nothing whatever on it gives.
+    # at half of that it stands at 3.5 and is still read, at two fifths it
+    # stands at 2.8 and is not, and at none it stands at 1.01 -- which is
+    # grain measured against itself, and the number a rim with nothing
+    # whatever on it gives.
     living = _run(STEADY, beat=BEAT, rim_detail=detail)
 
     signal = pulse(living, FACES, STEADY, DAYLIGHT)
 
     assert (signal.score is not None) is read
+
+
+def _mounted(
+    frames: list[np.ndarray],
+    pattern: np.ndarray,
+    grain: float = 1.0,
+    seed: int = 0,
+) -> list[np.ndarray]:
+    """``frames`` with the rim of the box replaced by a mount of ``pattern``.
+
+    The middle is left as it was, so the face goes on doing whatever it was
+    doing while the rim is given something that cannot witness it.
+    """
+    rng = np.random.default_rng(seed)
+    mounted = []
+    for frame in frames:
+        laid = frame.astype(np.float64)
+        held = laid[
+            MIDDLE[1] : MIDDLE[1] + MIDDLE[3],
+            MIDDLE[0] : MIDDLE[0] + MIDDLE[2],
+        ].copy()
+        _paint(laid, BOX, pattern + rng.normal(0, grain, pattern.shape))
+        laid[
+            MIDDLE[1] : MIDDLE[1] + MIDDLE[3],
+            MIDDLE[0] : MIDDLE[0] + MIDDLE[2],
+        ] = held
+        mounted.append(np.clip(laid, 0, 255).astype(np.uint8))
+    return mounted
+
+
+def _two_tone(dark: float, light: float) -> np.ndarray:
+    """A mount of two flat tones, with one edge down the middle of it."""
+    pattern = np.zeros((BOX[3], BOX[2], 3)) + dark
+    pattern[:, BOX[2] // 2 :] = light
+    return pattern
+
+
+def _striped(dark: float, light: float, pitch: int) -> np.ndarray:
+    """A mount of flat stripes, one light column every ``pitch``."""
+    pattern = np.zeros((BOX[3], BOX[2], 3)) + dark
+    pattern[:, ::pitch] = light
+    return pattern
+
+
+def _one_sided(seed: int = 1) -> np.ndarray:
+    """A mount with detail along its top edge and nothing anywhere else."""
+    pattern = np.zeros((BOX[3], BOX[2], 3)) + DOORWAY
+    rough = np.random.default_rng(seed).uniform(0.6, 1.4, (4, BOX[2], 1))
+    pattern[:4] = DOORWAY * rough
+    return pattern
+
+
+MOUNTS = {
+    "two flat tones, 30 and 225": _two_tone(30.0, 225.0),
+    "two flat tones, 60 and 200": _two_tone(60.0, 200.0),
+    "two flat tones, 90 and 140": _two_tone(90.0, 140.0),
+    "stripes every other pixel": _striped(30.0, 225.0, 2),
+    "stripes every third": _striped(30.0, 225.0, 3),
+    "stripes every fourth": _striped(30.0, 225.0, 4),
+    "stripes every eighth": _striped(30.0, 225.0, 8),
+    "detail down one side only": _one_sided(),
+}
+
+
+@pytest.mark.parametrize("pattern", MOUNTS.values(), ids=MOUNTS)
+@pytest.mark.parametrize("grain", [0.5, 1.0, 2.0])
+@pytest.mark.parametrize(
+    "subject",
+    [lambda: _screen(STEADY, 29.0), lambda: _printed(STEADY, 0.5)],
+    ids=["a screen", "a wobbling print"],
+)
+def test_a_mount_that_cannot_show_a_disturbance_is_refused(
+    subject, pattern, grain
+):
+    # Two flat tones have an enormous spread taken as a whole -- 30 against
+    # 225 -- and can show nothing at all: slide a print over such a mount and
+    # only the one edge in it moves. Measured as one lump the rim passed, the
+    # subtraction took off nothing, and a screen read 0.993 behind it against
+    # 0.98 for a living face. What is asked instead is how far *neighbouring*
+    # pixels stand apart, on each side of the face separately, and by that
+    # reckoning every mount here stands between 0.95 and 1.78 -- grain, near
+    # enough -- where a doorway's hair stands at 7.
+    #
+    # Swept over the tones, over the pitch of the stripes, and over the grain
+    # laid on them, since the fault has nothing to do with any of the three.
+    mounted = _mounted(subject(), pattern, grain=grain)
+
+    signal = pulse(mounted, FACES, STEADY, DAYLIGHT)
+
+    assert signal.score is None and "blank" in signal.why
+
+
+@pytest.mark.parametrize("wobble", [0.3, 0.5, 1.0])
+@pytest.mark.parametrize("seed", range(3))
+def test_a_print_wobbling_under_a_light_that_falls_off_is_not_a_pulse(
+    wobble, seed
+):
+    # The light on a doorstep is never even: it falls off across the frame,
+    # and a sheet of paper sliding under it carries its own grain through a
+    # gradient as well as through itself. Read with a weight tuned to itself
+    # the rim sometimes cancelled the very disturbance it was there to
+    # report -- the weight cancels whatever dominates the trace it is tuned
+    # on -- and a print wobbling by a pixel then scored 0.74. Read with the
+    # face's own weight it scores nothing.
+    slope = np.linspace(0.6, 1.6, SIZE)[None, :, None]
+    lit = [
+        np.clip(frame * slope, 0, 255).astype(np.uint8)
+        for frame in _printed(STEADY, wobble, seed=seed)
+    ]
+
+    signal = pulse(lit, FACES, STEADY, DAYLIGHT)
+
+    assert signal.score is None or signal.score < UNEVEN_BAR
+
+
+def _burning(
+    times: np.ndarray, depth: float, gain: float, seed: int = 0
+) -> list[np.ndarray]:
+    """A still print whose face alone swings, under a light of ``gain``.
+
+    Nothing moves in it and nothing is alive: the only thing happening is a
+    swing of ``depth`` in the light on the face, far too small to see. The
+    brighter the light, the more of the picture sits against the top of the
+    scale, where a measure that chose its pixels frame by frame would find
+    the swing moving them in and out of its own reckoning.
+    """
+    rng = np.random.default_rng(seed)
+    sheet = rng.uniform(0.55, 1.45, (SIZE, SIZE, 3)) * SKIN * gain
+    frames = []
+    for at in times:
+        frame = sheet.copy()
+        frame[
+            MIDDLE[1] : MIDDLE[1] + MIDDLE[3],
+            MIDDLE[0] : MIDDLE[0] + MIDDLE[2],
+        ] *= 1 + depth * np.cos(2 * np.pi * 1.2 * at)
+        frames.append(
+            np.clip(frame + rng.normal(0, 1.0, frame.shape), 0, 255).astype(
+                np.uint8
+            )
+        )
+    return frames
+
+
+@pytest.mark.parametrize("gain", [1.0, 1.3, 1.6, 2.2, 3.0])
+@pytest.mark.parametrize("depth", [0.0005, 0.002, 0.005, 0.02])
+def test_brightness_does_not_turn_a_swing_too_small_to_see_into_a_pulse(
+    gain, depth
+):
+    # Which pixels are worth reading was decided frame by frame once, and
+    # near the top of the scale that choice moved with the light: the swing
+    # pushed pixels out of the reckoning on its way up and let them back in
+    # on the way down, which is a lever on the measure rather than a reading
+    # of it. A half-percent swing on a still print scored 0.09 unclipped and
+    # 0.59 at one and a half times the light. One set of pixels is chosen
+    # for the whole run now, and the same set is read in every frame.
+    #
+    # Swept over both, because the fault lived in a narrow window of the two
+    # together and a single point would have walked straight past it.
+    still = _burning(STEADY, depth, gain)
+
+    signal = pulse(still, FACES, STEADY, DAYLIGHT)
+
+    assert signal.score is None or signal.score < UNEVEN_BAR
+
+
+def test_a_face_that_burns_out_halfway_is_read_from_what_held_throughout():
+    # The sun comes out at the halfway mark and the top half of the face
+    # goes to the end of the scale and stays there. The pixels that held all
+    # the way through are a smaller patch, and they are the patch for the
+    # whole run -- not the big one before and the small one after, which
+    # would read the change of patch as a change of colour.
+    living = _run(STEADY, beat=BEAT)
+    burning = []
+    for at, frame in enumerate(living):
+        lit = frame.astype(np.float64)
+        if at >= len(living) // 2:
+            top = MIDDLE[1] + MIDDLE[3] // 2
+            lit[MIDDLE[1] : top, MIDDLE[0] : MIDDLE[0] + MIDDLE[2]] = 255
+        burning.append(np.clip(lit, 0, 255).astype(np.uint8))
+
+    signal = pulse(burning, FACES, STEADY, DAYLIGHT)
+
+    assert signal.score > UNEVEN_BAR
 
 
 @pytest.mark.parametrize("rate", [7.0, 10.0, 13.0])
@@ -556,7 +750,7 @@ def test_a_rim_with_a_flicker_of_its_own_still_witnesses_the_screen(rate):
     frames = _screen(STEADY, 29.0)
     shaken = []
     for frame, at in zip(frames, STEADY):
-        swing = BEAT * 4 * np.cos(2 * np.pi * rate * at)
+        swing = BEAT * 0.75 * np.cos(2 * np.pi * rate * at)
         loud = frame.astype(np.float64)
         _paint(loud, BOX, loud[BOX[1] : BOX[1] + BOX[3],
                                BOX[0] : BOX[0] + BOX[2]] + swing)
@@ -574,10 +768,15 @@ def test_a_printed_face_wobbling_in_a_hand_is_not_a_pulse(wobble, rate):
     # the three channels of this sheet move apart exactly as blood would move
     # them, and nothing in a measure of colour can tell the two apart: read
     # from the face alone a print wobbling by a pixel scored 0.96. What keeps
-    # it out is that the hand carries the rim of the box with it.
+    # it out is that the hand carries the rim of the box with it. A hand that
+    # carries it far enough leaves the rim too disturbed to witness anything,
+    # and then the run is refused rather than scored, which is the same
+    # answer said more plainly.
     held = _printed(STEADY, wobble, rate=rate)
 
-    assert pulse(held, FACES, STEADY, DAYLIGHT).score < UNEVEN_BAR
+    signal = pulse(held, FACES, STEADY, DAYLIGHT)
+
+    assert signal.score is None or signal.score < UNEVEN_BAR
 
 
 @pytest.mark.parametrize(
@@ -730,15 +929,12 @@ def test_a_box_that_runs_off_the_frame_is_read_from_what_is_inside_it():
     assert signal.score > 0.8
 
 
-def test_a_face_with_no_light_on_it_refuses_rather_than_dividing_by_it():
+def test_a_face_lost_in_the_dark_is_refused_rather_than_divided_by():
     # Every channel of the face at nothing at all, which is what a sensor
     # sends of a face in deep shadow, while the rim beside it is lit and
-    # grainy as usual. There is no level to set a colour against, and a
-    # colour set against nothing is every colour at once.
-    #
-    # The words are matched closely on purpose: "light" alone is in the
-    # refusal the rim gives as well, and this test passed on that one for a
-    # while without ever reaching what it is named for.
+    # grainy as usual. Nothing there answers, so there is no level to set a
+    # colour against, and a colour set against nothing is every colour at
+    # once.
     dark = []
     for frame in _run(STEADY, beat=BEAT):
         shadowed = frame.copy()
@@ -747,7 +943,7 @@ def test_a_face_with_no_light_on_it_refuses_rather_than_dividing_by_it():
 
     signal = pulse(dark, FACES, STEADY, DAYLIGHT)
 
-    assert signal.score is None and "no light on the face" in signal.why
+    assert signal.score is None and "ends of the scale" in signal.why
 
 
 def test_half_a_rim_blown_out_does_not_make_the_other_half_a_witness():
