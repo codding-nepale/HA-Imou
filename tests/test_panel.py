@@ -412,3 +412,91 @@ async def test_keeping_a_directory_wearing_a_clips_name_is_refused(
         keep=True,
     )
     assert reply["error"]["code"] == "not_found"
+
+
+# -- the face recognition settings --------------------------------------------- #
+
+
+async def test_the_face_settings_start_switched_off_and_at_their_defaults(
+    hass, hass_ws_client, entry, media
+):
+    """Off by default, and the two thresholds are the design's own numbers."""
+    client = await hass_ws_client(hass)
+    reply = await call(client, "settings/get", entry_id=entry.entry_id)
+    settings = reply["result"]
+    assert settings["face_enabled"] is False
+    assert settings["face_certain"] == 75
+    assert settings["face_doubt"] == 55
+    assert settings["face_accept_undetermined"] is False
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"face_certain": 101},
+        {"face_certain": 0},
+        {"face_doubt": 101},
+        {"face_doubt": 0},
+        {"face_certain": "most of the time"},
+        {"face_certain": True},
+        {"face_enabled": "yes"},
+        {"face_accept_undetermined": 1},
+    ],
+)
+async def test_a_face_setting_that_makes_no_sense_is_refused(
+    hass, hass_ws_client, entry, media, changes
+):
+    client = await hass_ws_client(hass)
+    reply = await call(client, "settings/set", entry_id=entry.entry_id, changes=changes)
+    assert not reply["success"]
+    assert reply["error"]["code"] == "invalid_format"
+
+
+async def test_a_doubt_threshold_at_or_above_the_certain_one_is_refused(
+    hass, hass_ws_client, entry, media
+):
+    """The band between them is the whole point.
+
+    Equal thresholds leave no band at all, and a doubt above certain inverts
+    it: a face would be asked about *because* it matched well. Neither
+    raises anything on its own, so the refusal has to happen here.
+    """
+    client = await hass_ws_client(hass)
+    for changes in ({"face_doubt": 75, "face_certain": 75}, {"face_doubt": 80, "face_certain": 60}):
+        reply = await call(
+            client, "settings/set", entry_id=entry.entry_id, changes=changes
+        )
+        assert not reply["success"], changes
+        assert "face_doubt" in reply["error"]["message"]
+
+
+async def test_the_two_thresholds_are_judged_together_even_when_one_is_sent(
+    hass, hass_ws_client, entry, media
+):
+    """The half that matters.
+
+    A page sends only what the owner touched. Judging the change on its own
+    would let a doubt of 90 past a stored certain of 75, because each number
+    is fine by itself — it is the pair that is wrong.
+    """
+    client = await hass_ws_client(hass)
+    reply = await call(
+        client, "settings/set", entry_id=entry.entry_id, changes={"face_doubt": 90}
+    )
+    assert not reply["success"]
+    assert "face_doubt" in reply["error"]["message"]
+
+
+async def test_a_face_setting_the_pair_allows_is_saved(
+    hass, hass_ws_client, entry, media
+):
+    client = await hass_ws_client(hass)
+    reply = await call(
+        client,
+        "settings/set",
+        entry_id=entry.entry_id,
+        changes={"face_enabled": True, "face_certain": 90, "face_doubt": 60},
+    )
+    assert reply["success"]
+    assert reply["result"]["face_certain"] == 90
+    assert reply["result"]["face_doubt"] == 60

@@ -157,6 +157,14 @@ MAX_SPELLED_SPAN = 256
 # a bug thread, and a free-form field somebody else fills in should not
 # be copied out whole and unread.
 MAX_LABEL = 80
+# How sure the recogniser must be, as a percentage, before it says a name
+# outright, and how sure before it is worth asking a human. Between the two
+# lies the band where a face is plausible and not certain. Both are
+# provisional: the design says so, and the configuration page repeats it,
+# because no calibration has run at this door yet and a number nobody
+# measured has no business looking settled.
+DEFAULT_FACE_CERTAIN = 75
+DEFAULT_FACE_DOUBT = 55
 PROP_POWER_VLOG = "power.mode.vlog"
 PROP_POWER_AUTOSAVE = "power.mode.autoSave"
 PROP_POWER_THRESHOLD = "power.mode.saveThreshold"

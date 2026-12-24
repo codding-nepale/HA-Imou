@@ -40,12 +40,21 @@ SWEEP_EVERY = timedelta(hours=1)
 # one of our clips, whatever else it may be.
 _CLIP_NAME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}/[0-9]{2}-[0-9]{2}-[0-9]{2}\.mp4")
 
-_BOOLEANS = ("enabled", "continuous", "hold_ready")
+_BOOLEANS = (
+    "enabled",
+    "continuous",
+    "hold_ready",
+    "face_enabled",
+    "face_accept_undetermined",
+    "face_debug",
+)
 _BOUNDS = {
     "clip_seconds": (1, MAX_CLIP_SECONDS),
     "segment_seconds": (1, MAX_CLIP_SECONDS),
     "keep_days": (1, 36500),
     "keep_gigabytes": (1, 1_000_000),
+    "face_certain": (1, 100),
+    "face_doubt": (1, 100),
 }
 
 
@@ -200,6 +209,28 @@ def _invalid(settings: dict[str, Any]) -> str | None:
     return None
 
 
+def _contradicts(settings: dict[str, Any]) -> str | None:
+    """What no single setting can be wrong about on its own.
+
+    The band between the two face thresholds is the whole reason there are
+    two. Equal ones leave no band at all, and a doubt above certain turns it
+    inside out: a face would be asked about *because* it matched well.
+    Neither arrangement raises anything afterwards -- it simply stops
+    asking, or asks about the wrong people -- so it has to be refused here.
+
+    Judged on the settings as they will stand, not on the ones sent: a page
+    sends only what was touched, and a doubt of 90 is perfectly reasonable
+    until you read it beside a certain of 75.
+    """
+    doubt, certain = settings.get("face_doubt"), settings.get("face_certain")
+    if isinstance(doubt, int) and isinstance(certain, int) and doubt >= certain:
+        return (
+            f"face_doubt ({doubt}) must be below face_certain ({certain}), "
+            "or there is no band left to ask about"
+        )
+    return None
+
+
 def _camera_of(hass: HomeAssistant, entry_id: str) -> str | None:
     for entity in er.async_entries_for_config_entry(er.async_get(hass), entry_id):
         # A disabled entity has no state at all, so naming it here would get
@@ -262,6 +293,12 @@ async def ws_settings_set(hass: HomeAssistant, connection, msg) -> None:
     if recorder is None:
         return
     problem = _invalid(msg["changes"])
+    if problem is None:
+        # Against the settings as they will stand once this is written, not
+        # against the handful the page happened to send.
+        problem = _contradicts(
+            {**recorder.store.settings(msg["entry_id"]), **msg["changes"]}
+        )
     if problem is None:
         try:
             result = await recorder.store.async_set(msg["entry_id"], msg["changes"])

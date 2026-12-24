@@ -17,6 +17,10 @@ async def test_settings_start_from_the_defaults(hass):
         "skip_entity": None, "skip_when": None,
         "clip_seconds": 30, "continuous": False, "segment_seconds": 600,
         "hold_ready": False, "keep_days": 14, "keep_gigabytes": 5,
+        # Face recognition. Written down before anything reads them, so a
+        # setting chosen today survives the release that starts using it.
+        "face_enabled": False, "face_certain": 75, "face_doubt": 55,
+        "face_accept_undetermined": False, "face_debug": False,
     }
 
 

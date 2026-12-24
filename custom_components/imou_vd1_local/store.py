@@ -14,6 +14,8 @@ from homeassistant.helpers.storage import Store
 from .const import (
     DEFAULT_CLIP_SECONDS,
     DEFAULT_KEEP_DAYS,
+    DEFAULT_FACE_CERTAIN,
+    DEFAULT_FACE_DOUBT,
     DEFAULT_KEEP_GIGABYTES,
     DEFAULT_SEGMENT_SECONDS,
     STORE_KEY,
@@ -32,6 +34,17 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "hold_ready": False,
     "keep_days": DEFAULT_KEEP_DAYS,
     "keep_gigabytes": DEFAULT_KEEP_GIGABYTES,
+    # Face recognition. Nothing reads these yet -- the engine is in, the
+    # thing that would run it is not -- but they are written down now so
+    # that a setting chosen today survives the release that starts using it.
+    "face_enabled": False,
+    "face_certain": DEFAULT_FACE_CERTAIN,
+    "face_doubt": DEFAULT_FACE_DOUBT,
+    "face_accept_undetermined": False,
+    # Draws what the recogniser saw straight onto the picture -- a box per
+    # face, the verdict, the name if there is one. For working out why a
+    # face is missed or mistaken, which no number in a log explains as well.
+    "face_debug": False,
 }
 
 
