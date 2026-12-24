@@ -43,7 +43,11 @@ class _Options:
 class _Stub:
     """An ``onnxruntime`` that remembers what was asked of it."""
 
-    def __init__(self, open_error: Exception | None = None) -> None:
+    def __init__(
+        self,
+        open_error: Exception | None = None,
+        run_error: Exception | None = None,
+    ) -> None:
         self.opened: list[tuple[str, _Options, list[str]]] = []
         self.ran: list[tuple[list[str], dict[str, np.ndarray]]] = []
         self.module: Any = types.ModuleType("onnxruntime")
@@ -62,15 +66,19 @@ class _Stub:
                 self, output_names: list[str], feeds: dict[str, np.ndarray]
             ) -> list[np.ndarray]:
                 stub.ran.append((output_names, feeds))
+                if run_error is not None:
+                    raise run_error
                 return [FROM_THE_STUB]
 
         self.module.InferenceSession = InferenceSession
 
 
 def _install(
-    monkeypatch: pytest.MonkeyPatch, open_error: Exception | None = None
+    monkeypatch: pytest.MonkeyPatch,
+    open_error: Exception | None = None,
+    run_error: Exception | None = None,
 ) -> _Stub:
-    stub = _Stub(open_error)
+    stub = _Stub(open_error, run_error)
     monkeypatch.setitem(sys.modules, "onnxruntime", stub.module)
     return stub
 
@@ -149,6 +157,36 @@ def test_an_onnxruntime_that_fails_to_open_falls_back_rather_than_raising(
     (record,) = caplog.records
     assert record.levelno == logging.DEBUG
     assert "unreadable model" in caplog.text
+
+
+def test_a_session_that_fails_to_run_hands_the_call_to_numpy(
+    monkeypatch, caplog, dir_with_onnx
+):
+    stub = _install(monkeypatch, run_error=RuntimeError("illegal instruction"))
+    engine = Engine.open(dir_with_onnx)
+    assert engine.backend == "onnxruntime"
+
+    out = engine.run({"input": INPUT})
+
+    assert len(stub.ran) == 1
+    assert_allclose(out["output"], EXPECTED, atol=1e-6)
+    assert engine.backend == "numpy"
+    (record,) = caplog.records
+    assert record.levelno == logging.WARNING
+    assert "illegal instruction" in caplog.text
+
+
+def test_a_session_that_failed_to_run_is_not_tried_again(
+    monkeypatch, dir_with_onnx
+):
+    stub = _install(monkeypatch, run_error=RuntimeError("illegal instruction"))
+    engine = Engine.open(dir_with_onnx)
+    engine.run({"input": INPUT})
+
+    out = engine.run({"input": INPUT})
+
+    assert len(stub.ran) == 1
+    assert_allclose(out["output"], EXPECTED, atol=1e-6)
 
 
 def test_the_module_does_not_import_onnxruntime_at_import_time(monkeypatch):

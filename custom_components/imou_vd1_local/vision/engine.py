@@ -3,8 +3,8 @@
 numpy is the means every install has. onnxruntime publishes nothing for the
 musl that Home Assistant OS is built on, so it is only ever a bonus: used
 when it can be imported and the bundle has its original ``model.onnx`` beside
-it, and otherwise not missed. Neither its absence nor its failure to open a
-model is an error.
+it, and otherwise not missed. Neither its absence nor its failure, to open a
+model or to run one, is an error.
 """
 
 from __future__ import annotations
@@ -43,9 +43,30 @@ class Engine:
         return cls(bundle, _open_session(directory / ONNX_FILE))
 
     def run(self, feeds: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
-        """Run the model on ``feeds`` and return its outputs by name."""
-        if self._session is None:
-            return run_graph(self._bundle, feeds)
+        """Run the model on ``feeds`` and return its outputs by name.
+
+        A session that opened and then fails is given up for good, and the
+        call is answered by numpy instead: trying it again on every frame
+        would be worse than never having had it.
+        """
+        if self._session is not None:
+            try:
+                return self._run_session(feeds)
+            # As wide as at opening, for the same reason.
+            except Exception:
+                # Louder than a missing onnxruntime: this is a fault on the
+                # machine, and its owner has lost the fast path to it.
+                _LOGGER.warning(
+                    "onnxruntime failed to run the model, using numpy from now on",
+                    exc_info=True,
+                )
+                self._session = None
+                self.backend = "numpy"
+        return run_graph(self._bundle, feeds)
+
+    def _run_session(
+        self, feeds: dict[str, np.ndarray]
+    ) -> dict[str, np.ndarray]:
         # A session refuses a feed it has no input for, where the numpy path
         # passes over it. The two have to accept the same calls.
         wanted = {
