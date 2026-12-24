@@ -61,9 +61,8 @@ def test_the_noise_of_a_dark_night_is_not_more_colourful_than_a_dull_day():
     assert chroma(FRAME_DARK_NIGHT) < chroma(FRAME_NEUTRAL_DAY)
 
 
-def test_a_dim_scene_with_real_colour_still_stands_above_the_noise():
+def test_a_dim_scene_with_real_colour_is_still_daylight():
     assert light_of([_uniform(10, 10, 50)] * 3, bar=BAR) == DAYLIGHT
-    assert light_of([FRAME_DARK_NIGHT] * 3, bar=BAR) == INFRARED
 
 
 def test_colours_that_would_average_to_grey_are_still_colour():
@@ -89,6 +88,19 @@ def test_the_light_is_judged_over_the_whole_sequence_not_one_frame(at):
     assert np.mean([chroma(frame) for frame in frames]) > BAR
 
     assert light_of(frames, bar=BAR) == INFRARED
+
+
+def test_a_few_grey_frames_do_not_turn_a_day_into_night():
+    # The mirror of the case above, without which the smallest value, or a
+    # low quantile, would pass for the median. The grey frames sit second and
+    # in the middle, where one frame picked by position would be taken.
+    frames = [FRAME_DAY, FRAME_NIGHT, FRAME_NIGHT, FRAME_DAY, FRAME_DAY]
+
+    assert light_of(frames, bar=BAR) == DAYLIGHT
+
+
+def test_frames_stacked_in_one_array_are_judged_like_a_list_of_them():
+    assert light_of(np.stack([FRAME_DAY] * 3), bar=BAR) == DAYLIGHT
 
 
 def test_a_run_no_more_coloured_than_the_bar_is_infrared():

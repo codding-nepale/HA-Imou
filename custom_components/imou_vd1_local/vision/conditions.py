@@ -49,7 +49,7 @@ def light_of(frames: Sequence[np.ndarray], bar: float) -> str:
     phone's screen, does not re-light the whole run. A run just at the bar is
     ``INFRARED``, the answer that makes nobody trust its colours.
     """
-    if not frames:
+    if len(frames) == 0:
         raise ValueError("there are no frames to tell the light from")
     typical = np.median([chroma(frame) for frame in frames])
     return DAYLIGHT if typical > bar else INFRARED
