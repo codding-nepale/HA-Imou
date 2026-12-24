@@ -114,208 +114,128 @@
 
   /* -- words --------------------------------------------------------------
    *
-   * Home Assistant offers a custom page no way to ship its own strings to the
-   * browser (backend translations only cover the categories it knows), so the
-   * page carries its own, keyed like any other and falling back to English for
-   * a language not listed. Adding a language is adding an object here.
+   * The page's words live where the rest of the integration's words live: a
+   * "panel" section of strings.json, translated beside the config flow's and
+   * the entities' in translations/<language>.json. Home Assistant serves it
+   * to the browser itself -- frontend/get_translations takes its category as
+   * a free string, the backend builds resources out of whatever sections a
+   * file holds, and it lays English underneath whatever the chosen language
+   * leaves out. Adding a language is adding wording to a file there, and
+   * nothing in this file has to change for it.
+   *
+   * FLOOR is not that, and is not the source of truth. It is a copy of the
+   * English, kept for the three moments there is no answer to speak from:
+   * before one arrives, if the websocket refuses one, and if one arrives
+   * with a key missing. It is written as plain JSON so that a test can read
+   * it back and hold it against en.json word for word -- wording is changed
+   * in strings.json and en.json, and this follows.
+   *
+   * Two things about the wording that JSON itself has nowhere to say:
+   *  - `tabs_label` is what Home Assistant calls its own tab bar to a screen
+   *    reader, and is a label rather than anything on the screen.
+   *  - the "two and a half hours" in `set_continuous_cost_unknown` and
+   *    `set_hold_ready_cost_unknown` is not a figure of speech: it is
+   *    MIN_OBSERVATIONS * MIN_AWAKE_SECONDS out of estimate.py, which is the
+   *    only place those gates live. Tighten them there and those sentences,
+   *    in every language that has them, have to follow.
    */
-  const WORDS = {
-    en: {
-      tab_live: "Live",
-      tab_recordings: "Recordings",
-      tab_settings: "Settings",
-      // What Home Assistant calls its own tab bar to a screen reader.
-      tabs_label: "Pages",
-      menu: "Open the menu",
-      camera: "Camera",
-      no_entries: "No Imou camera is set up yet.",
-      no_camera: "This entry has no camera entity.",
-      loading: "Loading…",
-      recording: "Recording",
-      since: "Since {time}",
-      idle: "Not recording",
-      last_motion: "Last motion {time}",
-      no_motion: "No motion seen since Home Assistant started",
-      prepare: "Get ready",
-      prepare_hint: "Wakes the peephole so the picture appears sooner.",
-      record: "Record {seconds} s",
-      stop: "Stop recording",
-      error: "Something went wrong: {message}",
-      last_error: "The last recording failed on {time}: {message}",
-      unavailable: "Home Assistant did not load “{name}”, so this part cannot be shown. Reload the page or open a dashboard first.",
-      // the clips
-      clips_total_one: "{count} clip, {size}",
-      clips_total_other: "{count} clips, {size}",
-      no_clips: "Nothing has been recorded yet.",
-      clips_read_only: "Only an administrator can keep or delete a clip.",
-      clip_meta: "{size} · {duration}",
-      clip_title: "Clip of {time}",
-      play: "Play",
-      download: "Download",
-      keep: "Keep this clip",
-      unkeep: "Stop keeping this clip",
-      delete: "Delete",
-      cancel: "Cancel",
-      delete_title: "Delete this clip?",
-      delete_text: "The clip of {time}, {size}, will be deleted from the disk. This cannot be undone.",
-      size_bytes: "{value} B",
-      size_kilobytes: "{value} kB",
-      size_megabytes: "{value} MB",
-      size_gigabytes: "{value} GB",
-      duration_seconds: "{seconds} s",
-      duration_minutes: "{minutes} min {seconds} s",
-      // the settings
-      save: "Save",
-      saved: "Settings saved.",
-      set_enabled: "Record by itself",
-      set_enabled_hint: "Records a clip when the trigger below reaches its state.",
-      set_trigger_entity: "Trigger",
-      set_trigger_entity_hint: "What is watched to start a recording.",
-      set_trigger_to: "Trigger state",
-      set_trigger_to_hint: "The state it has to reach.",
-      set_skip_entity: "Skip while",
-      set_skip_entity_hint: "What cancels or prevents a recording — someone already at the peephole, for instance.",
-      set_skip_when: "Skip state",
-      set_skip_when_hint: "The state in which nothing is recorded.",
-      set_clip_seconds: "Clip length",
-      set_clip_seconds_hint: "How long a clip lasts when nothing asks for another length.",
-      set_continuous: "Record continuously",
-      set_continuous_hint: "Records one file after another instead of a single clip.",
-      // The "two and a half hours" below is not a figure of speech: it is
-      // MIN_OBSERVATIONS * MIN_AWAKE_SECONDS out of estimate.py, which is the
-      // only place those gates live. Tighten them there and these two
-      // sentences, in both languages, have to follow.
-      set_continuous_cost: "Records one file after another and keeps the peephole awake. An hour awake has been seen to cost about {low} to {high} % of the battery, whatever it is that holds it awake.",
-      set_continuous_cost_unknown: "Records one file after another and keeps the peephole awake. What that costs has not been measured on this peephole: the battery only moves in whole percent, so a figure needs about two and a half hours awake, in stretches of half an hour or more. Short clips never add up to that, so for ordinary use this stays unmeasured.",
-      set_segment_seconds: "Segment length",
-      set_segment_seconds_hint: "How long each file lasts while recording continuously.",
-      set_hold_ready: "Hold ready",
-      set_hold_ready_hint: "Keeps the peephole awake so a recording starts at once.",
-      set_hold_ready_cost: "Keeps the peephole awake so a recording starts at once. An hour awake has been seen to cost about {low} to {high} % of the battery, whatever it is that holds it awake.",
-      set_hold_ready_cost_unknown: "Keeps the peephole awake so a recording starts at once. What that costs has not been measured on this peephole: the battery only moves in whole percent, so a figure needs about two and a half hours awake, in stretches of half an hour or more. Short clips never add up to that, so for ordinary use this stays unmeasured.",
-      set_keep_days: "Keep clips for",
-      set_keep_days_hint: "A clip older than this goes, unless it is one of the kept ones.",
-      set_keep_gigabytes: "Keep at most",
-      set_keep_gigabytes_hint: "Once the clips take more room than this, the oldest go first; the kept ones stay.",
-      unit_seconds: "s",
-      unit_days: "days",
-      unit_gigabytes: "GB",
-      unit_percent: "%",
-      set_face_enabled: "Face recognition (experimental)",
-      set_face_enabled_hint:
-        "Nothing happens yet: the engine is here, the part that runs it on a picture is not. These settings are kept so that what you choose now survives the release that starts using them.",
-      set_face_certain: "Recognised outright above",
-      set_face_certain_hint:
-        "A match at least this good is taken as the person, with no question asked. Provisional until the thresholds are measured at your own door.",
-      set_face_doubt: "Worth asking about above",
-      set_face_doubt_hint:
-        "Between this and the figure above, a face is plausible and not certain, and that is when you get asked. It must stay below it, or there is no band left to ask about.",
-      set_face_accept_undetermined: "Accept an undetermined liveness",
-      set_face_accept_undetermined_hint:
-        "A person's sensor normally waits for a face judged alive. At night, in infrared, that judgement often cannot be made at all — switch this on if the refusals cost you more than the risk.",
-      set_face_debug: "Draw what it saw on the picture",
-      set_face_debug_hint:
-        "A box around each face, with the verdict and the name when there is one. For working out why a face is missed or mistaken, which no figure in a log explains as well.",
-      set_steady_light: "Lift the veil a corridor light leaves",
-      set_steady_light_hint:
-        "A landing light scatters inside the lens and lays a grey floor over the whole picture — on measured frames from one peephole nothing was darker than 113 of 255, and the walls, the floor and a visitor all vanished into it. This stretches what is left back over the scale, live. It cannot bring back a window already burnt to white, and it costs processor time: a third more for the assistant's encoder, over two thirds more for the live one, measured. Leave it off on a small machine.",
-    },
-    fr: {
-      tab_live: "Direct",
-      tab_recordings: "Enregistrements",
-      tab_settings: "Réglages",
-      tabs_label: "Pages",
-      menu: "Ouvrir le menu",
-      camera: "Caméra",
-      no_entries: "Aucune caméra Imou n'est encore configurée.",
-      no_camera: "Cette entrée n'a pas d'entité caméra.",
-      loading: "Chargement…",
-      recording: "Enregistrement en cours",
-      since: "Depuis {time}",
-      idle: "Pas d'enregistrement",
-      last_motion: "Dernier mouvement {time}",
-      no_motion: "Aucun mouvement vu depuis le démarrage de Home Assistant",
-      prepare: "Préparer",
-      prepare_hint: "Réveille le judas pour que l'image arrive plus vite.",
-      record: "Enregistrer {seconds} s",
-      stop: "Arrêter l'enregistrement",
-      error: "Une erreur est survenue : {message}",
-      last_error: "Le dernier enregistrement a échoué le {time} : {message}",
-      unavailable: "Home Assistant n'a pas chargé « {name} » : cette partie ne peut pas être affichée. Rechargez la page ou ouvrez d'abord un tableau de bord.",
-      // the clips
-      clips_total_one: "{count} clip, {size}",
-      clips_total_other: "{count} clips, {size}",
-      no_clips: "Rien n'a encore été enregistré.",
-      clips_read_only: "Seul un administrateur peut garder ou supprimer un clip.",
-      clip_meta: "{size} · {duration}",
-      clip_title: "Clip du {time}",
-      play: "Lire",
-      download: "Télécharger",
-      keep: "Garder ce clip",
-      unkeep: "Ne plus garder ce clip",
-      delete: "Supprimer",
-      cancel: "Annuler",
-      delete_title: "Supprimer ce clip ?",
-      delete_text: "Le clip du {time}, {size}, sera supprimé du disque. C'est définitif.",
-      size_bytes: "{value} o",
-      size_kilobytes: "{value} ko",
-      size_megabytes: "{value} Mo",
-      size_gigabytes: "{value} Go",
-      duration_seconds: "{seconds} s",
-      duration_minutes: "{minutes} min {seconds} s",
-      // the settings
-      save: "Enregistrer les réglages",
-      saved: "Réglages enregistrés.",
-      set_enabled: "Enregistrer tout seul",
-      set_enabled_hint: "Enregistre un clip quand le déclencheur ci-dessous atteint son état.",
-      set_trigger_entity: "Déclencheur",
-      set_trigger_entity_hint: "Ce qui est surveillé pour lancer un enregistrement.",
-      set_trigger_to: "État déclencheur",
-      set_trigger_to_hint: "L'état qu'il doit atteindre.",
-      set_skip_entity: "Ne pas enregistrer si",
-      set_skip_entity_hint: "Ce qui annule ou empêche un enregistrement — quelqu'un déjà au judas, par exemple.",
-      set_skip_when: "État à ignorer",
-      set_skip_when_hint: "L'état dans lequel rien n'est enregistré.",
-      set_clip_seconds: "Durée d'un clip",
-      set_clip_seconds_hint: "La durée d'un clip quand rien ne demande une autre durée.",
-      set_continuous: "Enregistrer sans interruption",
-      set_continuous_hint: "Enregistre un fichier après l'autre au lieu d'un seul clip.",
-      set_continuous_cost: "Enregistre un fichier après l'autre et garde le judas réveillé. Une heure passée réveillé a coûté environ {low} à {high} % de batterie, quelle que soit la raison qui le tient réveillé.",
-      set_continuous_cost_unknown: "Enregistre un fichier après l'autre et garde le judas réveillé. Ce que cela coûte n'a pas été mesuré sur ce judas : la batterie ne bouge que par pourcents entiers, il faut donc qu'il reste réveillé environ deux heures et demie, par tranches d'au moins une demi-heure. De courts clips n'y suffisent jamais : en usage ordinaire, cela reste non mesuré.",
-      set_segment_seconds: "Durée d'un segment",
-      set_segment_seconds_hint: "La durée de chaque fichier pendant l'enregistrement sans interruption.",
-      set_hold_ready: "Garder prêt",
-      set_hold_ready_hint: "Garde le judas réveillé pour qu'un enregistrement démarre tout de suite.",
-      set_hold_ready_cost: "Garde le judas réveillé pour qu'un enregistrement démarre tout de suite. Une heure passée réveillé a coûté environ {low} à {high} % de batterie, quelle que soit la raison qui le tient réveillé.",
-      set_hold_ready_cost_unknown: "Garde le judas réveillé pour qu'un enregistrement démarre tout de suite. Ce que cela coûte n'a pas été mesuré sur ce judas : la batterie ne bouge que par pourcents entiers, il faut donc qu'il reste réveillé environ deux heures et demie, par tranches d'au moins une demi-heure. De courts clips n'y suffisent jamais : en usage ordinaire, cela reste non mesuré.",
-      set_keep_days: "Garder les clips",
-      set_keep_days_hint: "Un clip plus vieux que cela s'en va, sauf s'il fait partie de ceux qui sont gardés.",
-      set_keep_gigabytes: "Garder au plus",
-      set_keep_gigabytes_hint: "Dès que les clips prennent plus de place que cela, les plus vieux s'en vont d'abord ; ceux qui sont gardés restent.",
-      unit_seconds: "s",
-      unit_days: "jours",
-      unit_gigabytes: "Go",
-      unit_percent: "%",
-      set_face_enabled: "Reconnaissance faciale (expérimental)",
-      set_face_enabled_hint:
-        "Rien ne se passe encore : le moteur est là, ce qui le fait tourner sur une image ne l'est pas. Ces réglages sont conservés pour que votre choix d'aujourd'hui survive à la version qui s'en servira.",
-      set_face_certain: "Reconnu d'emblée au-dessus de",
-      set_face_certain_hint:
-        "Une correspondance au moins aussi bonne est prise pour la personne, sans question. Provisoire tant que les seuils n'ont pas été mesurés devant votre porte.",
-      set_face_doubt: "Vaut la peine de demander au-dessus de",
-      set_face_doubt_hint:
-        "Entre ce chiffre et celui du dessus, un visage est plausible sans être certain, et c'est là qu'on vous demande. Il doit rester en dessous, sinon il ne reste aucune marge où demander.",
-      set_face_accept_undetermined: "Accepter une vivacité indéterminée",
-      set_face_accept_undetermined_hint:
-        "Le capteur d'une personne attend normalement un visage jugé vivant. La nuit, en infrarouge, ce jugement est souvent impossible — activez ceci si les refus vous coûtent plus que le risque.",
-      set_face_debug: "Dessiner ce qu'il a vu sur l'image",
-      set_face_debug_hint:
-        "Un cadre par visage, avec le verdict et le nom s'il y en a un. Pour comprendre pourquoi un visage est manqué ou confondu, ce qu'aucun chiffre dans un journal n'explique aussi bien.",
-      set_steady_light: "Lever le voile que laisse la lumière du couloir",
-      set_steady_light_hint:
-        "La minuterie du palier diffuse dans l'objectif et pose un plancher gris sur toute l'image — sur des images mesurées d'un judas, rien n'était plus sombre que 113 sur 255, et les murs, le sol et un visiteur disparaissaient dedans. Ceci réétale ce qui reste sur toute l'échelle, en direct. Cela ne ramène pas une fenêtre déjà brûlée en blanc, et cela coûte du processeur : un tiers de plus pour l'encodeur de l'assistant, plus des deux tiers pour celui du direct, mesuré. À laisser éteint sur une petite machine.",
-    },
+  const FLOOR = {
+    "tab_live": "Live",
+    "tab_recordings": "Recordings",
+    "tab_settings": "Settings",
+    "tabs_label": "Pages",
+    "menu": "Open the menu",
+    "camera": "Camera",
+    "no_entries": "No Imou camera is set up yet.",
+    "no_camera": "This entry has no camera entity.",
+    "loading": "Loading…",
+    "recording": "Recording",
+    "since": "Since {time}",
+    "idle": "Not recording",
+    "last_motion": "Last motion {time}",
+    "no_motion": "No motion seen since Home Assistant started",
+    "prepare": "Get ready",
+    "prepare_hint": "Wakes the peephole so the picture appears sooner.",
+    "record": "Record {seconds} s",
+    "stop": "Stop recording",
+    "error": "Something went wrong: {message}",
+    "last_error": "The last recording failed on {time}: {message}",
+    "unavailable": "Home Assistant did not load “{name}”, so this part cannot be shown. Reload the page or open a dashboard first.",
+    "clips_total_one": "{count} clip, {size}",
+    "clips_total_other": "{count} clips, {size}",
+    "no_clips": "Nothing has been recorded yet.",
+    "clips_read_only": "Only an administrator can keep or delete a clip.",
+    "clip_meta": "{size} · {duration}",
+    "clip_title": "Clip of {time}",
+    "play": "Play",
+    "download": "Download",
+    "keep": "Keep this clip",
+    "unkeep": "Stop keeping this clip",
+    "delete": "Delete",
+    "cancel": "Cancel",
+    "delete_title": "Delete this clip?",
+    "delete_text": "The clip of {time}, {size}, will be deleted from the disk. This cannot be undone.",
+    "size_bytes": "{value} B",
+    "size_kilobytes": "{value} kB",
+    "size_megabytes": "{value} MB",
+    "size_gigabytes": "{value} GB",
+    "duration_seconds": "{seconds} s",
+    "duration_minutes": "{minutes} min {seconds} s",
+    "save": "Save",
+    "saved": "Settings saved.",
+    "set_enabled": "Record by itself",
+    "set_enabled_hint": "Records a clip when the trigger below reaches its state.",
+    "set_trigger_entity": "Trigger",
+    "set_trigger_entity_hint": "What is watched to start a recording.",
+    "set_trigger_to": "Trigger state",
+    "set_trigger_to_hint": "The state it has to reach.",
+    "set_skip_entity": "Skip while",
+    "set_skip_entity_hint": "What cancels or prevents a recording — someone already at the peephole, for instance.",
+    "set_skip_when": "Skip state",
+    "set_skip_when_hint": "The state in which nothing is recorded.",
+    "set_clip_seconds": "Clip length",
+    "set_clip_seconds_hint": "How long a clip lasts when nothing asks for another length.",
+    "set_continuous": "Record continuously",
+    "set_continuous_hint": "Records one file after another instead of a single clip.",
+    "set_continuous_cost": "Records one file after another and keeps the peephole awake. An hour awake has been seen to cost about {low} to {high} % of the battery, whatever it is that holds it awake.",
+    "set_continuous_cost_unknown": "Records one file after another and keeps the peephole awake. What that costs has not been measured on this peephole: the battery only moves in whole percent, so a figure needs about two and a half hours awake, in stretches of half an hour or more. Short clips never add up to that, so for ordinary use this stays unmeasured.",
+    "set_segment_seconds": "Segment length",
+    "set_segment_seconds_hint": "How long each file lasts while recording continuously.",
+    "set_hold_ready": "Hold ready",
+    "set_hold_ready_hint": "Keeps the peephole awake so a recording starts at once.",
+    "set_hold_ready_cost": "Keeps the peephole awake so a recording starts at once. An hour awake has been seen to cost about {low} to {high} % of the battery, whatever it is that holds it awake.",
+    "set_hold_ready_cost_unknown": "Keeps the peephole awake so a recording starts at once. What that costs has not been measured on this peephole: the battery only moves in whole percent, so a figure needs about two and a half hours awake, in stretches of half an hour or more. Short clips never add up to that, so for ordinary use this stays unmeasured.",
+    "set_keep_days": "Keep clips for",
+    "set_keep_days_hint": "A clip older than this goes, unless it is one of the kept ones.",
+    "set_keep_gigabytes": "Keep at most",
+    "set_keep_gigabytes_hint": "Once the clips take more room than this, the oldest go first; the kept ones stay.",
+    "unit_seconds": "s",
+    "unit_days": "days",
+    "unit_gigabytes": "GB",
+    "unit_percent": "%",
+    "set_face_enabled": "Face recognition (experimental)",
+    "set_face_enabled_hint": "Nothing happens yet: the engine is here, the part that runs it on a picture is not. These settings are kept so that what you choose now survives the release that starts using them.",
+    "set_face_certain": "Recognised outright above",
+    "set_face_certain_hint": "A match at least this good is taken as the person, with no question asked. Provisional until the thresholds are measured at your own door.",
+    "set_face_doubt": "Worth asking about above",
+    "set_face_doubt_hint": "Between this and the figure above, a face is plausible and not certain, and that is when you get asked. It must stay below it, or there is no band left to ask about.",
+    "set_face_accept_undetermined": "Accept an undetermined liveness",
+    "set_face_accept_undetermined_hint": "A person's sensor normally waits for a face judged alive. At night, in infrared, that judgement often cannot be made at all — switch this on if the refusals cost you more than the risk.",
+    "set_face_debug": "Draw what it saw on the picture",
+    "set_face_debug_hint": "A box around each face, with the verdict and the name when there is one. For working out why a face is missed or mistaken, which no figure in a log explains as well.",
+    "set_steady_light": "Lift the veil a corridor light leaves",
+    "set_steady_light_hint": "A landing light scatters inside the lens and lays a grey floor over the whole picture — on measured frames from one peephole nothing was darker than 113 of 255, and the walls, the floor and a visitor all vanished into it. This stretches what is left back over the scale, live. It cannot bring back a window already burnt to white, and it costs processor time: a third more for the assistant's encoder, over two thirds more for the live one, measured. Leave it off on a small machine."
   };
+
+  // The one message the page sends for its words, written whole so that the
+  // test which hands it to Home Assistant's own schema is reading the very
+  // message the page sends.
+  function wordsRequest(language) {
+    return { type: "frontend/get_translations", language, category: "panel", integration: DOMAIN };
+  }
+
+  // What Home Assistant flattens that section's keys to on the way out.
+  const WORDS_PREFIX = `component.${DOMAIN}.panel.`;
 
   /* -- the live tab -------------------------------------------------------- */
 
@@ -1051,6 +971,11 @@
       this._late = false;
       this._pickerLate = false;
       this._watching = false;
+      // The words Home Assistant was asked for, and the language they were
+      // asked for in. Until they land -- and if they never do -- the page
+      // speaks from FLOOR.
+      this._words = null;
+      this._wordsAt = null;
       // The files being read for a clip's length, so none is left being read.
       this._probes = new Set();
       // The one clip playing, and whether another is on its way to the screen.
@@ -1067,6 +992,11 @@
     set hass(value) {
       const first = !this._hass;
       this._hass = value;
+      // Asked for here and not awaited anywhere: the page is painted from
+      // the floor and drawn again when the answer lands. A round trip to
+      // the websocket is not allowed to stand between a click on the
+      // sidebar and a picture of the doorstep.
+      this._fetchWords();
       if (first) this._load();
       else this._draw();
     }
@@ -1137,6 +1067,12 @@
       }, POLL_MS);
       this._watchLate();
       if (!this._hass) return;
+      // Back on the page without ever having been told its words: the
+      // connection that refused them may well be up again now.
+      if (!this._words) {
+        this._wordsAt = null;
+        this._fetchWords();
+      }
       // Put back on the page after being taken off it: there is nothing left
       // on screen, so draw it again rather than wait for the next poll.
       if (this.entries) this._draw();
@@ -1240,13 +1176,42 @@
     }
 
     t(key, vars = {}) {
-      const text = this._table()[key] || WORDS.en[key] || key;
+      // Three steps down, and the last two are what keep a key off the
+      // screen: what Home Assistant was asked for, the English underneath
+      // it, and only then the key itself, which is a fault in this file
+      // rather than a missing translation. An empty string falls through
+      // too, on purpose -- a blank label says less than an English one.
+      const text = (this._words && this._words[key]) || FLOOR[key] || key;
       return text.replace(/\{(\w+)\}/g, (_, name) => (name in vars ? vars[name] : ""));
     }
 
-    _table() {
+    // Asked for once per language, and never waited for. A refusal counts as
+    // an answer: a page that cannot reach the websocket would otherwise ask
+    // again on every state change -- three seconds apart, for as long as it
+    // is left open -- and coming back to the page is what tries again.
+    async _fetchWords() {
       const language = this._language();
-      return WORDS[language] || WORDS[language.split("-")[0]] || WORDS.en;
+      if (this._wordsAt === language) return;
+      this._wordsAt = language;
+      let answer;
+      try {
+        answer = await this._hass.callWS(wordsRequest(language));
+      } catch (err) {
+        return; // FLOOR stands, which is what it is there for.
+      }
+      // Gone from the screen, or asked again for another language since.
+      if (this._gone || this._wordsAt !== language) return;
+      const words = {};
+      for (const [key, text] of Object.entries((answer && answer.resources) || {})) {
+        if (key.startsWith(WORDS_PREFIX)) words[key.slice(WORDS_PREFIX.length)] = text;
+      }
+      this._words = words;
+      // What is on the screen was built from the floor, and both the bar's
+      // labels and a tab's own are settled where they are built: they are
+      // built again rather than left in a language nobody asked for.
+      this._barKey = null;
+      this._shown = null;
+      this._draw();
     }
 
     _language() {

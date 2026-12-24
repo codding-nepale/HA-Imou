@@ -10,6 +10,7 @@ one times a sharp event through the pipeline to prove nothing is held back.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -267,18 +268,30 @@ def test_the_page_offers_the_setting_and_names_it_in_both_languages():
         / "custom_components/imou_vd1_local/frontend/panel.js"
     ).read_text(encoding="utf-8")
     assert '{ name: "steady_light", selector: { boolean: {} } }' in page
-    # The page looks a setting's wording up as set_<name>: named anything
-    # else, the owner is shown the key itself where the label should be.
-    assert page.count("set_steady_light:") == 2
-    assert page.count("set_steady_light_hint:") == 2
+    # The page looks a setting's wording up as set_<name>, and the wording
+    # lives in the integration's own translation files: named anything else,
+    # or filed in neither language, the owner is shown the key itself where
+    # the label should be.
+    words = {
+        language: json.loads(
+            (
+                Path(__file__).parents[1]
+                / f"custom_components/imou_vd1_local/translations/{language}.json"
+            ).read_text(encoding="utf-8")
+        )["panel"]
+        for language in ("en", "fr")
+    }
+    for language, said in words.items():
+        assert said["set_steady_light"], language
+        assert said["set_steady_light_hint"], language
     # The cost is the reason it is a setting at all, so the hints have to
     # say it rather than leave the owner to discover it on a hot machine.
-    english = page.split("set_steady_light_hint:")[1].split('",\n')[0]
-    french = page.split("set_steady_light_hint:")[2].split('",\n')[0]
+    english = words["en"]["set_steady_light_hint"]
+    french = words["fr"]["set_steady_light_hint"]
     assert "processor" in english
     assert "processeur" in french
-    # This file's French column is the translation table; English leaking
-    # into it is the failure, and it leaks a word at a time.
+    # The French file is a translation; English leaking into it is the
+    # failure, and it leaks a word at a time.
     assert not any(f" {word} " in french for word in ("the", "and", "for", "more"))
 
 
