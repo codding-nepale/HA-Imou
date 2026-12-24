@@ -108,6 +108,21 @@ STATUS_WORDS = {
 }
 STATUS_KEYS = ("status", "deviceStatus", "onlineStatus", "devStatus", "state")
 
+# What the peephole says about itself while it is awake: a property report,
+# about once a minute, naming each property and what it is worth. It is not
+# an alarm and never means someone is at the door -- ``detection.motion.
+# enabled`` says the feature is switched on, not that it just fired -- so
+# nothing here may light the motion sensor. It is still worth reading: the
+# device announces here that it went back to sleep, and treating the whole
+# message as unknown put a warning in the log every single minute.
+PROPERTY_REPORT_TYPE = "device.property.report"
+
+# "off" means offline only where the property is about the device itself.
+# A peephole whose white light is off is wide awake, and a ``sleep.plan``
+# set to "on" is a schedule, not a device asleep -- so only a property whose
+# name carries this word is read as a status at all.
+STATUS_PROPERTY_WORD = "status"
+
 
 def _signal(base: str, device_id: str) -> str:
     return f"{base}_{device_id}"
@@ -346,6 +361,44 @@ def _status_from(payload: dict[str, Any]) -> str | None:
     return STATUS_WORDS.get(str(payload.get("msgType") or "").lower())
 
 
+def _properties_of(payload: dict[str, Any]) -> dict[str, Any]:
+    """``propertyId -> value``, as a property report carries them."""
+    properties = payload.get("properties")
+    if not isinstance(properties, dict):
+        return {}
+    return {str(name): value for name, value in properties.items()}
+
+
+def _spoken_words(value: Any) -> list[str]:
+    """The words a property is worth: its own, or those of its fields."""
+    if isinstance(value, str):
+        return [value.lower()]
+    if isinstance(value, dict):
+        return [field.lower() for field in value.values() if isinstance(field, str)]
+    return []
+
+
+def _status_reported(properties: dict[str, Any]) -> str | None:
+    """The device status a property report states, if it states one."""
+    for name, value in properties.items():
+        if STATUS_PROPERTY_WORD not in name.lower():
+            continue
+        for word in _spoken_words(value):
+            if word in STATUS_WORDS:
+                return STATUS_WORDS[word]
+    return None
+
+
+def _read_property_report(coordinator, properties: dict[str, Any]) -> None:
+    if (status := _status_reported(properties)) is not None:
+        coordinator.apply_push_status(status)
+    # Names only, never what they are worth: a property may carry a URL that
+    # opens a recording. At debug, not at warning: this arrives once a minute
+    # for as long as the peephole stays awake, and a warning a minute buries
+    # the one line that matters -- a push that really was dropped.
+    _LOGGER.debug("VD1: property report, properties=%s", sorted(properties)[:20])
+
+
 def _dispatch(
     hass: HomeAssistant, coordinator, device_id: str, payload: dict[str, Any]
 ) -> None:
@@ -359,6 +412,10 @@ def _dispatch(
         or (payload.get("body") or {}).get("msgType")
         or ""
     )
+
+    if msg_type == PROPERTY_REPORT_TYPE:
+        _read_property_report(coordinator, _properties_of(payload))
+        return
 
     status = _status_from(payload)
     if status is not None:

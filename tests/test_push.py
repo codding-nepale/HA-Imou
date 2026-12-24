@@ -434,6 +434,67 @@ async def test_property_report_and_other_events_are_not_motion(post) -> None:
     post.status.assert_not_called()
 
 
+async def test_a_property_report_is_not_called_unhandled(post, caplog) -> None:
+    """The peephole reports its properties about once a minute while awake.
+
+    Warning about each one buries the message that matters -- a push that
+    really was dropped -- under a line a minute, for ever.
+    """
+    caplog.set_level("WARNING")
+    await post(PROPERTY_REPORT)
+    assert "unhandled push" not in caplog.text
+
+
+async def test_a_property_that_names_the_status_moves_the_sensor(post) -> None:
+    """The peephole says it fell asleep inside a property report, where
+    nothing used to look: the status field this code reads is not there."""
+    await post({**PROPERTY_REPORT, "properties": {"device.status": "sleep"}})
+    post.status.assert_called_once_with("sleep")
+
+
+async def test_something_switched_off_is_not_the_peephole_going_offline(
+    post,
+) -> None:
+    """"off" means offline only where the property is about the device.
+
+    A peephole whose white light is off is wide awake, and reading that as
+    an offline device would put the whole integration to sleep on a lamp.
+    """
+    await post(
+        {
+            **PROPERTY_REPORT,
+            "properties": {"whiteLight.mode": "off", "sleep.plan": "on"},
+        }
+    )
+    post.status.assert_not_called()
+
+
+async def test_a_detection_setting_is_not_a_detection(post) -> None:
+    """``detection.motion.enabled`` says the feature is on, not that someone
+    is at the door. Read as an event it would pin the sensor on for good."""
+    await post(
+        {
+            **PROPERTY_REPORT,
+            "properties": {"detection.motion.enabled": 1, "human.detect": True},
+        }
+    )
+    assert post.motions == []
+
+
+async def test_what_a_property_carries_is_never_logged(post, caplog) -> None:
+    """Only the names, as everywhere else here: a push may carry a URL that
+    opens a recording, and the log is read by more people than the owner."""
+    caplog.set_level("DEBUG")
+    await post(
+        {
+            **PROPERTY_REPORT,
+            "properties": {"storage.media": "https://example.invalid/secret.mp4"},
+        }
+    )
+    assert "storage.media" in caplog.text
+    assert "secret.mp4" not in caplog.text
+
+
 @pytest.mark.parametrize("body", [{}, []], ids=["empty", "not-an-object"])
 async def test_address_check_is_answered_in_silence(post, body, caplog) -> None:
     await post(body)
