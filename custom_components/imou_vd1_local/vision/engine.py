@@ -31,6 +31,16 @@ class Engine:
         self._session = session
         self.backend = "numpy" if session is None else "onnxruntime"
 
+    @property
+    def inputs(self) -> list[str]:
+        """The names to feed the model by."""
+        return self._bundle.inputs
+
+    @property
+    def meta(self) -> dict[str, Any]:
+        """The model's operating parameters, as its bundle wrote them."""
+        return self._bundle.meta
+
     @classmethod
     def open(cls, directory: Path) -> Engine:
         """Open the bundle in ``directory``.

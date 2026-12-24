@@ -7,6 +7,7 @@ puts a stand-in in ``sys.modules``, which monkeypatch takes out again.
 from __future__ import annotations
 
 import importlib
+import json
 import logging
 import shutil
 import sys
@@ -232,3 +233,10 @@ def test_the_module_does_not_import_onnxruntime_at_import_time(monkeypatch):
 
     assert fresh is not engine_module
     assert asked == []
+
+
+def test_an_engine_hands_on_what_the_bundle_says_about_its_model():
+    engine = Engine.open(FIXTURE_TINY)
+    graph = json.loads((FIXTURE_TINY / "graph.json").read_text(encoding="utf-8"))
+    assert engine.meta == graph["meta"]
+    assert engine.inputs == graph["inputs"]
