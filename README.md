@@ -393,6 +393,59 @@ Whichever you choose, remember it is not only about registering once: every
 event ever pushed takes the same road, and the platform gives up on an
 address that keeps failing.
 
+## Face recognition — experimental, and not yet usable
+
+> **Nothing here works yet.** What this release carries is the engine: the
+> part that turns a frame into faces, a face into a vector, and a face into
+> a judgement about whether it was a living person or a photograph of one.
+> There is no way to switch it on, no way to enrol anybody, and nothing it
+> can tell Home Assistant. It is published early because it is large and
+> tested, and hiding it until the rest arrives would help nobody.
+
+**Why it is built the way it is.** `onnxruntime`, which almost every project
+of this kind depends on, publishes no wheel for musl and no source
+distribution at all. Home Assistant OS is musl. So the usual answer — an
+add-on, a container, a second thing to install — is the only one the
+ecosystem offers, and it exists only on Home Assistant OS and Supervised.
+The engine here executes the models with **numpy alone** instead: the same
+code on Home Assistant OS, Container, Core and Supervised, with no binary
+downloaded and nothing to install beyond the integration. Where
+`onnxruntime` does happen to be importable it is used automatically, for the
+same models and the same results, faster.
+
+**The models**, all permissively licensed, which was a hard filter: YuNet
+(MIT) to find a face, SFace (Apache 2.0) to turn it into a vector, and
+MiniFASNet (Apache 2.0) to say whether it was alive. None is shipped in this
+repository. Each is converted ahead of time into a bundle, downloaded on
+first use into Home Assistant's own directory, and refused unless it matches
+a recorded SHA-256. The conversion tool lives in `tools/`, with the exact
+commands and the interpreter it needs.
+
+**What it can and cannot stop**, said plainly, because people will wire this
+to doors. A printed photograph: stopped. A face on a phone or tablet screen:
+stopped — several independent signals have to fail at once. A
+high-definition video replayed on a large bright screen in daylight: **this
+is the hard case**, and what defeats it is reading the pulse from the skin
+across a few seconds of video, a layer that is not in this release. At
+night, under the peephole's infrared light, there is no colour and so no
+pulse to read, and the verdict is weaker. A worn mask or a printed head: out
+of scope. Nobody should treat any of this as a lock.
+
+**What is missing before it can be used**, roughly in the order it will
+arrive: the temporal layer that reads the pulse and the micro-movements; the
+worker process that runs the models on demand and releases them after;
+enrolling known faces, with a quality gate that refuses a sample too poor to
+be worth keeping; and the entities and events that let an automation do
+anything with the result. The model bundles are not hosted yet either, so
+every download refuses today — by design, since a blank digest is better
+than an invented one.
+
+**On privacy, before anybody enrols anyone.** A door viewer watches a shared
+landing. Faces of neighbours are other people's biometric data, and the
+household exemption sits badly with common parts. The design keeps only
+vectors, from which no face can be reconstructed, and never writes down a
+face that matches nobody.
+
 ## Who can read the stream
 
 The video is served over an internal Home Assistant URL carrying an
