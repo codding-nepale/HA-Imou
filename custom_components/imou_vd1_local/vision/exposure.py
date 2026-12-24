@@ -8,10 +8,22 @@ camera's frames nothing is darker than 113 counts and the standard deviation
 has fallen to 42.7, with only 15% of the pixels genuinely lost in a blown
 doorway: the other 85% still have their detail, merely crushed together.
 
-That is an affine map -- light added, range squashed -- and so its remedy is
-an affine map back. Nothing here is a curve, a local operator or a judgement
-about what the scene ought to look like. Subtract the light that was added,
-rescale what is left, and stop.
+That is an affine map -- light added, range squashed -- and its remedy is an
+affine map back: subtract the light that was added and rescale what is left.
+One thing follows it and only one. Subtraction takes the same light from
+every pixel, so a straight line after it leaves the picture dimmer than the
+camera sent it -- the wall tones of the veiled frame fall from 96 counts to
+32 and go muddy -- and a single power on the stretched value, chosen so the
+picture's own average comes back, puts them at 69 without moving either end
+of the scale. Nothing else: no local operator, no judgement about what the
+scene ought to look like.
+
+**What is clipped stays clipped.** The doorway at the end of the corridor is
+13% of one of these frames and 15% of another, already at 255 when the frame
+arrives, and no curve brings any of it back. The door will still be white.
+What the correction buys is that whatever stands in front of that white --
+a visitor's face, most of all -- is read against walls that have their
+tones instead of walls crushed into the bottom of the scale.
 
 The whole of generalising it is knowing when not to do it. A corridor light
 switches on, the sun comes round, the sensor goes to infrared at dusk, the
@@ -19,15 +31,27 @@ camera wakes with its exposure not yet settled, and in between all of that
 the picture is simply fine. **A frame that is already good comes back bit for
 bit unchanged**, by a dead zone and not by a nudge that rounds to nothing.
 
-Three refusals carry that, and each is a measurement rather than a setting:
+Four refusals carry that, each a measurement rather than a setting, and each
+saying in words which of them declined and on what reading:
 
 * the correction must be worth seeing -- if the curve would move no pixel
   further than ``VISIBLE`` counts, there is nothing to do;
+* it must be worth more than it costs -- the lift takes the same light from
+  every pixel while the gain gives contrast back in proportion to what the
+  scene already has, so on a near-black corridor with one saturated lamp
+  owning the top of the scale it is all cost: the owner's own night frame
+  paid 30% of its brightness for one count of contrast. What it would add is
+  the scatter times the gain less itself, and it must come to ``VISIBLE``;
 * there must be a picture to stretch -- a frame whose whole range is its own
   grain is a wall at night or a lens cap, and stretching it magnifies the
   sensor and nothing else;
 * the grain must survive it -- the gain multiplies the noise exactly as it
-  multiplies the signal, so it is capped by how much grain was found.
+  multiplies the signal, so it is capped by how much grain was found, **and
+  by whether the grain could be found at all**. A frame the camera has
+  already denoised has no difference left between neighbouring pixels and
+  reads zero, which taken at face value would set the cap from a default
+  standing in for a failed measurement. ``Exposure.flat`` is that reading's
+  account of itself and past ``BLANK`` the answer is a refusal with words.
 
 **None of this may ever touch the frames the liveness layer reads.**
 ``vision/pulse.py`` measures a count or two of colour change across a face
@@ -53,13 +77,14 @@ stutter. A Raspberry Pi 4 class core is the weakest thing that plausibly runs
 Home Assistant and is four to six times slower; the figures in brackets are
 that estimate and not a Pi measurement.
 
-* ``look`` 1.0 ms at 2880x1620, 1.0 at 1280x720, 0.8 on a 160x160 face patch
-  [4-6 ms]. Near enough the same at every size, because it reads a fixed
+* ``look`` 1.1 ms at 2880x1620, 1.0 at 1280x720, 0.8 on a 160x160 face patch
+  [4-7 ms]. Near enough the same at every size, because it reads a fixed
   sample and not the frame; the frame's size only chooses the stride.
-* ``follow`` and ``decide`` under 0.01 ms. They touch no pixels at all.
+* ``follow`` and ``decide`` under 0.01 ms, ``curve`` 0.03 ms. They touch no
+  pixels at all: the power is worked out over 768 table entries, once.
 * ``correct`` 16 ms at 2880x1620, 3.2 at 1280x720, 0.11 on a face patch
   [65-100 ms, 13-19 ms, 0.5 ms]. One shared curve, which is the night case,
-  is 13 ms, 2.6 ms and 0.08 ms. This is the whole of the expense and it is a
+  is 13.5 ms, 2.6 ms and 0.11 ms. This is the whole of the expense and it is a
   lookup over every pixel, so it is the frame's size and nothing else.
 * Memory: ``look`` allocates 0.6 MB whatever the frame; ``correct`` allocates
   a second frame, 14 MB at the device's own size, unless ``out`` is given.
@@ -114,6 +139,16 @@ QUIET = 1.0
 # faint gradient on it. The owner's frames span 124 to 215 times theirs.
 # Sixteen sits between, far from both.
 BARE = 16.0
+
+# The share of the picture that may carry no difference at all between
+# neighbouring pixels before the grain stops being readable from it. A half,
+# because the grain is read as a median and a median of nothing but zeroes is
+# zero: past this point the estimate is not a small reading, it is no reading.
+# Measured: a live night frame off this camera, denoised by the camera and
+# then by its JPEG, is 95.6% flat and reads exactly 0.00 counts of grain,
+# while the owner's three lit frames are 11.5%, 14.4% and 21.4% flat and read
+# 0.49, 0.49 and 0.74.
+BLANK = 0.5
 
 # Seconds. How long the estimate takes to cover 63% of a drift. In seconds
 # and not in frames because this camera sends thirty a second when it is idle
@@ -173,11 +208,20 @@ class Exposure:
     stopped at the bottom and the top of the scale -- detail that is gone
     before this layer sees it and that no correction brings back.
 
-    ``span`` is the contrast actually present: the narrowest channel's
-    distance from its floor to its ceiling, in counts out of 255.
+    ``span`` is how much of the scale the picture occupies: the narrowest
+    channel's distance from its floor to its ceiling, in counts out of 255.
+
+    ``scatter`` is how far the pixels of each channel really stand from their
+    own average, in counts. It is what a person reads as contrast, and it is
+    the only thing the correction can add: multiply it by the gain and the
+    difference is exactly what the correction is worth.
 
     ``grain`` is the sensor's noise in counts, read from how far neighbouring
-    pixels stand apart where neither has stopped answering.
+    pixels stand apart where neither has stopped answering. ``flat`` is the
+    share of the picture where they do not stand apart at all, which is this
+    reading's account of whether it could be taken: past ``BLANK`` the grain
+    reads zero because there is nothing left to read it from, and zero is then
+    not a quiet sensor but a measurement that failed.
 
     ``light`` is ``DAYLIGHT`` or ``INFRARED``. At night the three channels
     carry the same light, and a correction that gave them three curves would
@@ -189,7 +233,10 @@ class Exposure:
     crushed: float
     blown: float
     span: float
+    bright: tuple[float, float, float]
+    scatter: tuple[float, float, float]
     grain: float
+    flat: float
     light: str
 
 
@@ -203,14 +250,24 @@ class Stretch:
     from 0.0 for none of it to 1.0 for all; it is reported rather than
     applied again, since the two levels have been moved by it already.
 
-    These are the whole of the decision. ``colorlevels`` hands them to ffmpeg
-    and ``correct`` applies them here, from the same two numbers per channel.
-    Whether the two land on the same count for every pixel depends on how
-    ffmpeg rounds, which is not measured here and should not be assumed.
+    ``gamma`` is the power the stretched value is raised to afterwards, 1.0
+    meaning none. It is below one wherever the stretch has left the picture
+    dimmer than it found it, which taking a veil off always does, and it is
+    what puts the mid-tones back without moving either end of the scale.
+
+    These three are the whole of the decision. ``curve`` is the one place
+    that composes them and is what ``correct`` applies; whatever else reads
+    this must compose them the same way. ``colorlevels`` carries **only the
+    two levels**, since that filter has no power in it, so a pipeline using
+    it needs ``gamma`` after it -- ffmpeg's ``eq=gamma=`` or an expression in
+    ``lutrgb`` -- and a pipeline that drops it gets the dim picture this
+    module exists to avoid. Whether ffmpeg lands on the same count for every
+    pixel depends on how it rounds, which is not measured here.
     """
 
     floor: tuple[float, float, float]
     ceiling: tuple[float, float, float]
+    gamma: float
     strength: float
     why: str
 
@@ -220,7 +277,11 @@ class Stretch:
         return self.strength == 0.0
 
     def colorlevels(self) -> dict[str, float]:
-        """These levels as ffmpeg's ``colorlevels`` filter wants them.
+        """The two levels as ffmpeg's ``colorlevels`` filter wants them.
+
+        Half of the correction. ``gamma`` has to follow it or the picture
+        comes out dimmer than the camera sent it, which is the fault this
+        module was sent back to fix.
 
         The filter names its channels red first and takes them from 0.0 to
         1.0; frames here are blue first and in counts. Both conversions are
@@ -246,12 +307,26 @@ class Stretch:
         }
 
 
-NOTHING = Stretch(
-    floor=(0.0, 0.0, 0.0),
-    ceiling=(255.0, 255.0, 255.0),
-    strength=0.0,
-    why="the picture is already as good as this layer could make it",
-)
+def _nothing(why: str) -> Stretch:
+    """A correction that does nothing, and the words for why it does not.
+
+    Every refusal here comes back through this, because a guard that declines
+    without saying so is indistinguishable from one that never ran. There are
+    four of them and they decline for four different reasons: a picture with
+    nothing in it but grain, a grain that could not be read at all, a change
+    too small to see, and a change that would take more light out than it put
+    contrast in.
+    """
+    return Stretch(
+        floor=(0.0, 0.0, 0.0),
+        ceiling=(255.0, 255.0, 255.0),
+        gamma=1.0,
+        strength=0.0,
+        why=why,
+    )
+
+
+NOTHING = _nothing("the picture is already as good as this layer could make it")
 
 
 @dataclass(frozen=True)
@@ -266,7 +341,10 @@ class Estimate:
 
     floor: tuple[float, float, float]
     ceiling: tuple[float, float, float]
+    bright: tuple[float, float, float]
+    scatter: tuple[float, float, float]
     grain: float
+    flat: float
     light: str
     at: float
 
@@ -292,14 +370,23 @@ def look(frame: np.ndarray, *, spill: float = SPILL) -> Exposure:
 
     floor: list[float] = []
     ceiling: list[float] = []
+    bright: list[float] = []
+    scatter: list[float] = []
     crushed = 0
     blown = 0
     total = 0
+    level = np.arange(256, dtype=np.float64)
     for channel in range(3):
         counts = np.bincount(
             np.ascontiguousarray(sample[:, :, channel]).ravel(), minlength=256
         )
         seen = int(counts.sum())
+        # Straight out of the same histogram, so it costs nothing and is
+        # exact on the sample rather than estimated from it.
+        average = float((counts * level).sum()) / seen
+        spread = float((counts * level * level).sum()) / seen - average * average
+        bright.append(average)
+        scatter.append(math.sqrt(max(0.0, spread)))
         below = np.cumsum(counts) / seen
         # The share of the channel at or above each level, which is what the
         # promise at the top end is made about.
@@ -316,13 +403,17 @@ def look(frame: np.ndarray, *, spill: float = SPILL) -> Exposure:
         total += seen
 
     coarser = frame[::coarse, ::coarse]
+    grain, flat = _grain(frame, coarse)
     return Exposure(
         floor=(floor[0], floor[1], floor[2]),
         ceiling=(ceiling[0], ceiling[1], ceiling[2]),
         crushed=crushed / total,
         blown=blown / total,
         span=min(top - low for low, top in zip(floor, ceiling)),
-        grain=_grain(frame, coarse),
+        bright=(bright[0], bright[1], bright[2]),
+        scatter=(scatter[0], scatter[1], scatter[2]),
+        grain=grain,
+        flat=flat,
         light=DAYLIGHT if chroma(coarser) > COLOURLESS else INFRARED,
     )
 
@@ -333,6 +424,37 @@ def decide(estimate: Estimate) -> Stretch:
     No pixels: whoever holds the estimate can re-derive the filter's numbers
     at any time without a frame in hand.
     """
+    # Nothing a frame measures is ever anything but a finite count, but an
+    # estimate carried across a clock that has gone to infinity is, and every
+    # comparison below answers False to a number that is not one -- so an
+    # estimate like that would pass every refusal and come out the far end as
+    # a table of nothing. It is turned away first instead.
+    if not all(
+        math.isfinite(reading)
+        for reading in (
+            *estimate.floor,
+            *estimate.ceiling,
+            *estimate.bright,
+            *estimate.scatter,
+            estimate.grain,
+            estimate.flat,
+        )
+    ):
+        return _nothing("the estimate carries a reading that is not a number")
+
+    # The gain cap is reckoned from the grain, so the first question is
+    # whether the grain was readable at all. A frame the camera has already
+    # denoised has no difference left between neighbouring pixels for this to
+    # be read from, and reads zero -- which, taken at face value, sets the cap
+    # from the quantisation floor standing in for a measurement that failed.
+    # A guard with nothing to guard by says so instead.
+    if estimate.flat > BLANK:
+        return _nothing(
+            f"{estimate.flat:.0%} of the picture has no difference between "
+            "neighbouring pixels, so the grain a stretch would magnify could "
+            "not be read"
+        )
+
     noise = max(estimate.grain, QUIET)
 
     if estimate.light == INFRARED:
@@ -366,7 +488,10 @@ def decide(estimate: Estimate) -> Stretch:
     span = min(top - low for low, top in zip(floor, ceiling))
 
     if span <= BARE * noise:
-        return NOTHING
+        return _nothing(
+            f"the picture spans {span:.0f} counts over {noise:.1f} of grain, "
+            "which is nothing but the grain"
+        )
 
     # The gain multiplies the grain exactly as it multiplies the picture, so
     # the most it may be is the grain this layer will show over the grain it
@@ -380,32 +505,111 @@ def decide(estimate: Estimate) -> Stretch:
         1.0 if room <= 0 else min(1.0, 255.0 * (1.0 - noise / VISIBLE) / room)
     )
     if strength <= 0.0:
-        return NOTHING
+        return _nothing(
+            f"{noise:.1f} counts of grain is already as much as this layer "
+            "will show"
+        )
 
     floor = tuple(low * strength for low in floor)
     ceiling = tuple(255.0 - (255.0 - top) * strength for top in ceiling)
 
-    # The curve is a straight line, so the furthest it moves any pixel is at
-    # one end of the scale or the other. Under what this layer calls visible,
-    # there is nothing here worth the risk of doing.
+    # The line is straight, so the furthest it moves any pixel is at one end
+    # of the scale or the other. That is the cost, in counts of light.
     moved = 0.0
-    for low, top in zip(floor, ceiling):
+    gained = 0.0
+    for low, top, spread in zip(floor, ceiling, estimate.scatter):
         if top <= low:
-            return NOTHING
+            return _nothing("the levels leave no room between them")
         gain = 255.0 / (top - low)
         moved = max(moved, abs(low * gain), abs((255.0 - low) * gain - 255.0))
-    if moved <= VISIBLE:
-        return NOTHING
+        gained += spread * (gain - 1.0) / 3.0
+    # There is no separate test that the move itself is visible, because it
+    # could never be the one to refuse: the furthest a straight line moves a
+    # pixel is at least 255 (gain - 1) / 2, and the most contrast it can add
+    # is 127.5 (gain - 1), since no channel on a 0-to-255 scale can scatter
+    # further than that. The two are equal at the extreme, so what is gained
+    # is never more than what is moved, and a refusal on the move alone has
+    # already happened below. Checked over four hundred thousand random
+    # stretches as well as derived: the difference never came out positive.
 
+    # What the correction costs is light: every pixel comes down by the veil,
+    # and with the top of the scale already taken the gain gives little of it
+    # back. What it is worth is the contrast the gain adds, which is the
+    # scatter times the gain less itself, and that prediction lands within
+    # half a count of the measured result on all four of this camera's frames.
+    # A night corridor with one blue lamp in it pays 30% of its brightness for
+    # 1.0 count of contrast, where the three lit frames buy 7.8, 22.4 and
+    # 31.1. Brightness alone cannot tell those apart -- all four lose between
+    # a fifth and a third of it -- so what is asked is that the picture gain
+    # as much contrast as the least a person can see.
+    if gained < VISIBLE:
+        return _nothing(
+            f"taking the veil off would cost {moved:.0f} counts of light and "
+            f"give back {gained:.1f} of contrast"
+        )
+
+    gamma = _tone(floor, ceiling, estimate.bright)
     return Stretch(
         floor=floor,
         ceiling=ceiling,
+        gamma=gamma,
         strength=strength,
         why=(
             f"a veil of {min(floor):.0f} to {max(floor):.0f} counts over "
-            f"{noise:.1f} counts of grain"
+            f"{noise:.1f} counts of grain, worth {gained:.0f} counts of "
+            f"contrast, with a curve of {gamma:.2f} to put the light back"
         ),
     )
+
+
+def _tone(
+    floor: tuple[float, float, float],
+    ceiling: tuple[float, float, float],
+    bright: tuple[float, float, float],
+) -> float:
+    """The power to raise the stretched picture to, so it is no dimmer than before.
+
+    Taking a veil off is subtraction and a straight line after it cannot put
+    the mid-tones back: on the owner's veiled frame the wall tones fell from
+    96 counts to 32 and went muddy, buying 22 counts of contrast with 40 of
+    brightness, and he said so before any number here did. Lifting a veil and
+    dimming the room are the same arithmetic and must not be the same picture.
+
+    A power on the stretched value fixes it with nothing else: it leaves 0 at
+    0 and 255 at 255, so the shadows rise, the highlights do not move, and no
+    pixel joins either end that was not already there. The power is chosen so
+    the picture's own average comes back to where it started, which is the
+    whole of the rule -- that the correction may not leave the picture darker
+    than it found it. Measured against the alternatives on the owner's frames:
+    matching the average lifts the wall tones from 32 back to 69 and keeps two
+    thirds of the contrast gained, where matching the wall tones exactly
+    restores them to 96 but overshoots the average, ending brighter than the
+    camera sent it and keeping only a third of the gain.
+
+    One power for all three channels, not three: three would be a white
+    balance, which is the same mistake this module refuses in the stretch.
+
+    The one thing to watch. The curve is steepest where it lifts, so it
+    raises the grain at the shadow end by more than the gain cap reckons
+    with, since that cap is set against a median over the whole picture.
+    Measured on the worst of the owner's frames: the grain in its darkest
+    quarter goes from 1.24 counts to 2.72, which is 2.2 times and still
+    under the three this layer allows, but it is the place a deeper veil
+    would push past first.
+    """
+    want = sum(bright) / 3.0
+    stretched = 0.0
+    for low, top, level in zip(floor, ceiling, bright):
+        stretched += (level - low) * 255.0 / (top - low) / 3.0
+    # One line, and it is the whole of the rule. Only ever a lift: where the
+    # stretch left the picture no dimmer than it found it there is nothing to
+    # put back, and a power above one would be this layer dimming a scene on
+    # its own account. It also holds everything else to the scale -- an
+    # average a caller hands over that falls outside its own levels lands
+    # outside nought to 255 here, and comes back as no curve at all.
+    if not 0.0 < stretched < want < 255.0:
+        return 1.0
+    return math.log(want / 255.0) / math.log(stretched / 255.0)
 
 
 def follow(
@@ -424,6 +628,13 @@ def follow(
     same branch, which it can be because one frame's reading is already a
     count over thirty thousand pixels and not a fit to a handful of them.
     """
+    if not math.isfinite(at):
+        # A broken timestamp is not a reason to stop correcting the picture,
+        # but it must not be written into the estimate either: carried
+        # forward, it makes every later gap a number that is not one, and
+        # every refusal here answers no to those. The frame is read as it
+        # stands, on the clock the estimate already had.
+        return _jump(exposure, estimate.at if estimate is not None else 0.0)
     if estimate is None:
         return _jump(exposure, at)
     if at < estimate.at:
@@ -440,7 +651,13 @@ def follow(
     moved = Estimate(
         floor=_towards(estimate.floor, exposure.floor, share),
         ceiling=_towards(estimate.ceiling, exposure.ceiling, share),
+        bright=_towards(estimate.bright, exposure.bright, share),
+        scatter=_towards(estimate.scatter, exposure.scatter, share),
         grain=estimate.grain + (exposure.grain - estimate.grain) * share,
+        # Carried like the rest, so that a scene sitting on the line where
+        # the grain stops being readable crosses it once rather than
+        # flickering across it from frame to frame.
+        flat=estimate.flat + (exposure.flat - estimate.flat) * share,
         light=exposure.light,
         at=at,
     )
@@ -459,10 +676,11 @@ def curve(stretch: Stretch) -> np.ndarray:
     for channel, (low, top) in enumerate(zip(stretch.floor, stretch.ceiling)):
         if top <= low:
             table[channel] = np.arange(256, dtype=np.uint8)
-        else:
-            table[channel] = np.clip(
-                np.rint((scale - low) * (255.0 / (top - low))), 0, 255
-            ).astype(np.uint8)
+            continue
+        lifted = np.clip((scale - low) * (255.0 / (top - low)), 0.0, 255.0)
+        if stretch.gamma != 1.0:
+            lifted = 255.0 * np.power(lifted / 255.0, stretch.gamma)
+        table[channel] = np.clip(np.rint(lifted), 0, 255).astype(np.uint8)
     return table
 
 
@@ -507,8 +725,8 @@ def correct(
     return out
 
 
-def _grain(frame: np.ndarray, step: int) -> float:
-    """The sensor's noise in counts, read from three-by-three blocks of pixels.
+def _grain(frame: np.ndarray, step: int) -> tuple[float, float]:
+    """The sensor's noise in counts, and how much of the picture could say.
 
     Immerkaer's mask -- a difference of differences in both directions at
     once -- because what has to be kept out of this is the picture. A plain
@@ -520,12 +738,23 @@ def _grain(frame: np.ndarray, step: int) -> float:
     Pixels stopped at an end of the scale are left out, since they cannot
     move however the light changes: half a frame burnt to white would
     otherwise halve the reading and let the correction stretch twice as far.
+
+    The second number is the share of blocks the mask comes back empty on.
+    It is here because a reading of zero has two meanings and they are
+    opposite: a sensor quiet enough to stretch hard, or a picture the camera
+    has already smoothed flat, where the noise a stretch would raise has
+    moved somewhere this cannot see it. Widening the mask to look for it was
+    measured and does not work -- taps two to eight pixels apart read 0.49
+    rising to 2.22 on a lit corridor frame whose noise is really 0.49, which
+    is the scene leaking in, while on true white noise the reading does not
+    move at all. So the count of empty blocks is reported instead and the
+    caller decides, rather than a number that cannot tell the two apart.
     """
     block = [[frame[down::step, across::step] for across in range(3)] for down in range(3)]
     high = min(part.shape[0] for row in block for part in row)
     wide = min(part.shape[1] for row in block for part in row)
     if high == 0 or wide == 0:
-        return 0.0
+        return 0.0, 1.0
     block = [[part[:high, :wide].astype(np.int16) for part in row] for row in block]
     stirred = (
         block[0][0]
@@ -541,18 +770,21 @@ def _grain(frame: np.ndarray, step: int) -> float:
             answering &= (part > 1) & (part < 254)
     live = np.abs(stirred)[answering]
     if live.size == 0:
-        return 0.0
+        return 0.0, 1.0
     # 0.6745 takes a median absolute deviation to a standard deviation; 6 is
     # the root of the mask's own sum of squares, which is what it multiplies
     # the noise by.
-    return float(np.median(live)) / (0.6745 * 6.0)
+    return float(np.median(live)) / (0.6745 * 6.0), float((live == 0).mean())
 
 
 def _jump(exposure: Exposure, at: float) -> tuple[Estimate, Stretch]:
     estimate = Estimate(
         floor=exposure.floor,
         ceiling=exposure.ceiling,
+        bright=exposure.bright,
+        scatter=exposure.scatter,
         grain=exposure.grain,
+        flat=exposure.flat,
         light=exposure.light,
         at=at,
     )

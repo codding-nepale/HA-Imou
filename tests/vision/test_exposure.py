@@ -1,11 +1,20 @@
 """Reading what state a picture is in, and putting a veiled one back on scale.
 
-Three frames from the owner's own door viewer are the evidence here, kept in
+Four frames from the owner's own door viewer are the evidence here, kept in
 ``fixtures/corridor``: a corridor with dark walls and a doorway blown out at
 the end of it, the same corridor under a veil with somebody standing in it,
-and the same corridor under a heavier veil still. They are the reason the
-module exists and every number this file asserts about them was measured on
-them, not chosen.
+the same corridor under a heavier veil still, and the same corridor at night
+with the timed light off and one blue lamp burning in a corner. They are the
+reason the module exists and every number this file asserts about them was
+measured on them, not chosen.
+
+The night one is the case the owner lives with every evening and it is the
+one the first round of this module got wrong twice: it darkened an already
+near-black picture by a third to gain one count of contrast, and it read
+zero grain off a frame its own camera had denoised flat, which set the cap
+on the stretch from a default standing in for a measurement that failed. It
+is kept as the JPEG the device sent, because the smoothing that JPEG did is
+half of what the test is about.
 
 Everything else is made up, and says so. Where a made-up case stands for a
 real one -- a night sensor's grain, a corridor light switching on, a red door
@@ -16,6 +25,7 @@ that passed on a lucky point.
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import numpy as np
@@ -28,6 +38,7 @@ from custom_components.imou_vd1_local.vision.conditions import (
 )
 from custom_components.imou_vd1_local.vision.exposure import (
     BARE,
+    BLANK,
     NOTHING,
     QUIET,
     SETTLING,
@@ -51,18 +62,21 @@ def _load(name: str) -> np.ndarray:
     """One of the owner's frames, in the channel order the rest of vision uses."""
     from PIL import Image
 
-    rgb = np.asarray(Image.open(CORRIDOR / f"{name}.png").convert("RGB"))
+    rgb = np.asarray(Image.open(CORRIDOR / name).convert("RGB"))
     return np.ascontiguousarray(rgb[:, :, ::-1])
 
 
-DARK_WALLS = _load("dark-walls-blown-end")
-VEILED = _load("veiled-with-figure")
-HEAVY_VEIL = _load("heavy-veil")
-REAL = {
+DARK_WALLS = _load("dark-walls-blown-end.png")
+VEILED = _load("veiled-with-figure.png")
+HEAVY_VEIL = _load("heavy-veil.png")
+# The one the camera really sent, at the size it really sends: 2880 by 1620.
+NIGHT = _load("night-blue-light.jpg")
+LIT = {
     "dark-walls-blown-end": DARK_WALLS,
     "veiled-with-figure": VEILED,
     "heavy-veil": HEAVY_VEIL,
 }
+REAL = dict(LIT, **{"night-blue-light": NIGHT})
 
 
 # -- how a picture is scored here, so the before and after are comparable ----
@@ -130,15 +144,47 @@ def _grain(frame: np.ndarray) -> float:
     return float(np.median(live)) / (0.6745 * 6.0)
 
 
+def _grain_where(frame: np.ndarray, mask: np.ndarray) -> float:
+    """The same grain reading, kept to the part of the frame ``mask`` covers."""
+    block = [[frame[down:, across:] for across in range(3)] for down in range(3)]
+    high = min(part.shape[0] for row in block for part in row) - 2
+    wide = min(part.shape[1] for row in block for part in row) - 2
+    block = [[part[:high, :wide].astype(np.int32) for part in row] for row in block]
+    stirred = (
+        block[0][0] + block[0][2] + block[2][0] + block[2][2]
+        - 2 * (block[0][1] + block[2][1] + block[1][0] + block[1][2])
+        + 4 * block[1][1]
+    )
+    answering = np.ones(stirred.shape, bool)
+    for row in block:
+        for part in row:
+            answering &= (part > 1) & (part < 254)
+    answering &= mask[1 : 1 + high, 1 : 1 + wide][:, :, None]
+    live = np.abs(stirred)[answering]
+    if live.size == 0:
+        return 0.0
+    return float(np.median(live)) / (0.6745 * 6.0)
+
+
 # -- frames to try it on ----------------------------------------------------
 
 
-def _ramp(height: int = 96, width: int = 128, seed: int = 0) -> np.ndarray:
-    """A made-up scene that uses the whole scale, with a little grain on it."""
+def _ramp(
+    height: int = 96,
+    width: int = 128,
+    seed: int = 0,
+    contrast: float = 1.0,
+) -> np.ndarray:
+    """A made-up scene that uses the whole scale, with a little grain on it.
+
+    ``contrast`` squeezes it towards the middle of the scale without moving
+    its middle, so that how much a scene has to lose is a parameter the tests
+    can sweep rather than a property of one fixture.
+    """
     rng = np.random.default_rng(seed)
     across = np.linspace(0, 255, width)[None, :]
     down = np.linspace(-40, 40, height)[:, None]
-    grey = np.clip(across + down, 0, 255)
+    grey = np.clip((across + down - 127.5) * contrast + 127.5, 0, 255)
     frame = np.repeat(grey[:, :, None], 3, axis=2) + rng.normal(0, 1.0, (height, width, 3))
     return np.clip(frame, 0, 255).astype(np.uint8)
 
@@ -204,12 +250,18 @@ def _measured(
     ceiling: float = 255.0,
     grain: float = 1.0,
     light: str = DAYLIGHT,
+    scatter: float = 60.0,
+    flat: float = 0.15,
+    bright: float | None = None,
 ) -> Exposure:
     """What a frame with that black point would have measured.
 
     The clock is what the smoothing tests are about, so they are fed readings
     rather than pictures: a frame's black point is a whole number of counts
-    and a tenth of a count of lag cannot be seen through it.
+    and a tenth of a count of lag cannot be seen through it. The scatter and
+    the flat share default to what the owner's own lit frames read, 53 to 68
+    counts and 11% to 21%, so that nothing here is refused for a reason the
+    test is not about.
     """
     return Exposure(
         floor=(floor,) * 3,
@@ -217,8 +269,35 @@ def _measured(
         crushed=0.0,
         blown=0.0,
         span=ceiling - floor,
+        bright=((floor + ceiling) / 2.0 if bright is None else bright,) * 3,
+        scatter=(scatter,) * 3,
         grain=grain,
+        flat=flat,
         light=light,
+    )
+
+
+def _held(
+    floor,
+    ceiling,
+    grain: float = 1.0,
+    light: str = DAYLIGHT,
+    scatter: float = 60.0,
+    flat: float = 0.15,
+    bright=None,
+    at: float = 0.0,
+) -> Estimate:
+    """A running estimate built by hand, for the decisions that need no frame."""
+    middle = tuple((low + top) / 2.0 for low, top in zip(floor, ceiling))
+    return Estimate(
+        floor=floor,
+        ceiling=ceiling,
+        bright=middle if bright is None else bright,
+        scatter=(scatter,) * 3 if isinstance(scatter, float) else scatter,
+        grain=grain,
+        flat=flat,
+        light=light,
+        at=at,
     )
 
 
@@ -250,12 +329,32 @@ def test_the_owners_own_frames_are_the_ones_measured_here(
     assert grey.std() == pytest.approx(contrast, abs=0.1)
 
 
+def test_the_night_frame_the_camera_really_sends_is_the_one_measured_here():
+    # The same guard over the evidence, for the one frame that is kept as the
+    # JPEG the device sent rather than as a lossless copy.
+    grey = _grey(NIGHT)
+
+    assert NIGHT.shape == (1620, 2880, 3)
+    assert grey.mean() == pytest.approx(24.5, abs=0.1)
+    assert _black_point(NIGHT) == pytest.approx(10.3, abs=0.5)
+    assert grey.std() == pytest.approx(25.4, abs=0.2)
+    assert chroma(NIGHT) == pytest.approx(0.111, abs=0.002)
+
+
+def test_the_night_frames_blue_lamp_is_read_as_colour_and_not_as_infrared():
+    # Its cast is a real blue light in the corridor, not a night sensor with
+    # no colour in it, and nothing about the module's night path applies.
+    assert look(NIGHT).light == DAYLIGHT
+
+
 @pytest.mark.parametrize(
     ("name", "floor"),
     [
         ("dark-walls-blown-end", (30.0, 23.0, 29.0)),
         ("veiled-with-figure", (68.0, 74.0, 79.0)),
         ("heavy-veil", (89.0, 109.0, 125.0)),
+        # Almost none: this frame has no veil on it to take off.
+        ("night-blue-light", (13.0, 2.0, 9.0)),
     ],
 )
 def test_the_veil_is_read_as_the_level_nothing_in_the_picture_falls_below(name, floor):
@@ -277,7 +376,7 @@ def test_a_doorway_blown_out_at_the_end_is_counted_as_lost(name):
     assert look(REAL[name]).blown == pytest.approx(_blown(REAL[name]), abs=0.01)
 
 
-@pytest.mark.parametrize("name", list(REAL))
+@pytest.mark.parametrize("name", list(LIT))
 def test_the_top_of_the_scale_is_already_owned_by_the_blown_doorway(name):
     # Which is why the top end cannot be anchored on a fixed high percentile:
     # on these frames every such percentile is 255 already, and on a veiled
@@ -377,6 +476,23 @@ def test_a_face_patch_is_measured_from_every_pixel_it_has():
 
 
 @pytest.mark.parametrize(
+    "shape", [(1, 1, 3), (2, 2, 3), (1, 9, 3), (9, 1, 3)], ids=str
+)
+def test_a_frame_too_small_to_hold_the_grain_mask_says_so(shape):
+    # A face detected at the very edge of the frame can be clipped to a few
+    # pixels. There is no three-by-three block in one of those, so the grain
+    # is not quietly reported as nothing -- it is reported as unread, which
+    # is what it is.
+    frame = np.random.default_rng(0).integers(10, 200, shape, dtype=np.uint8)
+    exposure = look(frame)
+    _, stretch = follow(None, exposure, 0.0)
+
+    assert exposure.flat == 1.0
+    assert stretch.changes_nothing
+    assert "could not be read" in stretch.why
+
+
+@pytest.mark.parametrize(
     "frame",
     [np.zeros((6, 8), np.uint8), np.zeros((6, 8, 3), np.float32)],
     ids=["one channel", "not uint8"],
@@ -405,23 +521,127 @@ def test_a_well_exposed_frame_comes_back_bit_identical(seed):
     frame = _well_exposed(seed)
     estimate, stretch = follow(None, look(frame), 0.0)
 
-    assert stretch is NOTHING
+    assert stretch.changes_nothing
     assert correct(frame, stretch) is frame
 
 
-@pytest.mark.parametrize("veil", [0, 1, 2, 3, 4, 5, 6, 8, 12, 20, 40])
+@pytest.mark.parametrize(
+    "veil", [0, 1, 2, 3, 4, 6, 8, 10, 11, 12, 14, 20, 40, 90]
+)
 def test_the_dead_zone_holds_until_the_correction_would_be_worth_seeing(veil):
     # Swept rather than probed: the point of the dead zone is where it ends,
-    # and a test at one veil depth says nothing about it. A veil of three
-    # counts moves no pixel by more than three, which is the most grain this
-    # layer is willing to show and so the least change worth making.
+    # and a test at one veil depth says nothing about it. Two refusals share
+    # this edge and both are swept through. Under four counts the correction
+    # moves no pixel as far as a person could see it. From four to eleven it
+    # would be seen, and is still not made, because what it would add to this
+    # scene's contrast -- 0.9 of a count at four, 3.0 at eleven -- is less
+    # than the least a person can see, while every pixel pays the veil in
+    # brightness.
     frame = _veiled(_ramp(), veil)
     _, stretch = follow(None, look(frame), 0.0)
 
-    if veil <= 3:
-        assert stretch is NOTHING, f"a veil of {veil} counts was worth correcting"
-    if veil >= 8:
-        assert stretch is not NOTHING, f"a veil of {veil} counts was left alone"
+    if veil <= 11:
+        assert stretch.changes_nothing, f"a veil of {veil} counts was worth correcting"
+    if veil >= 12:
+        assert not stretch.changes_nothing, f"a veil of {veil} counts was left alone"
+
+
+def _dark_corridor(
+    top: float, lamp: float, floor: float = 9.0, seed: int = 0
+) -> np.ndarray:
+    """A dark scene reaching ``top`` counts, with ``lamp`` of it burnt white.
+
+    The shape of the owner's own night frame: a corridor sitting in the
+    bottom fifth of the scale, a small pedestal of light under all of it, and
+    one saturated lamp in a corner that owns the top of the scale by itself.
+    """
+    across = np.linspace(0, 1, 128)[None, :]
+    down = np.linspace(0, 0.3, 96)[:, None]
+    grey = np.clip((across + down) / 1.3 * top + floor, 0, 255)
+    frame = np.repeat(grey[:, :, None], 3, axis=2)
+    frame = frame + np.random.default_rng(seed).normal(0, 1.5, (96, 128, 3))
+    frame = np.clip(frame, 0, 255)
+    burnt = int(round(lamp * 128))
+    if burnt:
+        frame[:, :burnt] = 255.0
+    return frame.astype(np.uint8)
+
+
+@pytest.mark.parametrize("top", [40, 80, 150])
+@pytest.mark.parametrize("lamp", [0.01, 0.05])
+def test_a_dark_scene_whose_top_is_owned_by_one_lamp_is_left_alone(top, lamp):
+    # The owner's own night frame, generalised. A saturated lamp in a corner
+    # pins the top of the scale at 255, so there is nothing above the picture
+    # to stretch into and the correction can only take the pedestal away:
+    # measured on the real frame, 30% of its brightness for one count of
+    # contrast. Swept over how dark the scene is and how much of it the lamp
+    # burns, since one point would say nothing.
+    frame = _dark_corridor(top, lamp)
+    _, stretch = follow(None, look(frame), 0.0)
+
+    assert look(frame).ceiling == (255.0, 255.0, 255.0)
+    if top <= 80:
+        assert stretch.changes_nothing
+        assert "contrast" in stretch.why
+
+
+@pytest.mark.parametrize("top", [40, 80, 150, 240])
+def test_the_same_dark_scene_with_no_lamp_in_it_is_corrected(top):
+    # Without this the test above would pass on a module that refused every
+    # dark frame. The only difference is the lamp: with the top of the scale
+    # free, the same pedestal over the same picture is worth lifting.
+    frame = _dark_corridor(top, lamp=0.0)
+    _, stretch = follow(None, look(frame), 0.0)
+    after = correct(frame, stretch)
+
+    assert look(frame).ceiling[0] < 255.0
+    assert not stretch.changes_nothing
+    # The curve only ever lifts, and only where the stretch took light away.
+    # With the top of the scale free, these three dark scenes come out at 48,
+    # 83 and 127 counts where they arrived at 28, 48 and 83, so there is
+    # nothing to put back and the power stays at one; this layer does not dim
+    # a scene on its own account. The fourth was never dark, and its veil of
+    # 17 counts does outweigh its gain, so a power of 0.99 holds it where it
+    # was rather than letting it slip.
+    assert stretch.gamma <= 1.0
+    assert _grey(after).mean() >= _grey(frame).mean() - 1.0
+    if top <= 150:
+        assert stretch.gamma == 1.0
+        assert _grey(after).mean() > 1.3 * _grey(frame).mean()
+
+
+@pytest.mark.parametrize("rate", [9.0, 30.0])
+def test_a_wavering_average_does_not_make_the_curve_swing(rate):
+    # The average the curve is aimed at is carried like the rest. A figure
+    # crossing the frame moves it, and the curve must not open and close
+    # behind them. Taken fresh, these two readings alone give 0.53 and 0.85.
+    estimate = None
+    powers = []
+    for i in range(int(rate * 12)):
+        bright = 60.0 if i % 2 else 140.0
+        estimate, stretch = follow(
+            estimate, _measured(60.0, bright=bright), i / rate
+        )
+        powers.append(stretch.gamma)
+
+    settled = powers[-int(rate * 2) :]
+    assert max(settled) - min(settled) < 0.05
+
+
+def test_an_average_that_falls_outside_the_levels_does_not_bend_the_curve():
+    # The average is read from the whole picture and the levels from its
+    # tails, so nothing stops a caller handing over an estimate where the
+    # two disagree. Where they do, what the stretch would make of the
+    # average is held to the scale rather than extrapolated off it.
+    below = _held(
+        floor=(120.0,) * 3, ceiling=(255.0,) * 3, bright=(10.0,) * 3, scatter=60.0
+    )
+    above = _held(
+        floor=(10.0,) * 3, ceiling=(60.0,) * 3, bright=(250.0,) * 3, scatter=20.0
+    )
+
+    assert 0.0 < decide(below).gamma <= 1.0
+    assert 0.0 < decide(above).gamma <= 1.0
 
 
 def test_nothing_is_what_the_dead_zone_answers_with_and_it_says_so():
@@ -433,10 +653,16 @@ def test_nothing_is_what_the_dead_zone_answers_with_and_it_says_so():
 @pytest.mark.parametrize("level", [0, 128, 255])
 def test_a_frame_of_one_flat_colour_is_not_blown_up_by_division(level):
     flat = np.full((32, 32, 3), level, np.uint8)
-    _, stretch = follow(None, look(flat), 0.0)
+    exposure = look(flat)
+    _, stretch = follow(None, exposure, 0.0)
 
-    assert stretch is NOTHING
+    assert stretch.changes_nothing
     assert correct(flat, stretch) is flat
+    # All of it, including an all-white frame where every block has stopped
+    # answering and there is not one live pair of pixels to read from. That
+    # is still a reading that failed and still says so.
+    assert exposure.flat == 1.0
+    assert "could not be read" in stretch.why
 
 
 @pytest.mark.parametrize("grain", [0.0, 0.5, 1.0, 2.0, 4.0])
@@ -447,7 +673,7 @@ def test_a_scene_that_is_nothing_but_grain_is_left_alone(grain, level):
     plate = _grey_plate(level, grain, seed=11)
     _, stretch = follow(None, look(plate), 0.0)
 
-    assert stretch is NOTHING
+    assert stretch.changes_nothing
 
 
 @pytest.mark.parametrize("grain", [3.0, 4.0, 6.0, 9.0, 14.0, 20.0])
@@ -484,7 +710,7 @@ def test_the_grain_left_behind_never_rises_above_what_the_layer_promises(grain):
 
     assert _grain(after) <= max(_grain(noisy), VISIBLE) + 0.6
     if grain >= 3.0:
-        assert stretch is NOTHING
+        assert stretch.changes_nothing
 
 
 @pytest.mark.parametrize("grain", [0.0, 0.5, 1.0])
@@ -508,11 +734,12 @@ def test_a_quiet_veiled_frame_is_corrected_at_full_strength(grain):
 @pytest.mark.parametrize(
     ("name", "contrast_at_least", "black_at_most"),
     [
-        # Measured: 64.9 to 72.7 and a black point of 30 down to 2; 56.0 to
-        # 78.3 and 78 down to 6; 42.7 to 73.7 and 113 down to 9.
-        ("dark-walls-blown-end", 72.0, 3.0),
-        ("veiled-with-figure", 78.0, 7.0),
-        ("heavy-veil", 73.0, 10.0),
+        # Measured, after the curve that puts the light back: contrast 64.9
+        # to 70.0 and a black point of 30 down to 6; 56.0 to 66.4 and 78 down
+        # to 25; 42.7 to 54.9 and 113 down to 42.
+        ("dark-walls-blown-end", 69.0, 7.0),
+        ("veiled-with-figure", 65.0, 26.0),
+        ("heavy-veil", 54.0, 43.0),
     ],
 )
 def test_the_veil_comes_off_the_owners_frames(name, contrast_at_least, black_at_most):
@@ -523,6 +750,94 @@ def test_the_veil_comes_off_the_owners_frames(name, contrast_at_least, black_at_
     assert _contrast(after) >= contrast_at_least
     assert _black_point(after) <= black_at_most
     assert _detail(after) > _detail(frame)
+
+
+@pytest.mark.parametrize("name", list(LIT))
+def test_the_correction_leaves_the_picture_no_dimmer_than_it_found_it(name):
+    # The rule the owner's eye found before any number here did. Taking a
+    # veil off is subtraction, and a straight line after it cannot put the
+    # mid-tones back: on his veiled frame the walls fell from 96 counts to 32
+    # and went muddy, which reads as worse however much contrast it bought.
+    # Lifting a veil and dimming the room are the same arithmetic and must
+    # not come out as the same picture.
+    frame = REAL[name]
+    _, stretch = follow(None, look(frame), 0.0)
+    after = correct(frame, stretch)
+
+    assert _grey(after).mean() >= 0.9 * _grey(frame).mean()
+
+
+@pytest.mark.parametrize(
+    ("name", "shadows_before", "straight_line", "with_the_curve"),
+    [
+        ("dark-walls-blown-end", 41.7, 16.0, 26.7),
+        ("veiled-with-figure", 95.7, 32.0, 69.3),
+        ("heavy-veil", 136.7, 51.3, 110.7),
+    ],
+)
+def test_the_curve_lifts_the_shadows_the_straight_line_crushed(
+    name, shadows_before, straight_line, with_the_curve
+):
+    # The statistic that showed the fault is the shadow end, not the mean.
+    # The curve does not put the wall tones all the way back -- matching them
+    # exactly overshoots the average and costs two thirds of the contrast
+    # gained -- but it recovers most of the way, measured on all three.
+    frame = REAL[name]
+    _, stretch = follow(None, look(frame), 0.0)
+    shadows = float(np.percentile(_grey(correct(frame, stretch)), 10))
+
+    assert float(np.percentile(_grey(frame), 10)) == pytest.approx(
+        shadows_before, abs=0.5
+    )
+    assert shadows == pytest.approx(with_the_curve, abs=1.0)
+    assert shadows > 1.5 * straight_line
+
+
+@pytest.mark.parametrize("name", list(LIT))
+def test_the_curve_does_not_raise_the_shadow_grain_past_what_is_allowed(name):
+    # The curve is steepest where it lifts, so the grain at the shadow end
+    # rises by more than the cap reckons with -- the cap is a median over the
+    # whole picture. Measured in the darkest quarter of the worst frame: 1.24
+    # counts to 2.72, which is 2.2 times and still under the three allowed.
+    frame = REAL[name]
+    _, stretch = follow(None, look(frame), 0.0)
+    after = correct(frame, stretch)
+    shadows = _grey(frame) <= np.percentile(_grey(frame), 25)
+
+    assert _grain_where(after, shadows) <= VISIBLE
+
+
+@pytest.mark.parametrize("veil", [40, 80, 120, 160, 200])
+@pytest.mark.parametrize("noise", [0.0, 1.0, 2.0])
+def test_the_grain_left_behind_stays_under_the_ceiling_with_the_curve_on(
+    veil, noise
+):
+    # Swept over the veil and over what the sensor put there, because the
+    # curve is new and the cap it has to respect was measured before it
+    # existed. Worst over the whole sweep: 2.97 counts against the three
+    # this layer promises.
+    scene = _veiled(_ramp(height=192, width=256), veil)
+    frame = np.clip(
+        scene.astype(float) + np.random.default_rng(7).normal(0, noise, scene.shape),
+        0,
+        255,
+    ).astype(np.uint8)
+    _, stretch = follow(None, look(frame), 0.0)
+
+    assert look(correct(frame, stretch)).grain <= VISIBLE
+
+
+@pytest.mark.parametrize("name", list(LIT))
+def test_the_curve_joins_the_ends_of_the_scale_rather_than_moving_them(name):
+    # A power on the stretched value leaves 0 at 0 and 255 at 255, which is
+    # why it can lift the shadows without one more pixel joining either end.
+    frame = REAL[name]
+    _, stretch = follow(None, look(frame), 0.0)
+    table = curve(stretch)
+
+    assert stretch.gamma < 1.0
+    assert all(table[channel][255] == 255 for channel in range(3))
+    assert _off_the_top(correct(frame, stretch)) <= _off_the_top(frame)
 
 
 @pytest.mark.parametrize("name", list(REAL))
@@ -547,6 +862,116 @@ def test_no_more_is_lost_at_the_bottom_than_the_layer_said_it_would_spend(name):
     assert _off_the_bottom(correct(frame, stretch)) <= SPILL + _off_the_bottom(frame)
 
 
+def test_the_owners_night_frame_comes_back_exactly_as_it_arrived():
+    # It arrived at a mean of 24.5 counts. The first round of this module
+    # took it to 17.1 -- a third of what little light there was -- for one
+    # count of contrast, and a person looking at the two side by side cannot
+    # read the second any better than the first.
+    _, stretch = follow(None, look(NIGHT), 0.0)
+
+    assert stretch.changes_nothing
+    assert correct(NIGHT, stretch) is NIGHT
+
+
+@pytest.mark.parametrize("veil", [0, 20, 60, 100, 150])
+def test_the_owners_night_frame_is_refused_however_it_is_veiled(veil):
+    # Swept, because a refusal that only holds for the one frame on disk is
+    # a refusal that holds for nothing. Laying a veil over it does not make
+    # its grain readable: the camera smoothed the picture before the veil was
+    # ever added, and 96% of it still has no difference between neighbours.
+    _, stretch = follow(None, look(_veiled(NIGHT, veil)), 0.0)
+
+    assert stretch.changes_nothing
+
+
+def test_the_night_frame_says_that_its_grain_could_not_be_read():
+    # Not a quiet sensor: a picture the camera denoised and its JPEG smoothed
+    # again, where the noise a stretch would raise has gone somewhere a
+    # three-by-three mask cannot see it. The guard that would be set from
+    # that reading says so in the same words as its verdict, instead of
+    # taking the quantisation floor as if it were a measurement.
+    exposure = look(NIGHT)
+    _, stretch = follow(None, exposure, 0.0)
+
+    assert exposure.grain == 0.0
+    assert exposure.flat == pytest.approx(0.956, abs=0.01)
+    assert "could not be read" in stretch.why
+
+
+@pytest.mark.parametrize("name", list(LIT))
+def test_the_owners_lit_frames_have_grain_enough_to_be_read(name):
+    # The other side of it, without which the refusal above could be refusing
+    # everything. The three lit frames are 11%, 14% and 21% flat.
+    assert look(REAL[name]).flat < BLANK
+
+
+def test_the_night_frame_is_refused_a_second_time_on_what_it_would_gain():
+    # Its own anchors and its own scatter, with a grain that can be read, so
+    # that the second guard is tested where the first is not covering for it.
+    # There is no veil here to lift and the top of the scale is already taken
+    # by the blue lamp, so the stretch is 1.05 and buys 1.0 count of contrast.
+    exposure = look(NIGHT)
+    readable = _held(
+        floor=exposure.floor,
+        ceiling=exposure.ceiling,
+        scatter=exposure.scatter,
+        grain=0.5,
+        flat=0.2,
+    )
+    stretch = decide(readable)
+
+    assert stretch.changes_nothing
+    assert "contrast" in stretch.why
+
+
+@pytest.mark.parametrize(
+    "smoothed", [0.0, 0.2, 0.4, 0.49, 0.51, 0.6, 0.8, 1.0]
+)
+def test_where_the_grain_stops_being_readable_is_swept_not_asserted_at_one_point(
+    smoothed,
+):
+    # A picture with a controlled share of it smoothed flat. The line sits at
+    # a half because the grain is read as a median, and a median of mostly
+    # zeroes is zero: at 49% smoothed the reading is still 0.25 counts and the
+    # correction is made, at 51% it is 0.00 and the frame is handed back.
+    level = np.clip(np.linspace(20, 200, 128)[None, :] + np.zeros((96, 1)), 0, 255)
+    flat_scene = np.repeat(level[:, :, None], 3, axis=2)
+    noisy = flat_scene + np.random.default_rng(1).normal(0, 3.0, (96, 128, 3))
+    keep = np.zeros((96, 128, 1), bool)
+    keep[:, : int(round((1.0 - smoothed) * 128))] = True
+    frame = np.clip(np.where(keep, noisy, flat_scene), 0, 255).astype(np.uint8)
+    exposure = look(frame)
+    _, stretch = follow(None, exposure, 0.0)
+
+    assert exposure.flat == pytest.approx(smoothed, abs=0.03)
+    if smoothed > BLANK:
+        assert exposure.grain == 0.0
+        assert "could not be read" in stretch.why
+    elif smoothed >= 0.2:
+        assert exposure.grain > 0.0
+        assert not stretch.changes_nothing
+
+
+@pytest.mark.parametrize("times", [1, 2, 3, 4, 6])
+def test_a_frame_that_has_been_enlarged_is_refused_and_says_why(times):
+    # Worth writing down rather than being surprised by later: enlarging a
+    # picture makes neighbouring pixels copies of each other, which is the
+    # same thing to this reading as the camera having denoised it. The same
+    # frame reads 11% flat as it came, 25% at twice the size, and 67% at
+    # three times, where it is refused for the stated reason. Correct the
+    # frame the camera sent and enlarge afterwards, not the other way round.
+    bigger = np.repeat(np.repeat(HEAVY_VEIL, times, axis=0), times, axis=1)
+    exposure = look(bigger)
+    _, stretch = follow(None, exposure, 0.0)
+
+    if times >= 3:
+        assert exposure.flat > BLANK
+        assert stretch.changes_nothing
+        assert "could not be read" in stretch.why
+    else:
+        assert not stretch.changes_nothing
+
+
 def test_a_veiled_frame_with_no_blown_doorway_keeps_its_highlights():
     # The left wall of the heaviest frame, which is veiled and has no doorway
     # in it. Anchoring the top end on a fixed high percentile -- the obvious
@@ -559,7 +984,7 @@ def test_a_veiled_frame_with_no_blown_doorway_keeps_its_highlights():
     after = correct(wall, stretch)
 
     assert _off_the_top(after) <= SPILL + _off_the_top(wall)
-    assert _contrast(after) > 1.8 * _contrast(wall)
+    assert _contrast(after) > 1.7 * _contrast(wall)
     assert _detail(after) > 1.8 * _detail(wall)
 
 
@@ -612,7 +1037,7 @@ def test_an_infrared_frame_that_needs_correcting_does_get_corrected():
     veiled = _veiled(night, 90)
     _, stretch = follow(None, look(veiled), 0.0)
 
-    assert stretch is not NOTHING
+    assert not stretch.changes_nothing
     assert _contrast(correct(veiled, stretch)) > 1.4 * _contrast(veiled)
 
 
@@ -624,7 +1049,7 @@ def test_a_flat_infrared_scene_has_its_grain_left_where_it_was(grain):
     _, stretch = follow(None, look(plate), 0.0)
     after = correct(plate, stretch)
 
-    assert stretch is NOTHING
+    assert stretch.changes_nothing
     assert _grain(after) == pytest.approx(_grain(plate), abs=0.1)
 
 
@@ -788,7 +1213,7 @@ def test_the_first_frame_is_corrected_at_once_with_no_history_behind_it():
     # gives is a count over thirty thousand pixels and not a fit to a handful.
     estimate, stretch = follow(None, look(HEAVY_VEIL), 0.0)
 
-    assert stretch is not NOTHING
+    assert not stretch.changes_nothing
     assert estimate.floor == pytest.approx(look(HEAVY_VEIL).floor, abs=0.01)
 
 
@@ -809,6 +1234,42 @@ def test_a_clock_that_goes_backwards_starts_the_estimate_again():
     estimate, _ = follow(estimate, _measured(80.0 + STEP - 2.0), 4.0)
 
     assert estimate.floor == pytest.approx((80.0 + STEP - 2.0,) * 3, abs=0.01)
+
+
+@pytest.mark.parametrize(
+    "broken", [float("nan"), float("inf"), -float("inf")], ids=["nan", "inf", "-inf"]
+)
+def test_a_clock_that_is_not_a_number_does_not_poison_the_estimate(broken):
+    # Written into the estimate, it makes every later gap not a number, and
+    # every refusal in the decision answers no to one of those -- so a frame
+    # would come out the far end with a table of nothing in it. The picture
+    # is still corrected; only the broken clock is dropped.
+    estimate, _ = follow(None, _measured(90.0), 5.0)
+    estimate, stretch = follow(estimate, _measured(90.0), broken)
+
+    assert math.isfinite(estimate.at)
+    assert all(math.isfinite(level) for level in estimate.floor + estimate.ceiling)
+    assert not stretch.changes_nothing
+
+
+@pytest.mark.parametrize("where", ["floor", "ceiling", "bright", "scatter", "grain"])
+def test_an_estimate_carrying_something_that_is_not_a_number_is_turned_away(where):
+    # The same thing from the other side, for a caller who builds one.
+    parts = {
+        "floor": (90.0,) * 3,
+        "ceiling": (255.0,) * 3,
+        "bright": (150.0,) * 3,
+        "scatter": (50.0,) * 3,
+        "grain": 1.0,
+    }
+    parts[where] = (float("nan"),) * 3 if where != "grain" else float("nan")
+    estimate = Estimate(flat=0.2, light=DAYLIGHT, at=0.0, **parts)
+    stretch = decide(estimate)
+
+    assert stretch.changes_nothing
+    assert "not a number" in stretch.why
+    with np.errstate(all="raise"):
+        curve(stretch)
 
 
 def test_a_clock_that_has_not_moved_leaves_the_estimate_where_it_was():
@@ -855,8 +1316,8 @@ def test_the_estimate_is_a_value_the_caller_holds_and_nothing_is_kept_behind_it(
         one, first = follow(one, look(bright), i / 30.0)
         two, second = follow(two, look(veiled), i / 30.0)
 
-    assert first is NOTHING
-    assert second is not NOTHING
+    assert first.changes_nothing
+    assert not second.changes_nothing
     assert one.floor != two.floor
 
 
@@ -905,9 +1366,38 @@ def test_the_filter_is_never_handed_a_level_off_the_scale(floor, ceiling):
     # These go into an argument to another program. A number outside the
     # range this promises would be a filter string nobody wrote, so nothing
     # a caller can build leaves here out of range.
-    levels = Stretch((floor,) * 3, (ceiling,) * 3, 1.0, "x").colorlevels()
+    levels = Stretch((floor,) * 3, (ceiling,) * 3, 1.0, 1.0, "x").colorlevels()
 
     assert all(0.0 <= value <= 1.0 for value in levels.values())
+
+
+@pytest.mark.parametrize("name", list(LIT))
+def test_the_two_levels_and_the_power_together_are_the_whole_curve(name):
+    # The contract the streaming side has to meet. ``colorlevels`` carries
+    # only the levels, because that filter has no power in it; a pipeline
+    # that stops there gets the dim picture this module exists to avoid.
+    # Composed the stated way, the two halves are the table exactly.
+    _, stretch = follow(None, look(REAL[name]), 0.0)
+    levels = stretch.colorlevels()
+    scale = np.arange(256, dtype=np.float64)
+    by_hand = np.empty((3, 256), np.uint8)
+    for channel, (low, top) in enumerate(
+        [("bimin", "bimax"), ("gimin", "gimax"), ("rimin", "rimax")]
+    ):
+        lifted = np.clip(
+            (scale - levels[low] * 255.0)
+            * (255.0 / (levels[top] * 255.0 - levels[low] * 255.0)),
+            0.0,
+            255.0,
+        )
+        lifted = 255.0 * np.power(lifted / 255.0, stretch.gamma)
+        by_hand[channel] = np.clip(np.rint(lifted), 0, 255).astype(np.uint8)
+
+    # To the count, not to the bit: the levels go out as fractions of the
+    # scale and come back through a division and a multiplication, and ffmpeg
+    # will round for itself anyway.
+    apart = np.abs(curve(stretch).astype(np.int16) - by_hand.astype(np.int16))
+    assert apart.max() <= 1
 
 
 def test_a_stretch_that_does_nothing_gives_the_filter_the_whole_scale():
@@ -937,10 +1427,28 @@ def test_the_curve_is_the_straight_line_between_the_two_levels(value):
     # Worked out here rather than taken from the module, and rounded to the
     # nearest count rather than down: rounding down takes half a count off
     # every pixel in the picture, which is a darkening nobody asked for.
-    stretch = Stretch(floor=(40.0,) * 3, ceiling=(220.0,) * 3, strength=1.0, why="x")
+    stretch = Stretch(
+        floor=(40.0,) * 3, ceiling=(220.0,) * 3, gamma=1.0, strength=1.0, why="x"
+    )
     wanted = min(255, max(0, round((value - 40.0) * 255.0 / 180.0)))
 
     assert curve(stretch)[0][value] == wanted
+
+
+@pytest.mark.parametrize("name", list(LIT))
+def test_the_curve_is_built_without_raising_a_power_to_a_negative_base(name):
+    # Everything below the floor maps below nought, and a fractional power of
+    # a negative number is not a number. It happens to land on zero after the
+    # cast on this machine, which is exactly the kind of accident that stops
+    # being true somewhere else, so the line is held to the scale first and
+    # numpy is asked to treat the warning as the error it is.
+    _, stretch = follow(None, look(REAL[name]), 0.0)
+
+    with np.errstate(all="raise"):
+        table = curve(stretch)
+
+    assert table.dtype == np.uint8
+    assert not np.isnan(table.astype(np.float64)).any()
 
 
 def test_the_curve_only_ever_climbs():
@@ -969,7 +1477,7 @@ def test_the_correction_can_be_written_into_an_array_the_caller_already_has():
     assert np.array_equal(frame, wanted)
 
 
-@pytest.mark.parametrize("name", list(REAL))
+@pytest.mark.parametrize("name", list(LIT))
 def test_correcting_in_place_gives_the_same_answer_as_into_a_new_array(name):
     # The curve is applied a block of rows at a time, and a block read after
     # it has been written over would come out corrected twice.
@@ -1036,13 +1544,7 @@ def test_what_a_frame_measures_cannot_be_edited_afterwards():
 def test_a_decision_is_taken_from_the_running_estimate_alone():
     # No pixels: whoever holds the estimate can re-derive the filter's numbers
     # at any time without a frame in hand.
-    estimate = Estimate(
-        floor=(90.0, 110.0, 126.0),
-        ceiling=(255.0, 255.0, 255.0),
-        grain=1.0,
-        light=DAYLIGHT,
-        at=0.0,
-    )
+    estimate = _held(floor=(90.0, 110.0, 126.0), ceiling=(255.0, 255.0, 255.0))
 
     assert decide(estimate).floor == pytest.approx((90.0, 110.0, 126.0))
 
@@ -1057,9 +1559,7 @@ def test_no_channel_slips_past_the_cap_when_the_veil_is_coloured(grain, floor):
     # the one that will be stretched furthest. Reckoned from the roomiest
     # instead, a frame whose channels sit 120 counts apart puts its tightest
     # channel at 1.89 where the cap is 1.50.
-    estimate = Estimate(
-        floor=floor, ceiling=(255.0,) * 3, grain=grain, light=DAYLIGHT, at=0.0
-    )
+    estimate = _held(floor=floor, ceiling=(255.0,) * 3, grain=grain)
     stretch = decide(estimate)
 
     for low, top in zip(stretch.floor, stretch.ceiling):
@@ -1085,13 +1585,7 @@ def test_the_gain_is_capped_however_deep_the_veil(grain, floor):
     # The cap is the grain the layer is willing to show divided by the grain
     # it found, with a count under it for the step of the scale itself, which
     # a stretch magnifies as surely as it magnifies the sensor.
-    estimate = Estimate(
-        floor=(floor,) * 3,
-        ceiling=(255.0,) * 3,
-        grain=grain,
-        light=DAYLIGHT,
-        at=0.0,
-    )
+    estimate = _held(floor=(floor,) * 3, ceiling=(255.0,) * 3, grain=grain)
     stretch = decide(estimate)
     span = stretch.ceiling[0] - stretch.floor[0]
     gain = 255.0 / span if span > 0 else 1.0
@@ -1102,31 +1596,27 @@ def test_the_gain_is_capped_however_deep_the_veil(grain, floor):
 
 @pytest.mark.parametrize("span", [1.0, 4.0, 8.0, 15.0, 16.0, 17.0, 24.0, 40.0])
 def test_a_span_no_wider_than_the_grain_is_read_as_no_picture_at_all(span):
-    estimate = Estimate(
-        floor=(120.0,) * 3,
-        ceiling=(120.0 + span,) * 3,
-        grain=1.0,
-        light=DAYLIGHT,
-        at=0.0,
+    # A picture that occupies ``span`` counts cannot scatter further than
+    # about a quarter of them, so the two are kept consistent.
+    estimate = _held(
+        floor=(120.0,) * 3, ceiling=(120.0 + span,) * 3, scatter=span / 4.0
     )
     stretch = decide(estimate)
 
     if span <= BARE * QUIET:
-        assert stretch is NOTHING
+        assert stretch.changes_nothing
     else:
-        assert stretch is not NOTHING
+        assert not stretch.changes_nothing
 
 
 def test_one_channels_grain_does_not_decide_the_night_curve_for_the_others():
     # The three floors of a night frame differ only by the sensor's own
     # grain and by how its filters pass infrared. Taking one of them would
     # let whichever channel happened to be noisiest set the curve for all.
-    estimate = Estimate(
+    estimate = _held(
         floor=(100.0, 110.0, 120.0),
         ceiling=(200.0, 210.0, 220.0),
-        grain=1.0,
         light=INFRARED,
-        at=0.0,
     )
     stretch = decide(estimate)
     short = 255.0 - 210.0
@@ -1170,6 +1660,44 @@ def test_a_grain_reading_that_wavers_does_not_make_the_picture_pump(rate):
 
     settled = strengths[-int(rate * 2) :]
     assert max(settled) - min(settled) < 0.05
+
+
+@pytest.mark.parametrize("rate", [9.0, 30.0])
+def test_a_scene_wavering_at_the_edge_of_readable_does_not_flicker(rate):
+    # The share of the picture with nothing in it is carried like everything
+    # else, for the same reason: a scene sitting near the line where the
+    # grain stops being readable would otherwise be corrected on one frame
+    # and handed back on the next, which is the picture blinking at a person
+    # thirty times a second. Taken fresh, the 0.55 frames are all refused.
+    estimate = None
+    refused = []
+    for i in range(int(rate * 12)):
+        flat = 0.55 if i % 2 else 0.35
+        estimate, stretch = follow(
+            estimate, _measured(90.0, flat=flat), i / rate
+        )
+        refused.append(stretch.changes_nothing)
+
+    assert not any(refused[-int(rate * 2) :])
+
+
+@pytest.mark.parametrize("rate", [9.0, 30.0])
+def test_a_scatter_reading_that_wavers_does_not_make_the_picture_flicker(rate):
+    # The same for the contrast a scene has to give back: a figure crossing
+    # the frame moves it, and the guard that weighs it must not switch the
+    # correction on and off as they pass. Taken fresh, the thin frames fall
+    # under the bar and the thick ones do not.
+    estimate = None
+    refused = []
+    for i in range(int(rate * 12)):
+        scatter = 60.0 if i % 2 else 110.0
+        estimate, stretch = follow(
+            estimate, _measured(9.0, scatter=scatter), i / rate
+        )
+        refused.append(stretch.changes_nothing)
+
+    settled = refused[-int(rate * 2) :]
+    assert all(settled) or not any(settled)
 
 
 def test_an_exposure_says_everything_the_decision_needs():
