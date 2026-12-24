@@ -78,8 +78,16 @@ Home Assistant and is four to six times slower; the figures in brackets are
 that estimate and not a Pi measurement.
 
 * ``look`` 1.1 ms at 2880x1620, 1.0 at 1280x720, 0.8 on a 160x160 face patch
-  [4-7 ms]. Near enough the same at every size, because it reads a fixed
-  sample and not the frame; the frame's size only chooses the stride.
+  [4-7 ms] **when it is told the light**. Near enough the same at every size,
+  because it reads a fixed sample and not the frame; the frame's size only
+  chooses the stride.
+* Reading the light instead of being told it adds 21 ms at 2880x1620, 34 at
+  1280x720, 10 at 523x512 and 1.1 on a face patch [84-204 ms, 136-204 ms],
+  which is twenty times the rest of the measurement and the one figure here
+  worth arranging around. It is not strided because a strided sample cannot
+  tell a coloured scene from a colourless one well enough to be worth
+  having. The light does not change between the frames of a run, so a caller
+  reading a run measures it once and passes it in.
 * ``follow`` and ``decide`` under 0.01 ms, ``curve`` 0.03 ms. They touch no
   pixels at all: the power is worked out over 768 table entries, once.
 * ``correct`` 16 ms at 2880x1620, 3.2 at 1280x720, 0.11 on a face patch
@@ -90,10 +98,11 @@ that estimate and not a Pi measurement.
   a second frame, 14 MB at the device's own size, unless ``out`` is given.
 
 There is no setting to turn this off, on purpose. Measuring is a millisecond
-and the live path costs nothing here at all; a switch for that would be
-clutter nobody should ever touch. The one figure worth knowing before wiring
-it up is the 16 ms a full-resolution still costs, which belongs on an
-executor thread and not on the event loop.
+once the light is known and the live path costs nothing here at all; a switch
+for that would be clutter nobody should ever touch. The two figures worth
+knowing before wiring it up are the 16 ms a full-resolution still costs and
+the 21 ms a reading of the light costs, both of which belong on an executor
+thread and not on the event loop.
 
 Threads. Everything here is a function over values; the running estimate is a
 frozen ``Estimate`` the caller holds and passes back, so there is no instance
@@ -110,7 +119,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .conditions import DAYLIGHT, INFRARED, chroma
+from .conditions import DAYLIGHT, INFRARED, own_colour
 from .wrapper import check_frame
 
 # How much of each channel the correction may push off each end of the scale.
@@ -166,12 +175,25 @@ SETTLING = 2.0
 # 46 counts between the owner's three frames.
 STEP = 12.0
 
-# Below this much colour a frame is the night sensor's and is corrected on one
-# shared curve. The least colourful of the owner's three daylight frames
-# measures 0.052 and a grey plate with one to six counts of grain measures
-# 0.006 to 0.035. Where this is wrong it is wrong on the safe side: a shared
-# curve lifts the veil too, and only declines to take its colour off with it.
-COLOURLESS = 0.04
+# Below this much colour of its own a frame is read as carrying none, and is
+# corrected on one shared curve. Measured with ``own_colour``, which divides
+# the camera's own cast out before it looks: the owner's five frames read
+# 0.047 to 0.132, a crop of his corridor that is nothing but painted wall
+# reads 0.029, and a hundred and twenty frames made colourless from those
+# same five -- eight tints, three grain levels, back out through an encoder
+# -- read at most 0.0105. The bar sits in the middle of that gap, with 1.9
+# times' headroom under the faintest real frame and 2.4 times over the
+# loudest made one.
+#
+# Where it has to err it errs low, because the two mistakes are not the same
+# size. A colourless frame called coloured gets three curves fitted to its
+# noise, which multiplied the colour of a grey night frame by 3.26 where one
+# shared curve multiplied it by 3.00. A coloured frame called colourless
+# gets one curve that subtracts a single floor from all three channels and
+# then multiplies what is left: on the owner's warmest frame that takes its
+# own colour from 0.047 to 0.302, and on the painted wall from 0.029 to
+# 0.372. Six to thirteen times, against a tenth.
+COLOURLESS = 0.025
 
 # How many pixels the measurement reads. Swept against the whole frame on
 # both the owner's 512-pixel frames and the device's native 2880 by 1620: at
@@ -349,14 +371,27 @@ class Estimate:
     at: float
 
 
-def look(frame: np.ndarray, *, spill: float = SPILL) -> Exposure:
+def look(
+    frame: np.ndarray, *, spill: float = SPILL, light: str | None = None
+) -> Exposure:
     """Measure what state ``frame`` is in.
 
     Reads a strided sample of about ``SAMPLE`` pixels rather than all of
-    them, so the cost is the same for a face patch and for a full frame from
-    the device. The anchors are taken from the sample's histogram, which
-    gives them exactly rather than by interpolation and makes the promise
-    about how much is spent at each end an arithmetic fact about the counts.
+    them, so the cost of everything but the light is the same for a face
+    patch and for a full frame from the device. The anchors are taken from
+    the sample's histogram, which gives them exactly rather than by
+    interpolation and makes the promise about how much is spent at each end
+    an arithmetic fact about the counts.
+
+    The light is the exception and it is not cheap: ``own_colour`` reads the
+    whole frame, because on a strided sample of it the separation between a
+    coloured scene and a colourless one falls from more than three times to
+    under one and a half, which is not a gap worth having. It costs 21 ms at
+    the device's own size and 34 at 1280 by 720 against a millisecond for
+    everything else here. Pass ``light`` to skip it: the light does not
+    change from one frame of a run to the next, so a caller reading a run
+    should measure it once -- or hand back the ``light`` of the estimate it
+    already holds -- and let ``follow`` restart the estimate if it ever does.
     """
     check_frame(frame)
     height, width = frame.shape[:2]
@@ -402,7 +437,6 @@ def look(frame: np.ndarray, *, spill: float = SPILL) -> Exposure:
         blown += int(counts[254:].sum())
         total += seen
 
-    coarser = frame[::coarse, ::coarse]
     grain, flat = _grain(frame, coarse)
     return Exposure(
         floor=(floor[0], floor[1], floor[2]),
@@ -414,7 +448,9 @@ def look(frame: np.ndarray, *, spill: float = SPILL) -> Exposure:
         scatter=(scatter[0], scatter[1], scatter[2]),
         grain=grain,
         flat=flat,
-        light=DAYLIGHT if chroma(coarser) > COLOURLESS else INFRARED,
+        light=light
+        if light is not None
+        else (DAYLIGHT if own_colour(frame) > COLOURLESS else INFRARED),
     )
 
 
@@ -479,9 +515,15 @@ def decide(estimate: Estimate) -> Stretch:
         # between the channels on the owner's worst frame -- so it comes off
         # each channel separately. The top of the scale is shared, because a
         # channel that falls short of it falls short through the scene having
-        # little of that colour, not through the scale being squashed, and
-        # stretching each channel to its own top is a white balance: it reads
-        # a red door as a grey one, 0.006 chroma against 0.245.
+        # little of that colour, not through the scale being squashed.
+        # Stretching each channel to its own top instead is a white balance,
+        # and it costs twice over: on a scene of several differently painted
+        # things behind a warm veil it throws away a quarter of the
+        # brightness, 107 counts against 132 for the same contrast, and on a
+        # scene whose colour is one cast over all of it -- which this layer
+        # now reads as colourless and corrects on one curve anyway -- it
+        # takes the channels from 0.245 apart to 0.006, which is a red door
+        # rendered grey.
         floor = estimate.floor
         ceiling = (max(estimate.ceiling),) * 3
 

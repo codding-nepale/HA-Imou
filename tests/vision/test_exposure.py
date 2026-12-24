@@ -25,6 +25,8 @@ that passed on a lucky point.
 
 from __future__ import annotations
 
+import functools
+import io
 import math
 from pathlib import Path
 
@@ -35,10 +37,12 @@ from custom_components.imou_vd1_local.vision.conditions import (
     DAYLIGHT,
     INFRARED,
     chroma,
+    own_colour,
 )
 from custom_components.imou_vd1_local.vision.exposure import (
     BARE,
     BLANK,
+    COLOURLESS,
     NOTHING,
     QUIET,
     SETTLING,
@@ -69,14 +73,18 @@ def _load(name: str) -> np.ndarray:
 DARK_WALLS = _load("dark-walls-blown-end.png")
 VEILED = _load("veiled-with-figure.png")
 HEAVY_VEIL = _load("heavy-veil.png")
-# The one the camera really sent, at the size it really sends: 2880 by 1620.
+# The two the camera really sent, at the size it really sends: 2880 by 1620.
 NIGHT = _load("night-blue-light.jpg")
+TIMED_LIGHT = _load("lit-by-the-timed-light.jpg")
 LIT = {
     "dark-walls-blown-end": DARK_WALLS,
     "veiled-with-figure": VEILED,
     "heavy-veil": HEAVY_VEIL,
 }
-REAL = dict(LIT, **{"night-blue-light": NIGHT})
+REAL = dict(
+    LIT,
+    **{"night-blue-light": NIGHT, "lit-by-the-timed-light": TIMED_LIGHT},
+)
 
 
 # -- how a picture is scored here, so the before and after are comparable ----
@@ -429,13 +437,143 @@ def test_pixels_that_have_stopped_answering_are_left_out_of_the_grain():
 
 
 @pytest.mark.parametrize("name", list(REAL))
-def test_the_owners_frames_are_read_as_daylight(name):
+def test_every_frame_the_owners_camera_sent_is_read_as_carrying_colour(name):
+    # This peephole has no infrared illuminator at all, so there is no frame
+    # it can send that is not a colour frame, and every one of the five must
+    # come out that way. It did not: the measure this used to ask -- how far
+    # the three channels stand apart -- reads the camera's own cast rather
+    # than the scene's, and called his fully lit corridor colourless at
+    # 0.031 against a bar of 0.04, which on this camera is a permanent
+    # misreading. ``own_colour`` divides the cast out first and reads 0.073.
     assert look(REAL[name]).light == DAYLIGHT
+
+
+@pytest.mark.parametrize(
+    ("name", "reading"),
+    [
+        ("dark-walls-blown-end", 0.0750),
+        ("veiled-with-figure", 0.1319),
+        ("heavy-veil", 0.0472),
+        ("night-blue-light", 0.0692),
+        ("lit-by-the-timed-light", 0.0733),
+    ],
+)
+def test_how_much_colour_of_its_own_each_of_the_owners_frames_carries(
+    name, reading
+):
+    # The evidence the bar is set on, guarded so that a change to the measure
+    # under it cannot pass silently.
+    assert own_colour(REAL[name]) == pytest.approx(reading, abs=0.002)
+
+
+def _made_colourless(frame, tint, seed, grain=1.5, quality=85):
+    """``frame`` with its colour taken out, as an illuminator would leave it.
+
+    One cast over a copied picture is all an infrared lamp does, so this is
+    the frame's own brightness tinted, grained a channel at a time, and sent
+    back out through an encoder like the camera's. There is no real infrared
+    frame to test against and there cannot be: this peephole has no
+    illuminator, so none could ever be taken.
+    """
+    from PIL import Image
+
+    luma = frame.astype(np.float32) @ np.array([0.114, 0.587, 0.299], np.float32)
+    rng = np.random.default_rng(seed)
+    out = luma[:, :, None] * np.array(tint, np.float32)[None, None, :]
+    out = np.clip(out + rng.normal(0, grain, frame.shape), 0, 255).astype(np.uint8)
+    buffer = io.BytesIO()
+    Image.fromarray(out[:, :, ::-1]).save(buffer, format="JPEG", quality=quality)
+    return np.ascontiguousarray(
+        np.asarray(Image.open(buffer).convert("RGB"))[:, :, ::-1]
+    )
+
+
+TINTS = [
+    (1.00, 1.00, 1.00),
+    (1.15, 1.00, 0.85),
+    (0.85, 1.00, 1.15),
+    (1.00, 0.90, 1.10),
+    (1.20, 0.95, 0.90),
+    (0.90, 0.95, 1.20),
+]
+
+
+@functools.lru_cache(maxsize=None)
+def _colourless(name: str, tint_at: int) -> np.ndarray:
+    """One made-colourless frame, kept rather than built again.
+
+    Thirty of these, each a re-encode of a 2880 by 1620 frame, and the bar is
+    swept over all of them at eight places.
+    """
+    return _made_colourless(REAL[name], TINTS[tint_at], seed=tint_at)
+
+
+@functools.lru_cache(maxsize=1)
+def _the_gap() -> tuple[float, float]:
+    """The faintest real frame and the loudest made-colourless one."""
+    faintest = min(own_colour(frame) for frame in REAL.values())
+    loudest = max(
+        own_colour(_colourless(name, at))
+        for name in REAL
+        for at in range(len(TINTS))
+    )
+    return faintest, loudest
+
+
+@pytest.mark.parametrize("name", list(REAL))
+@pytest.mark.parametrize("tint_at", range(len(TINTS)))
+def test_a_frame_with_its_colour_taken_out_is_read_as_having_none(name, tint_at):
+    assert look(_colourless(name, tint_at)).light == INFRARED
+
+
+@pytest.mark.parametrize(
+    "bar", [0.013, 0.018, 0.022, 0.025, 0.030, 0.035, 0.040, 0.047]
+)
+def test_the_bar_is_swept_across_the_gap_and_not_asserted_at_one_point(bar):
+    # Everything from 0.013 to 0.047 tells the owner's five frames from a
+    # hundred and twenty made colourless out of them. The bar shipped sits in
+    # the middle of that, which is the only part of the range with room on
+    # both sides: the faintest real frame reads 0.047 and the loudest made
+    # one 0.0105.
+    faintest, loudest = _the_gap()
+
+    assert loudest < bar < faintest
+    assert loudest < COLOURLESS < faintest
+
+
+def test_the_bar_sits_in_the_middle_of_the_gap_and_not_at_its_edge():
+    # Where it has to err it errs low: a colourless frame called coloured
+    # gets three curves fitted to its noise, which is small, and a coloured
+    # frame called colourless gets one curve that multiplies what the cast
+    # left behind -- 0.047 of its own colour to 0.302 on the owner's warmest
+    # frame. The old bar of 0.04 left 15% of headroom under that frame and
+    # was what let the misreading through.
+    faintest, _ = _the_gap()
+
+    assert COLOURLESS < 0.6 * faintest
+    assert COLOURLESS > 2.0 * 0.0105
 
 
 @pytest.mark.parametrize("grain", [0.0, 1.0, 3.0, 6.0])
 def test_a_night_frame_is_read_as_infrared_however_grainy_it_is(grain):
     assert look(_infrared(90, grain)).light == INFRARED
+
+
+@pytest.mark.parametrize("name", list(LIT))
+def test_the_light_may_be_handed_in_rather_than_read_off_the_frame(name):
+    # Reading it costs twenty times the rest of the measurement, and it does
+    # not change between the frames of a run, so a caller reading a run may
+    # measure it once and pass it back. What is handed in is used as it
+    # stands, with nothing else about the reading changed by it.
+    frame = REAL[name]
+    read = look(frame)
+    told = look(frame, light=INFRARED)
+
+    assert read.light == DAYLIGHT
+    assert told.light == INFRARED
+    assert told.floor == read.floor
+    assert told.ceiling == read.ceiling
+    assert told.grain == read.grain
 
 
 @pytest.mark.parametrize("stride_test", [2, 3, 5, 7])
@@ -1053,34 +1191,60 @@ def test_a_flat_infrared_scene_has_its_grain_left_where_it_was(grain):
     assert _grain(after) == pytest.approx(_grain(plate), abs=0.1)
 
 
+def _painted(seed: int = 0) -> np.ndarray:
+    """A scene with several differently painted things in it.
+
+    Not one tint laid over a grey picture, which is what the earlier version
+    of these tests used: that is a cast, and a cast is exactly what the light
+    measure divides out, so such a frame is read as carrying no colour of its
+    own and goes down the night path. These tests are about the day path, so
+    the colour has to be in the scene and not over it.
+    """
+    rng = np.random.default_rng(seed)
+    down, across = np.mgrid[0:256, 0:384]
+    shade = 60.0 + 150.0 * (across / 384) + 18.0 * np.sin(down / 9.0)
+    hue = np.ones((256, 384, 3))
+    for at, paint in enumerate(
+        [(0.35, 0.42, 1.00), (1.00, 0.62, 0.34), (0.45, 1.00, 0.50), (0.95, 0.98, 0.92)]
+    ):
+        hue[:, at * 96 : (at + 1) * 96] = paint
+    scene = shade[:, :, None] * hue + rng.normal(0, 1.0, (256, 384, 3))
+    return np.clip(scene, 0, 255).astype(np.uint8)
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+@pytest.mark.parametrize("veil", [60, 95, 140])
 @pytest.mark.parametrize(
-    "tint",
-    [(0.35, 0.40, 1.00), (1.00, 0.60, 0.30), (0.40, 1.00, 0.45), (0.95, 1.00, 0.90)],
-    ids=["a red door", "a blue wall", "green light", "near neutral"],
+    "tint", [(1.0, 1.0, 1.0), (0.42, 0.74, 1.0)], ids=["neutral", "warm"]
 )
-def test_a_scene_with_a_colour_of_its_own_keeps_it(tint):
+def test_a_scene_with_a_colour_of_its_own_keeps_it(seed, veil, tint):
     # A channel that falls short of the top of the scale falls short because
     # the scene has little of that colour in it, not because the scale was
     # squashed, so the top end is shared and only the veil is taken off each
-    # channel separately. Stretching each channel to its own top instead reads
-    # a red door as a grey one: measured at 0.006 chroma against 0.245.
-    scene = (_ramp(seed=5).astype(np.float64) * np.array(tint)).astype(np.uint8)
+    # channel separately. Swept over how deep the veil is and what colour it
+    # is: the scene's own colour comes out higher than it went in every time,
+    # 0.14 to 0.27 before and 0.37 to 0.45 after, because what is taken off
+    # is the cast that was hiding it.
+    scene = _veiled(_painted(seed), veil, tint=tint)
+    exposure = look(scene)
+    _, stretch = follow(None, exposure, 0.0)
+    after = correct(scene, stretch)
+
+    assert exposure.light == DAYLIGHT
+    assert own_colour(after) > own_colour(scene)
+    assert chroma(after) >= chroma(scene)
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_a_coloured_scene_behind_a_coloured_veil_loses_the_veil_and_keeps_it(
+    seed,
+):
+    scene = _veiled(_painted(seed), 95, tint=(0.42, 0.74, 1.0))
     _, stretch = follow(None, look(scene), 0.0)
     after = correct(scene, stretch)
 
-    assert chroma(after) >= 0.8 * chroma(scene)
-
-
-def test_a_coloured_scene_behind_a_coloured_veil_loses_the_veil_and_keeps_the_scene():
-    scene = (_ramp(seed=5).astype(np.float64) * np.array((0.35, 0.40, 0.70))).astype(
-        np.uint8
-    )
-    veiled = _veiled(scene, 95, tint=(0.42, 0.74, 1.0))
-    _, stretch = follow(None, look(veiled), 0.0)
-    after = correct(veiled, stretch)
-
-    assert _contrast(after) > 1.4 * _contrast(veiled)
-    assert chroma(after) >= 0.7 * chroma(veiled)
+    assert _contrast(after) > 1.4 * _contrast(scene)
+    assert chroma(after) >= 0.7 * chroma(scene)
 
 
 # ===========================================================================
