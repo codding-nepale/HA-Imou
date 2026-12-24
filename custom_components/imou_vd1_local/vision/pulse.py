@@ -19,6 +19,20 @@ heart beats in than outside it, from 0.0 to 1.0. Noise alone has no rate and
 so favours no band: it scores around zero, and so does a face whose colour
 swings at a rate no heart beats at.
 
+The rates are read where the frames really fall, by Lomb and Scargle's
+least-squares periodogram, and not off an even time base laid under them.
+This measure did lay one, by interpolation, and it failed open: interpolation
+is a low-pass filter whose knee follows the real spacing of the frames, so
+wherever a battery peephole's stream stalls it turned the grain of the sensor
+into something band-limited -- correlated at 0.69 from one sample to the next
+where the frames themselves were correlated at 0.01 -- with its knee inside
+the heart's band, while thinning the power above the band that the measure
+uses as its reference. Both halves of the comparison moved the wrong way at
+once, and a photograph of a face scored up to 0.80 on a stalling clock where
+a living face scores 0.98. Fitting sines at the instants the frames were
+really taken invents nothing between them, and the clock no longer leans the
+answer either way.
+
 Nothing here is calibration. Where the bar between a pulse and no pulse lies
 is a number for a real door to settle, and it lives with the other bars.
 """
@@ -41,8 +55,11 @@ from .wrapper import check_frame
 SLOWEST_HEART = 0.7
 FASTEST_HEART = 4.0
 
-# A run shorter than one beat of the slowest heart cannot show that beat, and
-# a frequency measured over less than a cycle is a guess at one.
+# A run no longer than one beat of the slowest heart cannot show that beat,
+# and a frequency measured over a single cycle is a guess at one. Longer than,
+# not as long as: the rates are read in whole multiples of one over the run,
+# so a run of exactly one beat puts its lowest rate on the floor of the band
+# and leaves nothing below it to set the band against.
 _SHORTEST_RUN = 1 / SLOWEST_HEART
 
 # Shannon: frames further apart than half a beat of the fastest heart cannot
@@ -50,6 +67,14 @@ _SHORTEST_RUN = 1 / SLOWEST_HEART
 # read there as a pulse. It also leaves nothing above the band to compare the
 # band against.
 _WIDEST_STEP = 1 / (2 * FASTEST_HEART)
+
+# Frames spread evenly ask for about one rate per two frames. Four rates a
+# frame is eight times that, which takes a run eight times longer than its own
+# frames cover: a run that is mostly gap. Past there the work of fitting every
+# rate at every frame grows with no bound while the answer rests on less and
+# less, so it is refused and says so. A guard on what can honestly be read,
+# measured against nothing: no run from a doorstep comes near it.
+_RATES_PER_FRAME = 4
 
 
 def pulse(
@@ -68,8 +93,9 @@ def pulse(
     The score is how far the colour of the skin leans into the band a heart
     beats in, from 0.0 to 1.0. It is ``None`` when the pulse cannot be
     measured here at all: under infrared, over a run too short or too slow to
-    hold a beat, with a clock that repeats or goes backwards, or on a face
-    with no light on it. That is an answer, not a failure.
+    hold a beat, with a clock that repeats or goes backwards, over a run whose
+    frames leave most of it unfilmed, or on a face with no light on it. That
+    is an answer, not a failure.
 
     Raises ``ValueError`` on a run that does not hold together: lists of
     different lengths, a light nobody knows, a frame of the wrong shape, or a
@@ -103,7 +129,7 @@ def pulse(
     if not (np.isfinite(clock).all() and (np.diff(clock) > 0).all()):
         return Signal(None, "the clock of these frames repeats or goes back")
     span = float(clock[-1] - clock[0])
-    if span < _SHORTEST_RUN:
+    if span <= _SHORTEST_RUN:
         return Signal(None, f"{span:.2f} s is too short to hold a beat")
     # The median, not the mean: a stream that stalls once leaves one enormous
     # gap, and the mean would call the whole run slow for it.
@@ -113,20 +139,25 @@ def pulse(
             None,
             f"{1 / step:.1f} frames a second is too slow for a pulse",
         )
+    # One rate per one over the run, as a spectrum of it would have, and one
+    # rate short of half the frame rate: above that a rate is the mirror of
+    # one below it and says nothing the frames have not already said.
+    count = int(np.ceil(span / (2 * step))) - 1
+    if count > _RATES_PER_FRAME * len(frames):
+        return Signal(
+            None,
+            f"{count} rates from {len(frames)} frames: this run is mostly gap",
+        )
 
     samples = _skin(frames, faces)
     levels = samples.mean(axis=0)
     if not (levels > 0).all():
         return Signal(None, "there is no light on the face to read a colour")
 
-    trace = _project(samples / levels, clock)
-    # Onto an even time base before any frequency is read: a rate means
-    # nothing against a clock that runs at a different speed in each half of
-    # the run, and this stream's does.
-    count = int(round(span / step)) + 1
-    even = np.interp(clock[0] + np.arange(count) * step, clock, trace)
+    rates = np.arange(1, count + 1) / span
+    power = _periodogram(_project(samples / levels, clock), clock, rates)
     return Signal(
-        _band_share(even, step),
+        _band_share(power, rates),
         f"read from {len(frames)} frames over {span:.1f} s",
     )
 
@@ -217,26 +248,51 @@ def _detrend(values: np.ndarray, clock: np.ndarray) -> np.ndarray:
     return level - slope * when
 
 
-def _band_share(trace: np.ndarray, step: float) -> float:
-    """How far ``trace`` leans into the heart's band, from 0.0 to 1.0.
+def _periodogram(
+    trace: np.ndarray, clock: np.ndarray, rates: np.ndarray
+) -> np.ndarray:
+    """The power of ``trace`` at each rate, at the instants it was sampled.
+
+    Lomb and Scargle's least-squares periodogram: at every rate, the best
+    fitting sine and cosine at the times the frames were really taken. Where
+    the frames are evenly spaced it answers as a spectrum of them would; where
+    they are not -- and a battery peephole's frames are not -- it still reads
+    the clock it was given instead of a made-up one.
+    """
+    values = trace - trace.mean()
+    turn = 2 * np.pi * rates[:, None] * clock[None, :]
+    # The shift in time that leaves the sine and the cosine of a rate
+    # independent of each other, so that the two can be fitted one at a time.
+    # It is Lomb and Scargle's own step and it is kept as they wrote it,
+    # though on the clocks a doorstep sends it moves the answer by a
+    # thousandth: an evenly spaced run needs no shift at all.
+    square = 2 * turn
+    shift = np.arctan2(
+        np.sin(square).sum(axis=1), np.cos(square).sum(axis=1)
+    ) / 2
+    turn -= shift[:, None]
+    cosine, sine = np.cos(turn), np.sin(turn)
+    return 0.5 * (
+        (cosine @ values) ** 2 / (cosine * cosine).sum(axis=1)
+        + (sine @ values) ** 2 / (sine * sine).sum(axis=1)
+    )
+
+
+def _band_share(power: np.ndarray, rates: np.ndarray) -> float:
+    """How far ``power`` leans into the heart's band, from 0.0 to 1.0.
 
     The power inside the band against the power outside it, each divided by
-    how many frequencies it was gathered over. Divided, because the band is a
-    fixed slice of hertz out of a spectrum as wide as the frame rate: without
-    it the same trace would score higher the slower the camera ran. What is
-    left is 0.0 when the band holds no more than anywhere else, which is what
-    noise gives, and 1.0 when it holds everything.
+    how many rates it was gathered over. Divided, because the band is a fixed
+    slice of hertz out of a spectrum as wide as the frame rate: without it the
+    same trace would score higher the slower the camera ran. What is left is
+    0.0 when the band holds no more than anywhere else, which is what noise
+    gives, and 1.0 when it holds everything.
     """
-    power = np.abs(np.fft.rfft(trace)) ** 2
-    rates = np.fft.rfftfreq(len(trace), step)
-    # The first is the run's own level, which is not a rate at all. The
-    # detrending has already taken that level out, so this drops a zero;
-    # it is here because a level is not a frequency, not to defend anything.
-    power, rates = power[1:], rates[1:]
     inside = (rates >= SLOWEST_HEART) & (rates <= FASTEST_HEART)
-    # Both halves hold frequencies: the run is long enough for a bin inside
-    # the band and fast enough for one above it, which is what the refusals
-    # above are for.
+    # Both sides hold rates. The lowest is one over a run that is longer than
+    # one beat of the slowest heart, so it falls below the band; and the rates
+    # run in steps smaller than that, so they cannot step over a band 3.3 Hz
+    # wide without landing in it.
     within = power[inside].sum() / inside.sum()
     without = power[~inside].sum() / (~inside).sum()
     if within + without == 0:

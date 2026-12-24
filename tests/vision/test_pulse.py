@@ -51,6 +51,26 @@ STEADY = np.arange(120) / 30.0
 # Two seconds of those, and then a stream that stalls to five frames a second
 # for six seconds more -- a reconnect, or a device busy elsewhere.
 STALLING = np.concatenate([np.arange(60) / 30.0, 2.0 + np.arange(1, 31) / 5.0])
+# A second of frames, six seconds of nothing while the stream comes back, and
+# a second more.
+HOLED = np.concatenate([np.arange(30) / 30.0, 7.0 + np.arange(30) / 30.0])
+# A clock that never settles: every interval drawn between 5 and 120 ms, all
+# of them inside what the band needs, none of them like the one before.
+_SPREAD = np.random.default_rng(7).uniform(0.005, 0.12, 120)
+JITTER = np.cumsum(_SPREAD) - _SPREAD[0]
+# Thirty frames a second with a quarter of the frames gone, which is what a
+# take looks like once the frames without exactly one face are dropped.
+_SENT = np.arange(160) / 30.0
+_KEPT = _SENT[np.random.default_rng(3).random(160) > 0.25]
+DROPPED = _KEPT - _KEPT[0]
+
+# Every clock a doorstep really produces, beside the even one.
+UNEVEN = {
+    "a stream that stalls": STALLING,
+    "a hole while it reconnects": HOLED,
+    "a clock that never settles": JITTER,
+    "a quarter of the frames dropped": DROPPED,
+}
 
 
 def _paint(frame: np.ndarray, rect: tuple[int, int, int, int], colour) -> None:
@@ -145,6 +165,68 @@ def test_the_grain_of_the_sensor_alone_is_not_a_pulse(seed):
     assert pulse(_run(STEADY, seed=seed), FACES, STEADY, DAYLIGHT).score < 0.3
 
 
+# Where an uneven clock is concerned, the three tests below share one bar.
+# It is measured: over sixty seeds on each of the four clocks, a photograph
+# reached 0.26 on the stalling clock, 0.41 on the holed one, 0.37 on the
+# jittery one and 0.34 on the dropped one -- scatter, not a leaning, since
+# every one of those runs averages about 0.06, as the even clock does. The
+# same clocks carrying a real pulse scored from 0.64 up. The bar sits between
+# the two, and the point of the three tests is that there is a gap for it to
+# sit in at all: with an even time base interpolated under the frames there
+# was not one. A photograph on the stalling clock scored up to 0.80 then, and
+# averaged 0.59.
+UNEVEN_BAR = 0.5
+
+
+@pytest.mark.parametrize("clock", UNEVEN.values(), ids=UNEVEN)
+@pytest.mark.parametrize("seed", range(3))
+def test_an_uneven_clock_does_not_put_a_pulse_in_a_photograph(clock, seed):
+    signal = pulse(_run(clock, seed=seed), _faces(len(clock)), clock, DAYLIGHT)
+
+    assert signal.score is None or signal.score < UNEVEN_BAR
+
+
+@pytest.mark.parametrize("clock", UNEVEN.values(), ids=UNEVEN)
+@pytest.mark.parametrize("seed", range(3))
+def test_an_uneven_clock_does_not_put_a_pulse_in_a_screen(clock, seed):
+    # Sixty swings a second, a panel's own refresh, which no clock samples
+    # fast enough to see: it comes back as whatever the sampling folds it
+    # into, and that must not be a heart.
+    screen = _run(clock, beat=BEAT * 6, rate=60.0, seed=seed)
+
+    signal = pulse(screen, _faces(len(clock)), clock, DAYLIGHT)
+
+    assert signal.score is None or signal.score < UNEVEN_BAR
+
+
+@pytest.mark.parametrize("clock", UNEVEN.values(), ids=UNEVEN)
+def test_an_uneven_clock_does_not_lean_the_measure_into_the_band(clock):
+    # Not the worst of ten photographs but their average, which is where a
+    # leaning shows and scatter does not. On an even clock ten of them
+    # average 0.05. Read off an even time base interpolated under the frames
+    # they averaged 0.59 on the stalling clock, 0.35 on the jittery one and
+    # 0.25 on the dropped one: the measure leaning, not the grain. Refusing
+    # counts as not leaning, which is why a refusal reads as nothing here.
+    grains = [
+        pulse(_run(clock, seed=seed), _faces(len(clock)), clock, DAYLIGHT)
+        for seed in range(10)
+    ]
+    read = [signal.score for signal in grains if signal.score is not None]
+
+    assert np.mean(read or [0.0]) < 0.2
+
+
+@pytest.mark.parametrize("clock", UNEVEN.values(), ids=UNEVEN)
+def test_a_real_pulse_stands_clear_of_the_grain_on_the_same_clocks(clock):
+    # The other side of the bar, and the reason refusing everything uneven
+    # would be no answer: these clocks are what the device really sends.
+    living = _run(clock, beat=BEAT)
+
+    signal = pulse(living, _faces(len(clock)), clock, DAYLIGHT)
+
+    assert signal.score > UNEVEN_BAR
+
+
 @pytest.mark.parametrize("seed", range(5))
 def test_a_slower_camera_does_not_turn_the_grain_into_a_pulse(seed):
     # The band is a fixed slice of hertz and a slower camera's whole spectrum
@@ -164,16 +246,27 @@ def test_a_slower_camera_does_not_turn_the_grain_into_a_pulse(seed):
 def test_one_gap_in_the_middle_does_not_make_the_whole_run_slow():
     # A second at thirty frames, six seconds of nothing while the stream
     # reconnects, a second at thirty again. On average that is seven frames a
-    # second and far too slow to read; in fact it never ran slowly at all.
-    # The score falls on its own -- 0.47 here against 0.99 for the same face
-    # without the hole -- because the hole is filled by interpolation and
-    # interpolation carries no beat. Falling is right; refusing is not.
-    holed = np.concatenate([np.arange(30) / 30.0, 7.0 + np.arange(30) / 30.0])
-
-    signal = pulse(_run(holed, beat=BEAT), _faces(len(holed)), holed, DAYLIGHT)
+    # second and far too slow to read; in fact it never ran slowly at all,
+    # and the sixty frames it did send hold a beat between them. The words
+    # carry both counts, so whoever weighs this score can see how thin the
+    # run was without being told a second time.
+    signal = pulse(_run(HOLED, beat=BEAT), _faces(len(HOLED)), HOLED, DAYLIGHT)
 
     assert signal.score is not None
     assert "60 frames over 8.0 s" in signal.why
+
+
+def test_a_run_that_is_mostly_gap_refuses_rather_than_fitting_it_all():
+    # A hundred and twenty frames a millisecond apart and one a minute later.
+    # Nothing in the clock repeats or goes backwards and the frames that are
+    # there are dense, so every other rule lets it through, while the rates
+    # such a run asks to be fitted at -- thirty thousand of them, for a
+    # hundred and twenty frames to answer for -- are bounded by nothing.
+    burst = np.concatenate([np.arange(119) * 0.001, [60.0]])
+
+    signal = pulse(_run(burst), _faces(len(burst)), burst, DAYLIGHT)
+
+    assert signal.score is None and "mostly gap" in signal.why
 
 
 def test_infrared_refuses_to_measure_rather_than_guessing():
@@ -184,6 +277,20 @@ def test_infrared_refuses_to_measure_rather_than_guessing():
 
 def test_a_sequence_too_short_to_hold_a_cycle_refuses():
     signal = pulse(LIVING[:3], FACES[:3], STEADY[:3], DAYLIGHT)
+
+    assert signal.score is None and "short" in signal.why
+
+
+def test_a_run_of_exactly_one_beat_is_refused_like_a_shorter_one():
+    # Thirteen frames over a second and three sevenths, which is one beat of
+    # the slowest heart the band allows, at a shade over eight frames a
+    # second. The rates are read in whole multiples of one over the run, so
+    # the lowest of them lands exactly on the floor of the band and every one
+    # of them is inside it: there is then nothing outside the band to set the
+    # band against, and the share of it would be a nothing over a nothing.
+    one_beat = np.linspace(0, 1 / 0.7, 13)
+
+    signal = pulse(_run(one_beat), _faces(len(one_beat)), one_beat, DAYLIGHT)
 
     assert signal.score is None and "short" in signal.why
 
@@ -294,12 +401,14 @@ def test_the_pulse_is_read_from_the_middle_of_the_box_not_from_its_rim():
 def test_the_rate_is_read_from_the_clock_even_when_the_stream_stalls():
     # Thirty frames a second for two seconds, then five a second for six.
     # Counted off as if they were evenly spaced, the same heart would read as
-    # 0.49 Hz -- below the band, and no pulse at all.
+    # 0.49 Hz -- below the band, and no pulse at all. Read at the instants
+    # the frames were taken it scores 0.82, against 0.98 on an even clock:
+    # a stall costs something, and it does not cost the answer.
     stalling = _run(STALLING, beat=BEAT)
 
     signal = pulse(stalling, _faces(len(STALLING)), STALLING, DAYLIGHT)
 
-    assert signal.score > 0.8
+    assert signal.score > UNEVEN_BAR
 
 
 def test_a_box_that_runs_off_the_frame_is_read_from_what_is_inside_it():
