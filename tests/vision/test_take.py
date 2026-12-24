@@ -665,65 +665,68 @@ def test_the_frames_a_slice_hands_on_are_the_very_same_arrays():
     )
 
 
-def _settled_part(rate: float, visit: float) -> Take:
-    """What is left of a visit of ``visit`` seconds once the exposure is done.
+def _after_the_light(rate: float, seconds: float) -> Take:
+    """What is left once the exposure has caught up.
 
-    The light comes on half a second in, as it does when it is the visitor
-    who trips it, and the catch-up takes a second and a half.
+    ``seconds`` is counted from the light switching itself on, which is the
+    instant the visitor arrives and the only instant the budget can honestly
+    be counted from: the half second of unlit corridor before it belongs to
+    nobody. The catch-up takes a second and a half here and measures 1.4.
     """
     frames, times = _arrival(
-        rate=rate, dark=0.5, recovery=1.5, after=visit - 2.0
+        rate=rate, dark=0.5, recovery=1.5, after=seconds - 1.5
     )
     whole = Take.of(frames, times, _Detector([1] * len(frames)))
     return whole.after(whole.settled)
 
 
 @pytest.mark.parametrize("rate", [9.0, 15.0, 30.0])
-def test_what_a_five_second_visit_leaves_is_still_enough_to_stir_in(rate):
-    # The budget, measured rather than left implied. The light comes on with
-    # the visitor and the exposure costs about 1.4 s of what follows; of a
-    # five-second visit, 3.1 s are left, which clears micro-motion's floors
-    # at every rate this camera runs at.
-    left = _settled_part(rate, 5.0)
+def test_three_seconds_and_a_half_from_the_light_is_enough_to_stir_in(rate):
+    # The budget, measured rather than left implied: the catch-up costs 1.4 s
+    # and micro-motion wants 2.0 s after it, at every rate this camera runs
+    # at. An ordinary pause at a door covers it.
+    left = _after_the_light(rate, 3.4)
 
     assert left.seconds >= STIR_SPAN
     assert left.step <= STIR_STEP
 
 
 @pytest.mark.parametrize("rate", [9.0, 15.0, 30.0])
-def test_what_a_five_second_visit_leaves_is_too_little_for_a_pulse(rate):
-    # The other half of the same budget, and the finding: at no rate this
-    # camera runs at does a five-second visit leave the pulse enough, 30
-    # frames a second included. It is not refused for being slow or short
-    # but for the scatter its own length leaves.
-    left = _settled_part(rate, 5.0)
+def test_three_seconds_from_the_light_is_not_enough_to_stir_in(rate):
+    # The twin. Without it the test above would pass on any take at all that
+    # happened to be long, and would say nothing about where the line is.
+    left = _after_the_light(rate, 3.0)
 
-    said = pulse(left.frames, left.faces, left.times, DAYLIGHT)
-
-    assert "cannot tell a pulse from the grain" in said.why
+    assert left.seconds < STIR_SPAN
 
 
 @pytest.mark.parametrize(
-    ("rate", "visit", "enough"),
+    ("rate", "seconds", "enough"),
     [
-        (30.0, 5.0, False),
-        (30.0, 5.5, True),
-        (15.0, 6.0, False),
-        (15.0, 7.0, True),
-        (9.0, 10.0, False),
-        (9.0, 12.0, True),
+        (30.0, 4.5, False),
+        (30.0, 4.6, True),
+        (15.0, 5.7, False),
+        (15.0, 5.9, True),
+        (9.0, 10.5, False),
+        (9.0, 11.0, True),
     ],
 )
-def test_how_long_a_visit_must_last_before_a_pulse_can_be_read(
-    rate, visit, enough
+def test_how_long_from_the_light_before_the_pulse_will_look_at_a_run(
+    rate, seconds, enough
 ):
     # Both sides of the boundary at each rate, since a budget asserted from
-    # one side only says nothing about where it lies. The pulse's own floor
-    # is 3.3 s at 30 frames a second, 4.5 at 15 and 9.7 at 9, and the
-    # exposure eats 1.4 s before any of it starts: 5.5 s of visit at 30, 7 at
-    # 15, and twelve seconds of a visitor standing still at the 9 this camera
-    # sends when it is busy.
-    left = _settled_part(rate, visit)
+    # one side says nothing about where it lies. The pulse's own length gate,
+    # asked of the function frame count by frame count, opens at 3.27 s at
+    # thirty frames a second, 4.53 at fifteen and 9.67 at nine; the catch-up
+    # adds 1.4 s in front of each.
+    #
+    # What this pins is the gate and not the pulse. The gate reads the span,
+    # the step and the frame count and nothing of the picture, so it is the
+    # same for these corridor frames as for a face. Whether a living face's
+    # beat -- a fraction of a count, where the pulse's own fixtures use five
+    # -- scores anything once the gate is open is a question for calibration
+    # at a real door, and a longer run than this may well be wanted for it.
+    left = _after_the_light(rate, seconds)
 
     said = pulse(left.frames, left.faces, left.times, DAYLIGHT)
 

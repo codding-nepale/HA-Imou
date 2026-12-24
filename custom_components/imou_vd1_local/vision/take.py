@@ -15,18 +15,37 @@ were taken.
   and a median step of an eighth of a second or more (8 frames a second, and
   8.0 exactly is refused, not admitted). Past those two it refuses any run
   whose answer would wander too far on grain alone, which is a floor on the
-  length that rises as the camera slows: computed from its own published
-  bound, 3.3 s at 30 frames a second, 3.8 at 20, 4.5 at 15, 7.7 at 10 and 9.7
-  at 9. ``seconds`` and ``step`` are the two numbers those refusals are
-  written in.
+  length that rises steeply as the camera slows. Asked of the function
+  itself, frame count by frame count, with a beat in the pictures: **3.27 s
+  at 30 frames a second, 3.75 at 20, 4.53 at 15, 5.67 at 12, 7.70 at 10,
+  9.67 at 9.** At nine it is not even monotone -- 9.78 s and 10.00 s refuse
+  again and only from 10.11 does every longer run pass -- because the gate
+  counts whole rates on either side of the band and a span that adds one to
+  the inside without adding one to the outside is worse off than the span
+  before it. ``seconds``, ``step`` and ``count`` are the only three numbers
+  that gate reads, so a caller holding a take can see the refusal coming;
+  the arithmetic is not repeated here, where it would be a second copy of
+  somebody else's bound.
 * Micro-motion needs 2.0 s of span and a median step of a fifth of a second
   or less (5 frames a second), and ten pairs of frames a fifth of a second
   apart -- which, at every rate this camera runs at, the first two give.
   Dropping frames hardly touches it and it reads straight through a hole;
   what it will not have is kept frames further apart than the lag it reads.
-* So a run of 2 s at better than 5 frames a second can be stirred in, and
-  only a run of 3.3 s at 30 frames a second, or longer still as the camera
+* So a run of 2 s at 5 frames a second or better can be stirred in -- five
+  exactly is admitted there, where the pulse refuses eight exactly -- and
+  only a run of 3.27 s at 30 frames a second, or longer still as the camera
   slows, can be read for a pulse.
+
+**What those floors are and are not.** They are floors on the *clock*. The
+gate that sets them is arithmetic over the span, the step and the frame
+count and reads nothing of the picture, so the figures above are exact for
+any content whatever. What they do not say is whether a real face's beat is
+loud enough to score once the gate is passed: the fixtures they were taken
+on carry five counts of green where a living face gives a fraction of one,
+and nobody here has measured a real doorstep. A real face may well need
+longer than these, by an amount this project has not measured. Calibration
+at the owner's door is what settles it, and until then "the clock is long
+enough" must not be read as "a pulse can be read".
 
 **The corridor, which is why the light is watched here.** This peephole looks
 down a corridor whose light switches itself on when it sees somebody. So the
@@ -41,15 +60,23 @@ installation.
 
 So ``settled`` is this class's most valuable number. It says the instant from
 which the overall level holds, and ``after(settled)`` hands back the part of
-the run worth measuring. The budget that leaves is measured in the tests, and
-it is tight. The catch-up costs about 1.4 s. Of a five-second visit, 3.1 s
-are left: enough to be stirred in at every rate this camera runs at, and
-enough for a pulse at none of them, 30 frames a second included. For a pulse
-the visit has to last **5.5 s at 30 frames a second, 7 s at 15, and twelve
-seconds at the 9 this camera sends when it is busy**; for micro-motion, 3.4 s
-at any rate of 5 and up. Whoever keeps the camera awake holds those lengths.
-Twelve seconds is longer than a visitor stands still for, so at nine frames a
-second there is no pulse to be had -- a limit to be stated, not papered over.
+the run worth measuring.
+
+The budget it leaves is counted **from the instant the light comes on**,
+which is the instant the visitor arrives, and not from whenever the camera
+happened to start. It is one of the floors above plus however long the
+catch-up takes, which measures 1.4 s on arrivals built from the owner's own
+frames; a slower catch-up moves every figure here with it. Micro-motion
+wants **3.4 s** of recording from the light switching on, at any rate of 5
+frames a second and up. A pulse wants **4.6 s at 30 frames a second, 5.9 at
+15, 9.1 at 10 and 11.0 at 9** -- 11.5 at 9 to be clear of the last of that
+gate's refusals. Whoever keeps the camera awake holds those lengths; the
+first is an ordinary pause at a door and the last is not. **At the nine
+frames a second this camera sends when it is busy, eleven seconds is longer
+than anyone stands at a door, so there is no pulse to be had there** -- a
+limit to be stated, not papered over. The way out is frames and not
+patience: at 30 frames a second a five-second visit clears the same gate
+with room to spare.
 
 **The frames handed on are the ones that came in, untouched.** ``exposure.py``
 could put a blown frame back on scale, and for the picture a person looks at
