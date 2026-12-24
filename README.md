@@ -559,10 +559,15 @@ device id, App ID and App Secret are not ours to see either.
 | `switch.py`, `select.py`, `sensor.py`, `binary_sensor.py`, `button.py` | The entities the device itself offers |
 | `translations/*.json` | Fifteen languages, plus `strings.json` for the source |
 
-The page carries its own wording in `panel.js`, in English and French,
-because Home Assistant gives a custom panel no way to ship backend
-translations to the browser. Both halves must stay the same size and
-say the same thing.
+The page's wording lives with everything else's, in `strings.json` and
+`translations/<language>.json` under a `panel` section, and reaches the
+browser through Home Assistant's own `frontend/get_translations` — whose
+category is a free string, which is what makes a section of our own
+servable. English and French are filled; the other thirteen languages
+fall back to English, key by key, until somebody who speaks them fills
+them in. `panel.js` keeps an English copy as a floor, for the moments
+before an answer arrives or when one is refused, and a test holds that
+copy against `translations/en.json` word for word so it cannot drift.
 
 ### Running it from a clone
 
