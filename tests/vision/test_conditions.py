@@ -28,18 +28,22 @@ def _uniform(blue: int, green: int, red: int) -> np.ndarray:
 FRAME_RED = _uniform(40, 40, 200)
 # The muted colour of a lit wall, far from any primary.
 FRAME_DAY = _uniform(90, 110, 140)
-# Grey as a sensor gives it: each channel off by a count or two of its own.
-FRAME_NIGHT = (
-    90 + np.random.default_rng(0).integers(-2, 3, (48, 64, 3))
-).astype(np.uint8)
+# Daylight on a scene that has nearly no colour of its own.
+FRAME_NEUTRAL_DAY = _uniform(105, 110, 118)
+
+
+def _grey_with_noise(level: int) -> np.ndarray:
+    """Grey as a sensor gives it: each channel off by up to two counts."""
+    noise = np.random.default_rng(0).integers(-2, 3, (48, 64, 3))
+    return (level + noise).astype(np.uint8)
+
+
+FRAME_NIGHT = _grey_with_noise(90)
+FRAME_DARK_NIGHT = _grey_with_noise(10)
 
 
 def test_a_grey_frame_has_no_chroma():
     assert chroma(_uniform(90, 90, 90)) == 0.0
-
-
-def test_a_black_frame_has_no_chroma_rather_than_a_division_by_zero():
-    assert chroma(_uniform(0, 0, 0)) == 0.0
 
 
 def test_a_coloured_frame_has_some():
@@ -47,13 +51,19 @@ def test_a_coloured_frame_has_some():
 
 
 def test_a_pure_primary_is_as_far_apart_as_channels_can_be():
-    assert chroma(_uniform(0, 0, 200)) == pytest.approx(1.0)
+    assert chroma(_uniform(0, 0, 255)) == pytest.approx(1.0)
 
 
-def test_exposure_does_not_move_the_chroma():
-    assert chroma(_uniform(20, 40, 60)) == pytest.approx(
-        chroma(_uniform(80, 160, 240))
-    )
+def test_the_noise_of_a_dark_night_is_not_more_colourful_than_a_dull_day():
+    # Measured against the frame's own brightness, two counts of noise in the
+    # dark outweighed a real but faint colour in daylight, and then no bar
+    # could tell the two apart.
+    assert chroma(FRAME_DARK_NIGHT) < chroma(FRAME_NEUTRAL_DAY)
+
+
+def test_a_dim_scene_with_real_colour_still_stands_above_the_noise():
+    assert light_of([_uniform(10, 10, 50)] * 3, bar=BAR) == DAYLIGHT
+    assert light_of([FRAME_DARK_NIGHT] * 3, bar=BAR) == INFRARED
 
 
 def test_colours_that_would_average_to_grey_are_still_colour():

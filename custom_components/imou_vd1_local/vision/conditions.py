@@ -18,24 +18,28 @@ from .wrapper import check_frame
 DAYLIGHT = "daylight"
 INFRARED = "infrared"
 
+# The most the three channels of a uint8 pixel can deviate from their mean, on
+# average: one or two of them at 255 and the rest at nothing.
+_WIDEST = 255 * 4 / 9
+
 
 def chroma(frame: np.ndarray) -> float:
     """How far the three channels of ``frame`` stand apart, from 0.0 to 1.0.
 
     The mean absolute deviation of each pixel's channels from their own mean,
-    over the largest it could be at that brightness, which is one channel
-    holding everything: 0.0 is grey and 1.0 a pure primary. Being a ratio, it
-    does not move with the exposure.
+    averaged over the frame, over the largest a ``uint8`` pixel could have:
+    0.0 is grey and 1.0 a pure primary at full strength.
+
+    Against that fixed scale, and not the frame's own brightness, on purpose:
+    the sensor's noise is a few counts whatever the light, and set against the
+    little light of a dark night those few counts outweighed the faint colour
+    of a dull day. The price is that a colour measures less the dimmer it is.
     """
     check_frame(frame)
     values = frame.astype(np.float32)
     mean = values.mean(axis=2, keepdims=True)
-    apart = np.abs(values - mean).mean(axis=2).sum(dtype=np.float64)
-    # Four thirds of a pixel's mean. Both sides are summed over the frame
-    # before dividing, so that a nearly black pixel, where a single count of
-    # noise is a whole hue, weighs only as little as the light it holds.
-    widest = mean.sum(dtype=np.float64) * 4 / 3
-    return float(apart / widest) if widest else 0.0
+    apart = np.abs(values - mean).mean(axis=2)
+    return float(apart.mean(dtype=np.float64) / _WIDEST)
 
 
 def light_of(frames: Sequence[np.ndarray], bar: float) -> str:
