@@ -22,11 +22,14 @@ say.
 
 from __future__ import annotations
 
+import re
+import tracemalloc
+
 import numpy as np
 import pytest
 
 from custom_components.imou_vd1_local.vision.detect import Face
-from custom_components.imou_vd1_local.vision.motion import micro_motion
+from custom_components.imou_vd1_local.vision.motion import micro_motion, parallax
 from custom_components.imou_vd1_local.vision.signal import Signal
 
 # The five landmarks of a face, in widths of that face, about its centre:
@@ -1321,3 +1324,632 @@ def test_a_face_replayed_on_a_screen_stirs_as_the_face_itself_did():
     )
 
     assert _score(in_a_hand, STEADY) > LIVE
+
+
+# ---------------------------------------------------------------------------
+# Parallax: whether the landmarks moved as a flat thing can move, or as a head
+# does. The fixtures below are not the ones above: these are five points in
+# three dimensions, projected by a real pinhole with the divide by depth in it,
+# because the whole question is what perspective does to a plane. A door
+# viewer's lens is very wide and a print can be held very near it, and a plane
+# at close range does not project affinely.
+
+
+# The five points of a head, in millimetres, as a face really carries them:
+# x to the person's left, y down, z away from the camera. The eyes and the two
+# corners of the mouth lie within two millimetres of one plane and the nose
+# stands twenty-six in front of it -- which is the whole of the depth five
+# landmarks can show, and the reason this measure is the nose's story.
+HEAD = np.array(
+    [
+        [-35.0, -32.7, 0.0],
+        [35.0, -32.7, 0.0],
+        [0.0, 0.0, -26.0],
+        [-27.5, 28.9, -1.9],
+        [27.5, 28.9, -1.9],
+    ]
+)
+# The same face, printed: every point in one plane, and nothing else changed.
+PRINT = HEAD * np.array([1.0, 1.0, 0.0])
+
+# The focal length in pixels of a 2880-wide sensor behind a lens of this many
+# degrees across. The device sends 2880x1620, so these are its own numbers: a
+# hundred and twenty degrees is an ordinary door viewer and a hundred and fifty
+# a wide one.
+NARROW, WIDE_LENS, FISHEYE = 1440.0, 831.0, 386.0
+
+# How far away things are, in millimetres. A visitor stands half a metre or so
+# from the door; a print held up to the lens can be much nearer, and near is
+# where perspective bites.
+ARM = 500.0
+CLOSE = 200.0
+
+TURN = 30.0  # degrees of yaw, each way, over the run
+
+
+def _seen(
+    model: np.ndarray,
+    times: np.ndarray,
+    *,
+    turn: float = TURN,
+    rate: float = 0.25,
+    distance: float = ARM,
+    focal: float = WIDE_LENS,
+    grain: float = 0.0,
+    seed: int = 0,
+    axis: str = "yaw",
+    bend: float = 0.0,
+    off: float = 0.0,
+    lens: str = "pinhole",
+    barrel: float = 0.0,
+    approach: float = 0.0,
+    roll: float = 0.0,
+    **grain_shape: float,
+) -> np.ndarray:
+    """Where the five points land, frame by frame, through a real lens.
+
+    ``turn`` is how far the thing rotates each way, in degrees, at ``rate``
+    hertz, about its own vertical axis or, for ``axis="pitch"``, its
+    horizontal one. ``bend`` curves a print into a cylinder of that sagitta in
+    millimetres, which is the one thing a sheet of paper does that no plane
+    does. ``off`` puts the whole thing that many degrees off the lens's axis,
+    where a wide lens bends straight lines: ``lens="equidistant"`` is a true
+    wide viewer and ``barrel`` a pinhole with that much polynomial distortion.
+    """
+    at = np.asarray(times, dtype=np.float64)
+    angle = np.deg2rad(turn) * np.sin(2 * np.pi * rate * at)
+    rolling = np.deg2rad(roll) * np.sin(2 * np.pi * rate * at)
+    points = model.astype(np.float64).copy()
+    if bend:
+        points[:, 2] += bend * (1 - (points[:, 0] / 35.0) ** 2)
+    part = (at - at[0]) / ((at[-1] - at[0]) or 1.0)
+    away = distance * (1 - approach * part)
+    seen = np.empty((len(at), len(points), 2))
+    for n, (one, tilt) in enumerate(zip(angle, rolling)):
+        yaw, pitch = (0.0, one) if axis == "pitch" else (one, 0.0)
+        turned = _rotate(points, yaw, pitch, tilt)
+        placed = turned + np.array([0.0, 0.0, away[n]])
+        placed = _rotate(placed, np.deg2rad(off), 0.0, 0.0)
+        seen[n] = _image(placed, focal, lens, barrel)
+    if grain:
+        seen = seen + _grain(seen.shape, grain, np.random.default_rng(seed),
+                             **grain_shape)
+    return seen.astype(np.float32)
+
+
+def _rotate(points, yaw, pitch, roll):
+    cy, sy = np.cos(yaw), np.sin(yaw)
+    cp, sp = np.cos(pitch), np.sin(pitch)
+    cr, sr = np.cos(roll), np.sin(roll)
+    about_y = np.array([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]])
+    about_x = np.array([[1, 0, 0], [0, cp, -sp], [0, sp, cp]])
+    about_z = np.array([[cr, -sr, 0], [sr, cr, 0], [0, 0, 1]])
+    return points @ (about_z @ about_x @ about_y).T
+
+
+def _image(points, focal, lens, barrel):
+    x, y, z = points[:, 0], points[:, 1], points[:, 2]
+    if lens == "equidistant":
+        # A very wide viewer: the angle off the axis, not its tangent, is what
+        # is laid down on the sensor. Straight lines bend, and a plane no
+        # longer maps to a plane by anything projective.
+        flat = np.sqrt(x ** 2 + y ** 2)
+        angle = np.arctan2(flat, z)
+        scale = np.where(flat > 0, focal * angle / np.maximum(flat, 1e-12), focal)
+        return CENTRE + np.stack([scale * x, scale * y], axis=1)
+    u, v = x / z, y / z
+    if barrel:
+        squared = u ** 2 + v ** 2
+        u, v = u * (1 + barrel * squared), v * (1 + barrel * squared)
+    return CENTRE + focal * np.stack([u, v], axis=1)
+
+
+def _depth(track: np.ndarray, times: np.ndarray) -> float | None:
+    return parallax(_faces(track), times).score
+
+
+# The two bars these tests share, measured against the fixtures here. A flat
+# print scores nothing at all -- not a small number, nothing -- at every
+# distance from a hundred millimetres to eight hundred, through every lens
+# here, at every turn from ten degrees to forty-five, and on every clock. A
+# head reads from 0.48 up. The gap is wide because a plane's projection keeps
+# the five points' two projective invariants exactly, whatever the lens or the
+# distance does to them, and a nose standing out of the plane of the eyes and
+# the mouth does not.
+FLAT = 0.05
+DEEP = 0.45
+# And what the worst grain measured here gets through at, which is neither of
+# those: over twenty-four hundred runs of a flat print -- four distances, four
+# turns each way, four grain sizes and five shapes of grain -- nothing passed
+# 0.2, and the single worst was a night camera's five-frame denoising at 0.18.
+# A bar between flat and deep therefore has somewhere to sit, and the tests
+# that sweep the shape of the grain use this one rather than FLAT.
+LEAK = 0.2
+
+
+def test_a_flat_plane_turning_is_told_from_a_head_turning():
+    # The whole of this measure in one pair: the same five points, the same
+    # turn, the same lens, the same grain -- and in one of them the nose
+    # stands twenty-six millimetres out of the plane of the other four.
+    head = _seen(HEAD, STEADY, grain=GRAIN)
+    flat = _seen(PRINT, STEADY, grain=GRAIN)
+
+    assert _depth(head, STEADY) > DEEP
+    assert _depth(flat, STEADY) < FLAT
+
+
+@pytest.mark.parametrize("distance", [100.0, 150.0, CLOSE, 300.0, ARM, 800.0])
+@pytest.mark.parametrize("focal", [NARROW, WIDE_LENS, FISHEYE])
+def test_a_print_held_close_to_a_wide_lens_is_still_flat(distance, focal):
+    # The trap this measure was written around. A plane at close range does
+    # not project affinely: the half nearer the lens grows and the far half
+    # shrinks, and an affine model reads what is left over as depth. Measured
+    # on these fixtures, a print at two hundred millimetres leaves an affine
+    # fit a third of a real head's residual and at a hundred millimetres two
+    # thirds -- a false "live", and the dangerous direction.
+    #
+    # It reads nothing here because the model of "flat" is projective and not
+    # affine: five points of a plane carry two numbers that no perspective
+    # view of that plane can change, whatever the lens or the distance, and
+    # it is those that are read. Swept over the distance because the whole
+    # failure lives on it.
+    flat = _seen(PRINT, STEADY, distance=distance, focal=focal, grain=GRAIN)
+
+    assert _depth(flat, STEADY) < FLAT
+
+
+@pytest.mark.parametrize("turn", [10.0, 15.0, 20.0, TURN, 45.0])
+def test_a_print_turned_by_any_amount_at_all_is_flat(turn):
+    # Swept over the turn as well as the distance, because the residual of a
+    # plane under an affine model grows with both and a sweep over one alone
+    # would have missed it. Ten degrees is refused rather than read -- below
+    # fifteen this measure will not answer at all -- and the rest read
+    # nothing.
+    flat = _seen(PRINT, STEADY, turn=turn, distance=CLOSE, grain=GRAIN)
+
+    depth = _depth(flat, STEADY)
+
+    assert depth is None or depth < FLAT
+
+
+@pytest.mark.parametrize("turn", [15.0, 20.0, TURN, 45.0])
+@pytest.mark.parametrize("axis", ["yaw", "pitch"])
+def test_a_head_turning_or_nodding_shows_its_nose(turn, axis):
+    # A nod foreshortens the face the other way and moves the nose up and
+    # down instead of side to side. Which of the two happened cannot be told
+    # from five points -- a face narrowed by a turn and a face heightened by
+    # a nod are the same five points unless you already know what that face
+    # looks like square-on -- so both are tried and the better taken, and
+    # this test is why the second look is paid for rather than argued away.
+    head = _seen(HEAD, STEADY, turn=turn, axis=axis, grain=GRAIN)
+
+    assert _depth(head, STEADY) > DEEP
+
+
+@pytest.mark.parametrize("axis", ["yaw", "pitch"])
+def test_a_print_nodded_or_turned_is_flat_either_way(axis):
+    flat = _seen(PRINT, STEADY, axis=axis, distance=CLOSE, grain=GRAIN)
+
+    assert _depth(flat, STEADY) < FLAT
+
+
+def test_a_head_that_never_turns_refuses_rather_than_accusing():
+    # A head held square to the door shows no parallax, because parallax is
+    # what a turn makes. Nothing is there to be read, and a face that did not
+    # turn is not thereby a photograph: the answer is that there was no
+    # answer, not that the thing was flat.
+    still = _seen(HEAD, STEADY, turn=0.0, grain=GRAIN)
+
+    signal = parallax(_faces(still), STEADY)
+
+    assert signal.score is None
+    assert "turn" in signal.why
+
+
+@pytest.mark.parametrize("grain", [0.25, GRAIN, 1.0, 2.0, 3.0, 5.0, 10.0])
+def test_a_head_that_never_turns_refuses_however_unsteady_the_detector(grain):
+    # The refusal has to hold at every grain, and this is where it was nearly
+    # lost: the detector's own unsteadiness fakes a foreshortening, and read
+    # raw it says a motionless face turned by four degrees at a quarter of a
+    # pixel of grain and by twenty at ten pixels. What is compared is the
+    # swing of the foreshortening against the swing the same grain would
+    # make, so the two rise together and neither passes for the other.
+    still = _seen(HEAD, STEADY, turn=0.0, grain=grain, seed=3)
+
+    assert parallax(_faces(still), STEADY).score is None
+
+
+@pytest.mark.parametrize("clock", dict(even=STEADY, **UNEVEN).values(),
+                         ids=dict(even=STEADY, **UNEVEN))
+def test_a_print_is_flat_on_every_clock_the_device_sends(clock):
+    # The smoothing of the foreshortening and the blocks the margin is
+    # counted over are both chosen by elapsed time, so a stall widens
+    # neither, and no clock the device sends puts depth in a flat thing.
+    flat = _seen(PRINT, clock, distance=CLOSE, grain=GRAIN)
+
+    assert _depth(flat, clock) < FLAT
+
+
+@pytest.mark.parametrize("clock", dict(even=STEADY, **UNEVEN).values(),
+                         ids=dict(even=STEADY, **UNEVEN))
+def test_a_head_is_read_or_refused_but_never_called_flat_on_those_clocks(
+    clock
+):
+    # The other half of the claim, because a measure that only ever meets a
+    # living face on an awkward clock cannot fail. On four of the five the
+    # head is read at 0.61 and up. On the fifth -- a stream that stalls to
+    # five frames a second for three quarters of the run -- it is refused,
+    # and the words say why: the least depth that run could have shown is
+    # 0.87, where a nose is worth about 0.5. That is the honest answer and
+    # not a flat face, and the asymmetry is worth writing down, since on
+    # that same clock a print IS read, and read as flat: a head leaves more
+    # behind for the margin to allow for than a plane does, so the thin
+    # evidence costs the living face and not the photograph.
+    head = _seen(HEAD, clock, grain=GRAIN)
+
+    signal = parallax(_faces(head), clock)
+
+    assert signal.score is None or signal.score > DEEP
+    if signal.score is None:
+        assert "hide a nose" in signal.why
+
+
+@pytest.mark.parametrize(
+    "lens, barrel, off",
+    [
+        ("equidistant", 0.0, 0.0),
+        ("equidistant", 0.0, 30.0),
+        ("equidistant", 0.0, 60.0),
+        ("pinhole", -0.25, 40.0),
+        ("pinhole", -0.5, 40.0),
+        ("pinhole", -0.5, 60.0),
+    ],
+    ids=["fisheye", "fisheye 30deg off", "fisheye 60deg off",
+         "barrel 0.25", "barrel 0.5", "barrel 0.5 at 60deg"],
+)
+def test_a_print_through_a_lens_that_bends_straight_lines_is_still_flat(
+    lens, barrel, off
+):
+    # What the projective model leans on is that a plane maps to a plane by a
+    # homography, and a lens that bends straight lines breaks exactly that. A
+    # door viewer's lens does bend them. Measured: through a true wide viewer
+    # a print reads nothing anywhere in the field; under a polynomial barrel
+    # of a quarter it reads 0.005 at forty degrees off the axis and 0.053 at
+    # sixty, against a head's 0.4 near the middle. The corner of a strongly
+    # distorted field is the one place this measure is worth less than it is
+    # in the middle, and it is worth stating rather than hiding: what it
+    # loses there is sensitivity, not safety.
+    flat = _seen(PRINT, STEADY, lens=lens, barrel=barrel, off=off,
+                 distance=300.0, grain=GRAIN)
+
+    depth = _depth(flat, STEADY)
+
+    assert depth is None or depth < FLAT
+
+
+@pytest.mark.parametrize("grain", [GRAIN, 1.0, 2.0])
+@pytest.mark.parametrize("seed", range(4))
+def test_a_photograph_scores_nothing_over_every_way_of_holding_it(
+    grain, seed
+):
+    # A print turned in a hand at four distances and two lenses, with the
+    # detector's grain over all of it. The claim is not that it scores low:
+    # it is that it scores nothing at all.
+    for distance in (150.0, CLOSE, 400.0, 800.0):
+        flat = _seen(PRINT, STEADY, distance=distance, grain=grain, seed=seed)
+
+        depth = _depth(flat, STEADY)
+
+        assert depth is None or depth == 0.0
+
+
+@pytest.mark.parametrize(
+    "shape", [dict(remember=0.9), dict(smoothed=5), dict(heavy=3.0),
+              dict(lopsided=5.0)],
+    ids=["an error that drifts", "a night camera's denoising",
+         "an error with no finite variance", "one landmark five times worse"],
+)
+@pytest.mark.parametrize("seed", range(4))
+def test_grain_that_outlives_a_frame_is_not_depth(shape, seed):
+    # The fault that cost the micro-motion measure two rounds: grain which
+    # stays like itself for longer than a frame reads as structure to
+    # anything that assumes it does not. Here the depth is read as the part
+    # of the nose's standing-out that rises and falls with the turn, and
+    # grain of any of these shapes does not rise and fall with the turn.
+    flat = _seen(PRINT, STEADY, distance=CLOSE, grain=2.0, seed=seed, **shape)
+
+    signal = parallax(_faces(flat), STEADY)
+
+    assert signal.score is None or signal.score < LEAK
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_a_print_delivered_twice_a_frame_is_not_depth(seed):
+    # The stream sends the same picture twice under a clean even clock, which
+    # this integration's ffmpeg invites by regenerating timestamps over
+    # whatever arrives.
+    flat = _seen(PRINT, STEADY, distance=CLOSE, grain=1.0, seed=seed)
+    twice, clock = _delivered_twice(flat, STEADY)
+
+    signal = parallax(_faces(twice), clock)
+
+    assert signal.score is None or signal.score < FLAT
+
+
+@pytest.mark.parametrize("width", [HALF, 60.0, DISTANT])
+def test_depth_is_measured_in_sizes_of_the_face_not_in_pixels(width):
+    # A visitor at the gate is twenty pixels across and one at the door two
+    # hundred, and the nose stands the same fraction of the face out of the
+    # plane in both. Done by moving the camera's focal length rather than the
+    # distance, so that the perspective is held and only the size changes.
+    near = _seen(HEAD, STEADY, focal=WIDE_LENS)
+    far = _seen(HEAD, STEADY, focal=WIDE_LENS * width / 200.0)
+
+    assert _depth(far, STEADY) == pytest.approx(_depth(near, STEADY), abs=0.02)
+
+
+def test_a_face_walking_up_the_path_is_not_a_turn():
+    # Coming nearer makes the face grow, which is a size and not a turn, and
+    # no amount of it shows a nose. The run is refused for want of a turn
+    # rather than scored as flat.
+    walking = _seen(HEAD, STEADY, turn=0.0, approach=0.6, grain=GRAIN)
+
+    signal = parallax(_faces(walking), STEADY)
+
+    assert signal.score is None and "turn" in signal.why
+
+
+def test_a_face_rolling_sideways_is_not_a_turn():
+    # A head tipped towards a shoulder, or a print turned in its own plane:
+    # the landmarks rotate and nothing is foreshortened, so there is no
+    # parallax to read and nothing to accuse anybody of.
+    rolling = _seen(HEAD, STEADY, turn=0.0, roll=40.0, grain=GRAIN)
+
+    assert parallax(_faces(rolling), STEADY).score is None
+
+
+@pytest.mark.parametrize(
+    "bend, reads", [(5.0, 0.29), (10.0, 0.47), (20.0, 0.65), (30.0, 0.74)]
+)
+def test_a_print_bent_into_a_curve_reads_as_depth(bend, reads):
+    # The honest hole, written out rather than hidden: a sheet of paper bent
+    # round a hand is not a plane, and what is read from it is real depth.
+    # Twenty millimetres of sagitta across a face's width -- a deliberate
+    # curl, not an accident of holding -- reads as much as a nose. The curve
+    # is pinned here so that whoever meets it can see its shape: a slight
+    # bend reads nothing, a pronounced one reads as a face.
+    #
+    # The micro-motion measure has the same hole from the other side, and
+    # both hand it on to the pulse and the moire. A curved print defeats
+    # every measure that reads only where the landmarks fell.
+    curved = _seen(PRINT, STEADY, bend=bend, grain=GRAIN)
+
+    assert _depth(curved, STEADY) == pytest.approx(reads, abs=0.06)
+
+
+def test_too_few_frames_refuses_rather_than_scoring_zero():
+    head = _seen(HEAD, STEADY, grain=GRAIN)
+
+    signal = parallax(_faces(head[:12]), STEADY[:12])
+
+    assert signal.score is None and "too short" in signal.why
+
+
+@pytest.mark.parametrize("count", [11, 13, 15])
+def test_a_run_under_the_floor_is_refused_and_the_photograph_with_it(count):
+    # The floor is a floor for the print as well as for the head, and that is
+    # the half worth testing: a head on a run this thin is refused anyway for
+    # want of evidence, while a print IS readable there and comes back flat.
+    # A "flat" from a run nobody measured the floor on is the kind of
+    # confident answer this layer is not allowed to give.
+    clock = np.arange(count) / 5.0
+    flat = _seen(PRINT, clock, distance=CLOSE, grain=GRAIN)
+
+    signal = parallax(_faces(flat), clock)
+
+    assert signal.score is None and "too short" in signal.why
+
+
+@pytest.mark.parametrize("count", [16, 19])
+def test_the_shortest_run_this_will_read_still_reads_a_living_face(count):
+    # And where the floor is set was measured from both sides rather than
+    # carried over from an earlier design. At five frames a second -- which
+    # is what this stream falls to when it stalls -- a head is read on eight
+    # runs in twelve at sixteen frames and on twelve in twelve at nineteen,
+    # at 0.54 and up; under sixteen it is never read at all, so a floor any
+    # lower would only let through runs that answer nothing. A print over the
+    # same runs reads 0.000 every time.
+    clock = np.arange(count) / 5.0
+    head = _seen(HEAD, clock, grain=GRAIN)
+    flat = _seen(PRINT, clock, distance=CLOSE, grain=GRAIN)
+
+    deep = parallax(_faces(head), clock)
+    plane = parallax(_faces(flat), clock)
+
+    assert deep.score is None or deep.score > DEEP
+    assert plane.score is not None and plane.score < FLAT
+
+
+@pytest.mark.parametrize("span", [0.5, 1.0, 1.9])
+def test_a_run_too_short_in_time_refuses_however_many_frames_it_holds(span):
+    clock = np.linspace(0, span, 90)
+    head = _seen(HEAD, clock, rate=1.0, grain=GRAIN)
+
+    signal = parallax(_faces(head), clock)
+
+    assert signal.score is None and "too short" in signal.why
+
+
+@pytest.mark.parametrize("fps", [4.5, 4.0, 3.0])
+def test_frames_too_far_apart_to_read_a_turn_refuse(fps):
+    clock = np.arange(int(fps * 10)) / fps
+    head = _seen(HEAD, clock, grain=GRAIN)
+
+    signal = parallax(_faces(head), clock)
+
+    assert signal.score is None and "frames a second" in signal.why
+
+
+@pytest.mark.parametrize(
+    "clock",
+    [np.concatenate([np.arange(60) / 30.0, [1.9], np.arange(61, 120) / 30.0]),
+     np.full(120, 1.0), np.arange(120)[::-1] / 30.0],
+    ids=["one step back", "all the same instant", "backwards"],
+)
+def test_timestamps_that_repeat_or_go_backwards_refuse(clock):
+    head = _seen(HEAD, STEADY, grain=GRAIN)
+
+    signal = parallax(_faces(head), clock)
+
+    assert signal.score is None and "clock" in signal.why
+
+
+def test_four_landmarks_are_refused_because_a_plane_fits_them_exactly():
+    # Four points of a plane and four points of anything else are the same
+    # thing to a homography: it has eight numbers in it and four points give
+    # it eight. Nothing would ever be left over, every head would read as
+    # flat, and the measure would never refuse anything either. That is why
+    # the count is checked rather than assumed.
+    head = _seen(HEAD, STEADY, grain=GRAIN)
+    faces = [
+        Face(box=f.box, score=f.score, landmarks=f.landmarks[:4])
+        for f in _faces(head)
+    ]
+
+    with pytest.raises(ValueError, match="5 points"):
+        parallax(faces, STEADY)
+
+
+def test_faces_and_times_of_different_lengths_are_refused():
+    head = _seen(HEAD, STEADY, grain=GRAIN)
+
+    with pytest.raises(ValueError, match="one run"):
+        parallax(_faces(head[:100]), STEADY)
+
+
+def test_landmarks_that_are_not_a_number_are_refused():
+    head = _seen(HEAD, STEADY, grain=GRAIN)
+    head[7, 2] = np.nan
+
+    with pytest.raises(ValueError, match="not a number"):
+        parallax(_faces(head, box=(220, 150, 200, 200)), STEADY)
+
+
+@pytest.mark.parametrize("pixels", [10.0, 40.0])
+@pytest.mark.parametrize("seed", range(3))
+def test_a_landmark_the_detector_mislays_is_not_depth(pixels, seed):
+    # A landmark lost and found again -- a reflection on glass, a crease in
+    # a print, a shadow -- moves one point and leaves the other four, and a
+    # homography fitted through that is fitted through nothing. It is a
+    # steady direction of its own over a whole run, which is exactly what a
+    # nose is, and read as the nose's own direction it scored higher than a
+    # face. It is answered here by asking not how far the nose stood out but
+    # how much its standing-out rose and fell with the turn, which a mislaid
+    # landmark does not do.
+    flat = _mislaid(
+        _seen(PRINT, STEADY, distance=CLOSE, grain=GRAIN, seed=seed),
+        pixels, 6, 8, seed=seed,
+    )
+
+    signal = parallax(_faces(flat), STEADY)
+
+    assert signal.score is None or signal.score < LEAK
+
+
+def test_what_was_measured_is_said_in_words_with_the_score():
+    head = _seen(HEAD, STEADY, grain=GRAIN)
+
+    signal = parallax(_faces(head), STEADY)
+
+    assert "120 frames" in signal.why
+    assert "4.0 s" in signal.why
+    # The turn that was available and the detector's own unsteadiness, both
+    # in the words, because what the measure could have seen is as much a
+    # part of the answer as what it did see.
+    assert "degree" in signal.why and "steady" in signal.why
+
+
+def test_a_long_run_does_not_cost_the_square_of_its_own_length():
+    # Nothing stops a caller handing over a run of minutes rather than
+    # seconds, and this measure used to compare every frame with every other
+    # to smooth the foreshortening: four thousand frames, a little over two
+    # minutes of an ordinary stream, asked for 258 MB and nine thousand for
+    # 1.3 GB, which on the box this runs on is the whole of Home Assistant
+    # going down. Read by where each window begins and ends it is 11 MB, and
+    # the same answer to the last digit.
+    clock = np.arange(4000) / 30.0
+    head = _seen(HEAD, clock, grain=GRAIN)
+    faces = _faces(head)
+
+    tracemalloc.start()
+    try:
+        signal = parallax(faces, clock)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+    assert signal.score is not None and signal.score > DEEP
+    assert peak < 60_000_000
+
+
+def test_the_words_say_which_question_this_measure_answered():
+    # Two measures read these same five points and they answer different
+    # questions: the stirring asks whether the landmarks moved in a way no
+    # flat thing could, this asks whether they moved as a thing with depth
+    # in it does. A verdict carrying four scores needs to be able to tell
+    # which is which without reading the code, and a nose that stood a
+    # quarter of a face out of the plane is also the one number calibration
+    # will want, since the score it is bent into is a scale of this file's
+    # own choosing.
+    head = _seen(HEAD, STEADY, grain=GRAIN)
+    flat = _seen(PRINT, STEADY, grain=GRAIN)
+
+    deep, plane = parallax(_faces(head), STEADY), parallax(_faces(flat), STEADY)
+
+    assert "nose" in deep.why and "plane of the eyes" in deep.why
+    assert "nose" in plane.why and "0.00 of a face" in plane.why
+    # And the number in the words is the one the score was bent from, rather
+    # than a second measurement nobody can check against the first.
+    stood = float(re.search(r"stood ([0-9.]+) of a face", deep.why).group(1))
+    assert stood > 0.5
+    assert deep.score == pytest.approx(stood / (stood + 0.25), abs=0.005)
+
+
+@pytest.mark.parametrize(
+    "gap", [1.0, 60.0, 86400.0, 1.8e9],
+    ids=["a second", "a minute", "a day", "half a century"],
+)
+def test_a_hole_in_the_clock_puts_no_depth_in_a_flat_thing(gap):
+    # The stream regenerates its timestamps across a reconnect, and a run
+    # whose clock holds one enormous hole passes every question asked about
+    # the clock: its steps are still a thirtieth of a second apart in the
+    # middle, and it still runs forwards. Swept over the size of the hole
+    # from a second to half a century, because the two sides of it behave
+    # differently and one value would have shown only one of them: up to a
+    # minute both are read, the print flat and the head deep; past that the
+    # foreshortening, which is smoothed over a stretch of SECONDS, has one
+    # window per frame and nothing can stand clear of the detector, so both
+    # are refused. What never happens at any size is a flat thing with depth
+    # in it.
+    flat = _seen(PRINT, STEADY, distance=CLOSE, grain=GRAIN)
+    head = _seen(HEAD, STEADY, grain=GRAIN)
+    clock = np.array(STEADY, dtype=np.float64)
+    clock[60:] += gap
+
+    plane = parallax(_faces(flat), clock)
+    deep = parallax(_faces(head), clock)
+
+    assert plane.score is None or plane.score < FLAT
+    assert deep.score is None or deep.score > DEEP
+
+
+def test_a_face_replayed_on_a_screen_turns_as_the_face_itself_did():
+    # A video of a real person turning, played on a flat panel held up to the
+    # door. The panel is flat; the face in it is not, and the parallax of the
+    # recorded head is in the recording. Nothing in where the landmarks fall
+    # says this is a recording -- the moire and the pulse are what catch it,
+    # and this test exists so that nobody reads a high parallax as proof of
+    # a living person.
+    recorded = _seen(HEAD, STEADY, grain=GRAIN)
+
+    assert _depth(recorded, STEADY) > DEEP

@@ -113,13 +113,107 @@ had. A low score from a short run therefore says less than the same score
 from a long one, and the words carry the frames, the seconds, the pairs and
 how far apart they fell, so that the verdict can tell them apart.
 
-Nothing here is calibration. Where the bar between a stir and no stir lies is
-a number for a real door to settle, and it lives with the other bars.
+**The parallax below answers the other half of the question**, and the two
+are complementary rather than alike. The stirring asks whether the landmarks
+moved in a way no flat thing could have moved; the parallax asks whether they
+moved **as a head does, with depth**, which is a question about the shape of
+the thing and not about the kind of its movement. A print that never bends
+answers the first with nothing and the second with nothing, by two separate
+routes; a head that never turns answers the first and refuses the second.
+
+What it reads is the nose. Of the five points a detector gives, the eyes and
+the two corners of the mouth lie within two millimetres of one plane and the
+nose stands twenty-six in front of it: that one point is the whole of the
+depth five landmarks can show. As the face turns, the nose swings across the
+plane of the other four, and how far it swings for how much the face turned
+is the depth of the thing, in sizes of its own face.
+
+**A plane is modelled projectively and not affinely, and that was measured
+rather than chosen.** A plane at the range a print is held at in front of a
+door viewer's very wide lens does not project affinely: the half nearer the
+lens grows and the far half shrinks. Measured on a print of a face turned
+thirty degrees each way, in sizes of the face, against a real head at half a
+metre which leaves 0.240:
+
+    distance     100     200     300     600    1000 mm
+    affine     0.194   0.097   0.065   0.033   0.020
+    projective 0.00007 0.00002 0.00001 0.000002 0.0000007
+
+The affine residual is simply perspective, and it falls as one over the
+distance: at a hundred millimetres a flat print leaves four fifths of what a
+living head leaves. Put through the rest of this measure, with the detector's
+ordinary half-pixel of grain over it, **an affine model scores that print
+0.74 against a living face's 0.80** -- and 0.60 at two hundred millimetres,
+0.50 at three hundred, 0.33 at six hundred. No bar separates those, and every
+one of them is a false "live", which is the dangerous direction.
+
+Five points of a plane carry two numbers that no projective view of that
+plane can change, and those are what is read, so a plane leaves nothing at
+any distance or tilt: 0.000 at every distance above, against 0.77 for the
+head. The price is that eight of the ten numbers a frame carries go on the
+fit, and that a lens which bends straight lines is not projective: in the far
+corner of a strongly barrel-distorted field a print leaves a little, 0.18 at
+forty degrees off the axis under a distortion heavier than a real viewer's.
+
+**What it cannot do, in order of how much it matters.**
+
+* **A print bent into a curve is not a plane and reads as depth.** Twenty
+  millimetres of sagitta across a face's width -- a deliberate curl, not an
+  accident of holding -- reads 0.65 where a head reads 0.75. This is the
+  attack this measure does not stop, and the stirring does not stop it
+  either: the same curl reads as stirring there. The pulse and the moire are
+  what have to catch it.
+* A face that never turns is refused and not accused, and the turn has to be
+  worth something. Swept over twelve runs at each of ten turns and two
+  grains: under ten degrees every run is refused, whatever the detector's
+  steadiness; at twelve degrees one head in twelve is read; at fifteen, ten
+  in twelve with a steady detector and seven in twelve with two pixels of
+  grain, and the thinnest of those reads 0.36 rather than the 0.75 a clear
+  one reads; at twenty and above every run is read, at 0.69 to 0.77. **A
+  turn of twenty degrees is what this measure wants; fifteen is where it
+  begins; below ten it has nothing to say.** The flat print is refused on
+  exactly the same runs and read as 0.000 on all the others, so the refusal
+  costs the living face and never the photograph. A visitor walking up the
+  path grows without turning, and growing in front of a wide lens
+  foreshortens a face by a few degrees' worth without any turn at all, which
+  is why the swing is measured against what the detector's own unsteadiness
+  would have shown and refused when it does not stand clear of it.
+* **Which axis the face turned about cannot be told from five points.** A
+  face narrowed by a turn and one heightened by a nod are the same five
+  points unless you already know what that face looks like square-on. Both
+  are tried and the better taken, and the second look is paid for in the
+  margin rather than argued away.
+* A video of a real face replayed on a screen turns as the recorded head did
+  and reads as a head. The moire of the panel is what catches that.
+* A run that is thin is refused rather than scored, and the refusal falls on
+  the living face before the photograph: a stream that stalls to five frames
+  a second for three quarters of its length still reads a print as flat and
+  refuses a head, because a head leaves more behind for the margin to allow
+  for than a plane does.
+
+**What all of this rests on, said plainly.** Every number above comes from
+landmarks computed through a pinhole with the divide by depth in it, from the
+canonical five-point head in millimetres, and not from a real detector
+looking at a real person. It could not be otherwise here: the owner's frames
+are of an empty corridor and no model file is in this repository. What that
+buys is that the geometry is not in question -- a plane really does project
+projectively, and the separation above is optics rather than statistics. What
+it does not buy is the one thing a real run would show, which is how a real
+detector's five points really behave on a face that is turning: this file
+models that error as grain of several shapes, and the ledger's own lesson is
+that a fixture built by someone who already believes the measure always
+agrees with it. **The first real frames of a visitor turning their head
+should be put through this before any bar is set.**
+
+Nothing here is calibration. Where the bar between a stir and no stir lies,
+and where the bar between flat and deep lies, are numbers for a real door to
+settle, and they live with the other bars.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import NamedTuple
 
 import numpy as np
 
@@ -231,6 +325,101 @@ _WIDEST_STEP = _GRAIN_LAG
 # count is checked rather than assumed.
 _FEWEST_POINTS = 4
 
+# A projective map of a plane has eight numbers in it, and four points of two
+# coordinates give it eight: with four landmarks a plane fits anything at all
+# and every head would read as flat. Five leave two numbers over, and those
+# two are the whole of what the parallax reads. The detector gives five.
+_PLANE_POINTS = 5
+
+# What a nose is worth, in sizes of the face: how far the nose stands out of
+# the plane the eyes and the mouth corners lie in, over how far those points
+# stand from their own centre. Twenty-six millimetres against a face whose
+# points scatter about forty-two from their centre is a little over a half,
+# and measured on fixtures built from those millimetres a head reads from
+# 0.23 to 0.73 depending on how far it turned and how steadily the detector
+# held it. The millimetres come from the world -- they are the canonical
+# five-point head every pose estimator carries -- and the rest is this
+# measure's own arithmetic, so the number is as provisional as the fixtures.
+# It is used to say when a run could not have shown a nose even if one had
+# been there, which is a refusal and never a score.
+_NOSE_STANDS = 0.5
+
+# Where the scale bends: half a nose. A head reads 0.48 and up, a flat thing
+# 0.0, and what lies between is for the verdict and for calibration to weigh.
+_ORDINARY_DEPTH = 0.25
+
+# How long the foreshortening is smoothed over, in seconds, and how many
+# times its own scatter the swing must stand clear of before it is read as a
+# turn at all. Four was measured both ways: at three a motionless face passes
+# for a turning one on twelve runs in fifty-six, and at six a head turning
+# twenty degrees with a pixel of grain is refused. At four, a motionless face
+# is refused on every run from a quarter of a pixel of grain to ten, and a
+# head turning fifteen degrees or more is read.
+_SMOOTHING = 0.3
+_TURN_BOUND = 4.0
+
+# And how far the face has to have turned before the answer means anything at
+# all, in degrees, however steady the detector was. Standing clear of the
+# grain is not enough on its own: a visitor walking up the path towards the
+# door grows, and growing in front of a wide lens changes the shape of the
+# face by a few degrees' worth of foreshortening without any turn at all,
+# which read as a turn that had happened and then as a face found flat. Ten
+# degrees was measured from both sides: a visitor walking half the way to the
+# door reads seven, a face held square reads nothing, and a head turning
+# fifteen degrees reads ten.
+_FAINTEST_TURN = 10.0
+
+# How long a stretch of the run the detector's error is allowed to be of one
+# mind over, in seconds. Longer than a camera's own denoising and shorter
+# than any turn, so that grain is counted once per stretch and a turn is not
+# broken up. The same fifth of a second the stirring takes its grain at, and
+# for the same reason; swept from a twentieth of a second to a whole one over
+# drifting, denoised, heavy-tailed and lopsided grain on a flat print, where
+# the worst leak moves between 0.00 and 0.10 and the living face between 0.61
+# and 0.67 -- so this is not a knob in disguise. What is NOT free is the
+# blocking itself: counted as one block over the whole run, which is what
+# taking no account of the run's clock would give, the same fakes read 0.16
+# to 0.42, because a sum over the whole run cancels itself and leaves a
+# margin far too small to cover grain that drifts.
+_BLOCK = _GRAIN_LAG
+
+# How many times its own uncertainty the lean must stand clear of before any
+# depth is claimed. Measured over fifteen hundred runs of a flat print -- at
+# four distances from a hundred and fifty millimetres to eight hundred, four
+# turns each way, four grain sizes, and six shapes of grain: plain, one that
+# drifts with nine tenths and with nineteen twentieths of itself carried
+# forward, a night camera's five-frame denoising, an error with no finite
+# variance, and one landmark five times worse than the other four. At five
+# the worst any of those reached was 0.12 and none passed 0.2, while a head
+# turning fifteen degrees or more kept 0.50. At three a drifting detector
+# reaches 0.53; at eight a head turning fifteen degrees is lost altogether.
+_DEPTH_BOUND = 5.0
+
+# Pairs are not enough for the parallax: a direction has to be found in the
+# run before anything is measured along it, and a turn has to be followed
+# through its own rise and fall. Measured from both sides at five frames a
+# second, which is what this stream falls to when it stalls: a head is read
+# on eight runs in twelve at sixteen frames and on twelve in twelve at
+# nineteen, at 0.54 and up, and under sixteen it is never read at all. A
+# print is refused on the same runs and reads 0.000 on all the longer ones.
+# Twenty was carried over from a design that split the run in half, which
+# this no longer does, and it cost every run between sixteen and twenty
+# frames -- a stalled stream over three seconds -- for nothing measurable.
+# Fifteen is too few, as the other floors in this file are written: sixteen
+# is the shortest run that is read.
+_FEWEST_FRAMES = 15
+
+
+class _Run(NamedTuple):
+    """A run of landmarks that has survived every question about the run."""
+
+    points: np.ndarray
+    clock: np.ndarray
+    said: str
+    span: float
+    centred: np.ndarray
+    size: np.ndarray
+
 
 def micro_motion(faces: Sequence[Face], times: Sequence[float]) -> Signal:
     """How much the landmarks of this face stirred, from 0.0 to 1.0.
@@ -252,69 +441,17 @@ def micro_motion(faces: Sequence[Face], times: Sequence[float]) -> Signal:
     different lengths, or landmarks that are not points of two, that differ
     in number from frame to frame, or that are not numbers.
     """
-    if len(faces) != len(times):
-        raise ValueError(
-            f"{len(faces)} faces and {len(times)} timestamps are not one run"
-        )
-    # Read before anything is refused, so that landmarks the caller has got
-    # wrong are answered as the caller's mistake rather than quietly excused
-    # by a run that was too short or badly clocked anyway.
-    points = _landmarks(faces) if faces else None
-    if len(faces) <= _FEWEST_PAIRS:
-        return Signal(
-            None,
-            f"a run of {len(faces)} frames is too short to tell a stir "
-            "from the grain",
-        )
-
-    clock = np.asarray(times, dtype=np.float64)
-    # Before the span and the rate, both of which a backwards or repeated
-    # timestamp turns into a number that means nothing in particular.
-    if not (np.isfinite(clock).all() and (np.diff(clock) > 0).all()):
-        return Signal(None, "the clock of these frames repeats or goes back")
-
-    # A frame delivered twice is one frame, whatever the clock says. The
-    # stream's timestamps are regenerated over whatever content arrives, so a
-    # device sending the same picture twice reads as a camera running twice
-    # as fast as it is; dropped here, the clock describes the content again.
-    repeated = np.zeros(len(points), dtype=bool)
-    repeated[1:] = (points[1:] == points[:-1]).all(axis=1)
-    points, clock = points[~repeated], clock[~repeated]
-    said = f"{len(faces)} frames"
-    if repeated.any():
-        said += f", {int(repeated.sum())} of them repeats,"
-    if len(points) <= _FEWEST_PAIRS:
-        return Signal(
-            None, f"{said} is too short to tell a stir from the grain"
-        )
-
-    span = float(clock[-1] - clock[0])
-    if span < _SHORTEST_RUN:
-        return Signal(None, f"{span:.2f} s is too short for a face to stir in")
-    # The median, not the mean: a stream that stalls once leaves one enormous
-    # gap, and the mean would call the whole run slow for it.
-    step = float(np.median(np.diff(clock)))
-    if step > _WIDEST_STEP:
-        return Signal(
-            None,
-            f"{1 / step:.1f} frames a second is too slow to tell a stir "
-            "from the grain",
-        )
-
-    centred = points - points.mean(axis=1, keepdims=True)
-    # The face's own size, as the landmarks themselves give it rather than as
-    # the box does: the box is whole pixels and is redrawn every frame, while
-    # these are the points the stir is read from in the first place. Each
-    # frame at its own size and not the run's, because a visitor walks up the
-    # path: their face is four times as wide at the door as at the gate, and
-    # measured against one size for the whole run the near frames would stir
-    # four times as far as the far ones for doing the same thing -- which
-    # read as landmarks too wild to be grain, and refused an ordinary caller.
-    size = np.sqrt((np.abs(centred) ** 2).mean(axis=1))
-    if not (size > 0).all():
-        return Signal(
-            None, "these landmarks have no size to measure a stir against"
-        )
+    settled = _settle(
+        faces,
+        times,
+        fewest=_FEWEST_PAIRS,
+        apart="tell a stir from the grain",
+        doing="stir in",
+        against="a stir",
+    )
+    if isinstance(settled, Signal):
+        return settled
+    points, clock, said, span, centred, size = settled
 
     left = _residual(centred) / size[:, None]
     first, second = _pairs(clock)
@@ -325,24 +462,12 @@ def micro_motion(faces: Sequence[Face], times: Sequence[float]) -> Signal:
             "few to tell a stir from the grain",
         )
     jumped = np.abs(left[second] - left[first]) ** 2
-    # Each jump against what the jumps nearby are worth, in a few blocks over
-    # the run rather than over the whole of it: a face carried nearer stirs
-    # further in pixels at the end than at the start without anything being
-    # wrong, and measured against one middling jump for the whole run that
-    # ordinary approach reads as wildness and refuses an ordinary caller.
-    blocks = np.array_split(jumped, min(_WILD_BLOCKS, len(jumped)))
-    middling = np.array([np.median(block) for block in blocks])
-    if (middling > 0).all():
-        against = np.concatenate(
-            [block / middle for block, middle in zip(blocks, middling)]
+    if _wild(jumped):
+        return Signal(
+            None,
+            "these landmarks jump too wildly for their scatter to be "
+            "read as grain",
         )
-        wild = float((against > _WILD_TIMES).mean())
-        if wild > _WILD_SHARE:
-            return Signal(
-                None,
-                "these landmarks jump too wildly for their scatter to be "
-                "read as grain",
-            )
 
     # Both halves of the comparison over exactly the same frames, each
     # counted as often as it was paired. A frame with no partner near the lag
@@ -408,6 +533,401 @@ def micro_motion(faces: Sequence[Face], times: Sequence[float]) -> Signal:
     )
 
 
+def parallax(faces: Sequence[Face], times: Sequence[float]) -> Signal:
+    """How much depth the landmarks showed as the face turned, 0.0 to 1.0.
+
+    ``faces`` holds the one face of each frame of a run and ``times`` the
+    instant each frame was taken, in seconds.
+
+    The score is how far the nose was found to stand out of the plane of the
+    eyes and the mouth corners, in sizes of the face, read from how that
+    standing-out rose and fell with the turn. A photograph, a print and a
+    screen are flat and read 0.0; a head reads about a half, and the scale
+    bends at ``_ORDINARY_DEPTH``.
+
+    It is ``None`` when the depth cannot be measured here at all: over a run
+    of too few frames, too short or too slow, with a clock that repeats or
+    goes backwards, on landmarks with no size or too wild to fit a plane
+    through, on a face that never turned far enough for a nose to show, or
+    where the detector's own unsteadiness is worth more than a nose. A run
+    that could not be measured is not a photograph.
+
+    Raises ``ValueError`` on a run that does not hold together, and on faces
+    carrying fewer than five landmarks: a projective map of a plane has eight
+    numbers in it and four points give it eight, so with four every face
+    would read as flat.
+    """
+    settled = _settle(
+        faces,
+        times,
+        fewest=_FEWEST_FRAMES,
+        apart="tell a plane from a head",
+        doing="turn in",
+        against="depth",
+        least_points=_PLANE_POINTS,
+    )
+    if isinstance(settled, Signal):
+        return settled
+    points, clock, said, span, centred, size = settled
+
+    shaped = centred / size[:, None]
+    flat = np.stack([shaped.real, shaped.imag], axis=2)
+    left = _off_plane(flat)
+    square, shaky = _facing(flat, clock)
+
+    # The one direction the whole run is most left over in, which for a head
+    # is the nose against the plane of the other four points.
+    #
+    # Finding it in one half of the run and measuring it in the other was
+    # written first and then taken out, because it defends nothing here: a
+    # direction found in the same frames it is measured in does find itself
+    # in grain -- one landmark the detector cannot hold is a direction of its
+    # own, steady over a whole run -- but what that gives is a standing-out
+    # that is the same in every frame, and reading the lean against the turn
+    # rather than the standing-out itself already throws that away. Measured
+    # on a print with one landmark five and twenty times worse than the rest,
+    # on one the detector mislays for six frames at a time, on drifting grain
+    # and on a night camera's denoising, the two agree at 0.000 everywhere;
+    # on a living face the halves cost up to a twentieth of the score for
+    # having only half the run to find the direction in.
+    along = left @ np.linalg.svd(left, full_matrices=False)[2][0]
+    # Across that direction nothing of a turn can appear, so what is there is
+    # the detector's own unsteadiness, measured in the measure's own units.
+    beside = (left ** 2).sum(axis=1) - along ** 2
+    # Taking the unsteadiness off is a definition and not a defence, and that
+    # is worth saying rather than implying: whatever the detector does by the
+    # same amount in every frame lands in the intercept of the lean below and
+    # not in the lean itself, so leaving it in changes no answer measured
+    # here -- not on a print at four distances, nor under grain made twenty
+    # times worse on the turned frames than on the square ones, which is the
+    # one shape of error that could have ridden in on the turn. What it buys
+    # is that the number means what its name says.
+    stood = along ** 2 - beside
+    steady = np.sqrt(float(beside.mean()))
+
+    # Which of the two axes the face turned about cannot be told from five
+    # points: a face narrowed by a turn and a face heightened by a nod are
+    # the same five points, and only knowing what this face looks like
+    # square-on would separate them -- which is knowing the answer. So both
+    # are tried and the better taken, and the price of the second look is
+    # paid in the margin: the bound below was measured with both tried.
+    windows = max(span / _SMOOTHING, 1.0)
+    tried: list[tuple[float, float, float]] = []
+    swings: list[float] = []
+    for facing in (square, 1.0 - square):
+        top = float(facing.max())
+        if top <= 0:
+            continue
+        # How far the face is turned in each frame, as the sine of the angle
+        # squared, against the most square-on frame of the run. Squared and
+        # not rooted on purpose: a turn of a few degrees shortens a face by
+        # the square of the angle, so this is what is linear in what is
+        # being asked for, and taking a root here is what turned a fifth of
+        # a percent of noise into four degrees of turn that never happened.
+        turned = np.clip(1 - facing / top, 0, 1)
+        spread = turned - turned.mean()
+        offered = float(spread @ spread)
+        # What the same unsteadiness would have offered on a face that never
+        # turned at all. The windows overlap, so what counts is how many of
+        # them the run holds and not how many frames.
+        real = offered - _TURN_BOUND ** 2 * windows * (shaky / top) ** 2
+        swung = np.degrees(np.arcsin(min(1.0, np.sqrt(float(turned.max())))))
+        swings.append(swung)
+        if offered <= 0 or real <= 0 or swung < _FAINTEST_TURN:
+            continue
+        leaning = float(spread @ (stood - stood.mean()) / offered)
+        # How far from zero the same lean could have fallen on grain alone,
+        # from what this very run has left over once the lean is taken out.
+        # Not from the across-axis reading, which was tried and let a
+        # drifting detector through: grain that wanders over two thirds of a
+        # second wanders in step with a turn, and the across-axis reading,
+        # being an average, does not know how long it stays in step.
+        over = stood - stood.mean() - leaning * spread
+        margin = _DEPTH_BOUND * _conspiring(spread * over, clock) / offered
+        tried.append((leaning, margin, swung))
+    if not tried:
+        return Signal(
+            None,
+            f"this face turned {max(swings, default=0.0):.0f} degrees at "
+            "most about either axis, too little for a nose to show against "
+            "the plane of the eyes and mouth, or no more than the "
+            "detector's own unsteadiness would have shown",
+        )
+    # Depth is not how far the nose stood out, which grain alone would
+    # answer, but how much of its standing-out rose and fell with the turn.
+    # Whatever the detector does steadily -- a landmark it always puts a
+    # little wrong, a nose it never quite finds -- is the same in a turned
+    # frame as in a frontal one and lands in the intercept, not here.
+    leaning, margin, swung = max(tried, key=lambda got: got[0] - got[1])
+    depth = float(np.sqrt(max(leaning - margin, 0.0)))
+    # To say that a nose was looked for and not found, it has to be the case
+    # that it would have been seen -- about **either** axis, since which one
+    # the face turned about is exactly what cannot be told. One axis read
+    # steadily and the other hardly read at all is not a flat face; it is a
+    # face half looked at, and it is answered as such.
+    least = float(np.sqrt(max(got[1] for got in tried)))
+    if depth == 0.0 and (len(tried) < 2 or least > _NOSE_STANDS):
+        return Signal(
+            None,
+            f"the landmarks here are steady to {steady:.3f} of a face, which "
+            f"would hide a nose: the least depth this run could have shown "
+            f"is {least:.2f} and a nose is about {_NOSE_STANDS:.1f}",
+        )
+    return Signal(
+        depth / (depth + _ORDINARY_DEPTH),
+        # What was answered, and not only how much: the stirring above reads
+        # the same five points and answers a different question, and a
+        # verdict holding four scores has to be able to tell them apart. The
+        # depth is given as it was measured, in sizes of the face, because
+        # the score it is bent into is a scale of this file's own choosing
+        # and the bare number is what calibration will want.
+        f"the nose stood {depth:.2f} of a face out of the plane of the eyes "
+        f"and the mouth, read from {said} over {span:.1f} s, a turn of "
+        f"{swung:.0f} degrees, landmarks steady to {steady:.3f} of a face",
+    )
+
+
+def _settle(
+    faces: Sequence[Face],
+    times: Sequence[float],
+    *,
+    fewest: int,
+    apart: str,
+    doing: str,
+    against: str,
+    least_points: int = _FEWEST_POINTS,
+) -> _Run | Signal:
+    """What both measures need of a run, or the reason there is nothing.
+
+    Every refusal here is about the run and not about the face in it, so both
+    measures ask for them in the same order and in the same words, and the
+    only difference is what they say they cannot do: a stir from the grain,
+    or a plane from a head.
+    """
+    if len(faces) != len(times):
+        raise ValueError(
+            f"{len(faces)} faces and {len(times)} timestamps are not one run"
+        )
+    # Read before anything is refused, so that landmarks the caller has got
+    # wrong are answered as the caller's mistake rather than quietly excused
+    # by a run that was too short or badly clocked anyway.
+    points = _landmarks(faces, least_points) if faces else None
+    if len(faces) <= fewest:
+        return Signal(
+            None, f"a run of {len(faces)} frames is too short to {apart}"
+        )
+
+    clock = np.asarray(times, dtype=np.float64)
+    # Before the span and the rate, both of which a backwards or repeated
+    # timestamp turns into a number that means nothing in particular.
+    if not (np.isfinite(clock).all() and (np.diff(clock) > 0).all()):
+        return Signal(None, "the clock of these frames repeats or goes back")
+
+    # A frame delivered twice is one frame, whatever the clock says. The
+    # stream's timestamps are regenerated over whatever content arrives, so a
+    # device sending the same picture twice reads as a camera running twice
+    # as fast as it is; dropped here, the clock describes the content again.
+    repeated = np.zeros(len(points), dtype=bool)
+    repeated[1:] = (points[1:] == points[:-1]).all(axis=1)
+    points, clock = points[~repeated], clock[~repeated]
+    said = f"{len(faces)} frames"
+    if repeated.any():
+        said += f", {int(repeated.sum())} of them repeats,"
+    if len(points) <= fewest:
+        return Signal(None, f"{said} is too short to {apart}")
+
+    span = float(clock[-1] - clock[0])
+    if span < _SHORTEST_RUN:
+        return Signal(None, f"{span:.2f} s is too short for a face to {doing}")
+    # The median, not the mean: a stream that stalls once leaves one enormous
+    # gap, and the mean would call the whole run slow for it.
+    step = float(np.median(np.diff(clock)))
+    if step > _WIDEST_STEP:
+        return Signal(
+            None, f"{1 / step:.1f} frames a second is too slow to {apart}"
+        )
+
+    centred = points - points.mean(axis=1, keepdims=True)
+    # The face's own size, as the landmarks themselves give it rather than as
+    # the box does: the box is whole pixels and is redrawn every frame, while
+    # these are the points the measure reads from in the first place. Each
+    # frame at its own size and not the run's, because a visitor walks up the
+    # path: their face is four times as wide at the door as at the gate, and
+    # measured against one size for the whole run the near frames would stir
+    # four times as far as the far ones for doing the same thing -- which
+    # read as landmarks too wild to be grain, and refused an ordinary caller.
+    size = np.sqrt((np.abs(centred) ** 2).mean(axis=1))
+    if not (size > 0).all():
+        return Signal(
+            None, f"these landmarks have no size to measure {against} against"
+        )
+    return _Run(points, clock, said, span, centred, size)
+
+
+def _wild(jumped: np.ndarray) -> bool:
+    """Whether these jumps are too wild for a second moment to mean anything.
+
+    Each jump against what the jumps nearby are worth, in a few blocks over
+    the run rather than over the whole of it: a face carried nearer stirs
+    further in pixels at the end than at the start without anything being
+    wrong, and measured against one middling jump for the whole run that
+    ordinary approach reads as wildness and refuses an ordinary caller.
+    """
+    blocks = np.array_split(jumped, min(_WILD_BLOCKS, len(jumped)))
+    middling = np.array([np.median(block) for block in blocks])
+    # An empty block has no middling jump, and a median of nothing is not a
+    # number, which compares false against every bar: nothing is judged here
+    # rather than waved through in silence.
+    if not (middling > 0).all():
+        return False
+    against = np.concatenate(
+        [block / middle for block, middle in zip(blocks, middling)]
+    )
+    return float((against > _WILD_TIMES).mean()) > _WILD_SHARE
+
+
+def _off_plane(flat: np.ndarray) -> np.ndarray:
+    """What no projective view of one plane could account for, per frame.
+
+    The run's own mean shape is taken as the plane and carried to each frame
+    by the homography that fits it best; what is left over is returned, one
+    row a frame, the five points' two coordinates laid out along it.
+
+    A homography is what a camera does to a plane, whatever the plane's tilt
+    and whatever the distance -- which is the whole reason the model is this
+    one and not an affine map. A plane at the range a print is held at does
+    **not** project affinely: the half nearer the lens grows and the far half
+    shrinks, and an affine fit reads what is left over as depth. Measured on
+    a print of a face at a door viewer's own focal length: a tilted print
+    leaves an affine fit a fifth of a real head's residual at six hundred
+    millimetres, a third at two hundred, and two thirds at a hundred. That is
+    a false "live" and it is the dangerous direction.
+
+    Five points of a plane carry two numbers that no projective map changes,
+    so a plane leaves nothing here at any distance, through any lens that is
+    projective, at any tilt. The price is that eight of the ten numbers a
+    frame carries are spent on the fit, and the two that are left are all
+    there is to read; and that a lens which bends straight lines is not
+    projective, so the corner of a strongly distorted field leaves a little.
+
+    Normalised before the fit and unnormalised after, as Hartley's, because a
+    homography fitted to raw pixel coordinates is a badly conditioned thing.
+    Its own caller has already centred these landmarks and divided them by
+    the face's own size, so there is little left here to do -- taking the
+    normalisation out changes no answer in the test file -- and it is kept
+    for whoever calls this with pixels one day.
+    """
+    frames, points, _ = flat.shape
+    middle = flat.mean(axis=0)
+    size = np.sqrt(2) / np.sqrt(
+        ((middle - middle.mean(axis=0)) ** 2).sum(axis=1).mean()
+    )
+    source = (middle - middle.mean(axis=0)) * size
+    centre = flat.mean(axis=1, keepdims=True)
+    scale = np.sqrt(2) / np.sqrt(
+        ((flat - centre) ** 2).sum(axis=2).mean(axis=1)
+    )
+    target = (flat - centre) * scale[:, None, None]
+    rows = np.zeros((frames, 2 * points, 9))
+    x, y = source[:, 0], source[:, 1]
+    across, down = target[:, :, 0], target[:, :, 1]
+    rows[:, 0::2, 0], rows[:, 0::2, 1], rows[:, 0::2, 2] = -x, -y, -1
+    rows[:, 0::2, 6] = across * x
+    rows[:, 0::2, 7] = across * y
+    rows[:, 0::2, 8] = across
+    rows[:, 1::2, 3], rows[:, 1::2, 4], rows[:, 1::2, 5] = -x, -y, -1
+    rows[:, 1::2, 6] = down * x
+    rows[:, 1::2, 7] = down * y
+    rows[:, 1::2, 8] = down
+    carried = np.linalg.svd(rows)[2][:, -1].reshape(frames, 3, 3)
+    homogeneous = np.concatenate([source, np.ones((points, 1))], axis=1)
+    got = homogeneous @ carried.transpose(0, 2, 1)
+    got = got[:, :, :2] / got[:, :, 2:3]
+    got = got / scale[:, None, None] + centre
+    return (got - flat).reshape(frames, 2 * points)
+
+
+def _facing(
+    flat: np.ndarray, clock: np.ndarray
+) -> tuple[np.ndarray, float]:
+    """How squarely the face meets the camera in each frame, and its noise.
+
+    A face turned away narrows by the cosine of the angle along the axis it
+    turned about and keeps its other dimension, so the share of the
+    landmarks' spread that lies along that axis falls as the face turns and
+    is largest when it is square to the camera. It is the one thing in the
+    picture that says a turn happened rather than a stir, it is the same for
+    a plane and for a head -- which is why it can be asked of both -- and it
+    is read here rather than assumed.
+
+    The axis is the face's own: the line between the two eyes, which the
+    detector names, averaged over the run. A turn narrows the face along it
+    and a nod narrows the face across it, and since the two shares add up to
+    one, the caller reads a nod by asking for the other share. Two earlier
+    tries at this axis both failed and are worth recording: comparing the
+    larger stretch with the smaller breaks on a nod, because a face is nearly
+    as tall as it is wide and which of the two is larger changes hands partway
+    through; and taking the direction the run's own shape moves along breaks
+    on a small turn, because at fifteen degrees the nose's own travel moves
+    the shape as much as the foreshortening does and the axis comes back
+    pointing at the nose. The eye line is the face's and moves with nothing.
+
+    Smoothed over a stretch of time and not over a count of frames, so that a
+    stall does not widen it; and the scatter left over by that smoothing is
+    returned beside it, because a motionless face read raw says it turned --
+    four degrees at a quarter of a pixel of grain and twenty at ten pixels --
+    and without that number there would be no telling the one from the other.
+    """
+    moment = np.einsum("fpi,fpj->fij", flat, flat) / flat.shape[1]
+    eyes = (flat[:, 1] - flat[:, 0]).mean(axis=0)
+    length = float(np.hypot(*eyes))
+    axis = eyes / length if length > 0 else np.array([1.0, 0.0])
+    share = np.einsum("i,fij,j->f", axis, moment, axis)
+    # By where each window begins and ends, and not by comparing every frame
+    # with every other: the clock runs forwards by the time this is reached,
+    # so each window is a stretch of it. Written as a square of frames
+    # against frames -- which is what it was -- a run of nine thousand
+    # frames, five minutes of a stream that nobody stopped, asked for 1.3
+    # gigabytes and would have taken the box down with it; this way it is a
+    # megabyte, the answer is the same to the last digit, and the cost rises
+    # with the length of the run rather than with its square.
+    first = np.searchsorted(clock, clock - _SMOOTHING / 2, side="left")
+    last = np.searchsorted(clock, clock + _SMOOTHING / 2, side="right")
+    running = np.concatenate([[0.0], np.cumsum(share)])
+    held = (last - first).astype(np.float64)
+    smooth = (running[last] - running[first]) / held
+    shaky = float(np.std(share - smooth)) / np.sqrt(held.mean())
+    return smooth, shaky
+
+
+def _conspiring(spread: np.ndarray, clock: np.ndarray) -> float:
+    """How much of the run can lean the answer one way at once.
+
+    The grain is taken to be free to be whatever it likes inside a block of
+    time and to have forgotten itself between blocks, so the weights of a
+    block are added up before they are squared and the blocks after. A block
+    is a stretch of seconds and not a count of frames: a camera's own
+    denoising lasts as long as it lasts whether the stream is running at
+    thirty frames a second or has stalled to five.
+
+    Which block each frame falls in is what is worked out, and not where each
+    block's edge falls. Counting the edges of a run that holds one enormous
+    gap -- this integration's ffmpeg regenerates timestamps across a
+    reconnect -- would ask for a boundary every fifth of a second from one
+    side of that gap to the other, which for a clock that jumps by a day is
+    four hundred thousand numbers and for one carrying a wall clock among
+    stream times is nine thousand million. This way it is one number a frame
+    whatever the gap. **Nothing reaches it with such a clock today**: a run
+    spanning a day is one smoothing window per frame, so the turn cannot
+    stand clear of the detector's own unsteadiness and the run is refused
+    above. That was measured, not assumed, and it is why no test here can
+    tell the two ways of counting apart.
+    """
+    which = np.floor((clock - clock[0]) / _BLOCK)
+    blocks = np.split(spread, np.flatnonzero(np.diff(which)) + 1)
+    return float(np.sqrt(sum(float(block.sum()) ** 2 for block in blocks)))
+
+
 def _pairs(
     clock: np.ndarray, lag: float = _GRAIN_LAG
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -438,7 +958,9 @@ def _pairs(
     return first[kept], second[kept]
 
 
-def _landmarks(faces: Sequence[Face]) -> np.ndarray:
+def _landmarks(
+    faces: Sequence[Face], least: int = _FEWEST_POINTS
+) -> np.ndarray:
     """The landmarks of the run, a row of complex points per frame.
 
     A point of the frame as one complex number, because a similarity -- a
@@ -447,9 +969,9 @@ def _landmarks(faces: Sequence[Face]) -> np.ndarray:
     addition, and the fit below is then a single division.
     """
     first = np.asarray(faces[0].landmarks)
-    if first.ndim != 2 or first.shape[1] != 2 or len(first) < _FEWEST_POINTS:
+    if first.ndim != 2 or first.shape[1] != 2 or len(first) < least:
         raise ValueError(
-            f"a face's landmarks must be {_FEWEST_POINTS} points of two or "
+            f"a face's landmarks must be {least} points of two or "
             f"more, not an array of {first.shape}"
         )
     points = np.empty((len(faces), len(first)), dtype=np.complex128)
