@@ -1,9 +1,10 @@
 """Finding the faces in a frame, with YuNet.
 
 A frame is ``(height, width, 3)``, ``uint8``, its channels in blue, green,
-red order: the order YuNet was trained on. Nothing here can tell if they
-arrive the other way round, so whoever takes frames from the stream has to
-ask for them so.
+red order. Nothing here can tell if they arrive the other way round, so
+whoever takes frames from the stream has to ask for them so. The order the
+model wants is another matter, and the bundle's to say: a wrong one raises
+nothing and only makes every answer a little worse.
 
 YuNet has no anchor shapes. Its priors are the cells of one grid per stride,
 and for each cell it says how sure it is (``cls`` and ``obj``), where the
@@ -12,9 +13,9 @@ face is relative to the cell (``bbox``) and where five points of it are
 ``FaceDetectorYN``.
 
 What may change with the model is read from the bundle's ``meta``:
-``strides``, ``nms_threshold`` and ``score_threshold``. The network's input
-size is there too, under ``size`` as ``[width, height]``, for the caller to
-hand to ``Detector``.
+``color_order`` (``"bgr"`` or ``"rgb"``), ``strides``, ``nms_threshold`` and
+``score_threshold``. The network's input size is there too, under ``size`` as
+``[width, height]``, for the caller to hand to ``Detector``.
 """
 
 from __future__ import annotations
@@ -48,6 +49,20 @@ class Detector:
     def __init__(self, engine: Engine, size: tuple[int, int]) -> None:
         self._engine = engine
         self._width, self._height = size
+        # Checked here: a session whose input shape is fixed would refuse any
+        # other size, and the engine would give it up for numpy for good.
+        stated = tuple(_setting(engine, "size"))
+        if tuple(size) != stated:
+            raise ValueError(
+                f"input size {tuple(size)}, where the bundle's meta says "
+                f"{stated}"
+            )
+        self._color_order = _setting(engine, "color_order")
+        if self._color_order not in ("bgr", "rgb"):
+            raise ValueError(
+                "the bundle's color_order must be 'bgr' or 'rgb', not "
+                f"{self._color_order!r}"
+            )
         self._strides = tuple(_setting(engine, "strides"))
         self._nms_threshold = float(_setting(engine, "nms_threshold"))
         if any(side % stride for side in size for stride in self._strides):
@@ -94,7 +109,9 @@ class Detector:
         strides = self._priors[found, 2:]
         bbox = self._head(outputs, "bbox", 4)[found]
         centres = (cells + bbox[:, :2]) * strides
-        sizes = np.exp(bbox[:, 2:]) * strides
+        # An overflow is an infinity, which is refused by name just below.
+        with np.errstate(over="ignore"):
+            sizes = np.exp(bbox[:, 2:]) * strides
         # Two corners each, the form in which both overlap and the way back
         # into the frame are simplest.
         corners = np.concatenate(
@@ -102,6 +119,13 @@ class Detector:
         )
         points = self._head(outputs, "kps", 10)[found].reshape(-1, 5, 2)
         points = (points + cells[:, None]) * strides[:, None]
+        # No overlap with a NaN box compares true, so one kept would hide
+        # every face after it. It takes a broken model or executor to make
+        # one, which is to be heard of, not worked around.
+        if not (np.isfinite(corners).all() and np.isfinite(points).all()):
+            raise ValueError(
+                "the model gave a box or landmark that is not finite"
+            )
 
         kept = _suppress(corners, scores[found], self._nms_threshold)
 
@@ -136,6 +160,8 @@ class Detector:
         fit = min(self._width / width, self._height / height)
         new_width = max(1, round(width * fit))
         new_height = max(1, round(height * fit))
+        if self._color_order == "rgb":
+            frame = frame[..., ::-1]
         left = (self._width - new_width) // 2
         top = (self._height - new_height) // 2
         blob = np.zeros((1, 3, self._height, self._width), dtype=np.float32)

@@ -23,6 +23,7 @@ META = {
     "strides": [8, 16, 32],
     "score_threshold": 0.5,
     "nms_threshold": 0.3,
+    "color_order": "bgr",
 }
 
 # Reaches the network at a quarter of its size, 96x32, with 16 rows of padding
@@ -134,6 +135,19 @@ def test_coordinates_come_back_in_the_frames_own_pixels(frame, box):
     assert all(type(value) is int for value in face.box)
 
 
+def test_each_axis_is_scaled_back_by_what_it_was_really_shrunk_by():
+    # 200x3 fits at .48, which leaves 1.44 rows: one is what there is. So it
+    # went in at .48 across but a third down, with 31 rows above it.
+    (face,) = _faces(np.zeros((3, 200, 3), dtype=np.uint8), ONE)
+    # (40, 28)-(72, 44): x / .48, (y - 31) * 3.
+    assert face.box == (83, -9, 67, 48)
+    assert_allclose(
+        face.landmarks,
+        [[100, 15], [400 / 3, 27], [350 / 3, 51], [325 / 3, 75], [425 / 3, 87]],
+        rtol=1e-6,
+    )
+
+
 def test_the_five_landmarks_come_back_in_the_documented_order():
     (face,) = _faces(WIDE, ONE)
     # Right eye, left eye, nose, right and left corners of the mouth. Each is
@@ -148,10 +162,10 @@ def test_the_five_landmarks_come_back_in_the_documented_order():
 
 def test_each_stride_has_its_own_grid_laid_row_by_row():
     # The last cell of the finest and of the coarsest grid, each in turn.
-    (fine,) = _faces(WIDE, _hit(8, 11, 5))
+    (fine,) = _faces(WIDE, _hit(8, 11, 7))
     (coarse,) = _faces(WIDE, _hit(32, 2, 1))
-    # Centre (88, 40), side 8; centre (64, 32), side 32.
-    assert fine.box == (336, 80, 32, 32)
+    # Centre (88, 56), side 8; centre (64, 32), side 32.
+    assert fine.box == (336, 144, 32, 32)
     assert coarse.box == (192, 0, 128, 128)
 
 
@@ -185,7 +199,9 @@ def test_a_bundle_without_a_threshold_is_refused_only_when_one_is_needed():
         detector.faces(WIDE)
 
 
-@pytest.mark.parametrize("key", ["strides", "nms_threshold"])
+@pytest.mark.parametrize(
+    "key", ["size", "strides", "nms_threshold", "color_order"]
+)
 def test_a_bundle_lacking_what_every_frame_needs_is_refused_at_once(key):
     meta = {k: v for k, v in META.items() if k != key}
     with pytest.raises(ValueError, match=key):
@@ -194,12 +210,42 @@ def test_a_bundle_lacking_what_every_frame_needs_is_refused_at_once(key):
 
 def test_an_input_size_the_strides_do_not_divide_is_refused():
     with pytest.raises(ValueError, match="stride"):
-        Detector(_Engine(), (96, 48))
+        Detector(_Engine(meta={**META, "size": [96, 48]}), (96, 48))
 
 
 def test_outputs_that_do_not_fit_the_input_size_are_refused_by_name():
     with pytest.raises(ValueError, match="cls_8"):
-        Detector(_Engine(), (64, 64)).faces(WIDE)
+        Detector(_Engine(meta={**META, "size": [64, 64]}), (64, 64)).faces(WIDE)
+
+
+def test_a_size_other_than_the_bundles_is_refused():
+    # The same two sides the other way round, and both divide by every stride.
+    with pytest.raises(ValueError, match="meta says"):
+        Detector(_Engine(), (64, 96))
+
+
+@pytest.mark.parametrize("order", ["BGR", "gbr", None])
+def test_an_unknown_colour_order_is_refused_by_name(order):
+    meta = {**META, "color_order": order}
+    with pytest.raises(ValueError, match="color_order"):
+        Detector(_Engine(meta=meta), SIZE)
+
+
+@pytest.mark.parametrize(
+    "hit",
+    [
+        {**_hit(8, 1, 3, cls=1.0), "bbox": [0.0, 0.0, math.nan, 0.0]},
+        # exp of this overflows single precision.
+        {**_hit(8, 1, 3, cls=1.0), "bbox": [0.0, 0.0, 0.0, 1000.0]},
+        {**_hit(8, 1, 3, cls=1.0), "kps": [*RAW_LANDMARKS[:9], math.nan]},
+    ],
+    ids=["no width", "endless height", "no landmark"],
+)
+def test_a_detection_that_is_not_finite_stops_the_frame_by_name(hit):
+    # Surer than the good face beside it, so that dropping it quietly or
+    # letting it suppress the other would both show.
+    with pytest.raises(ValueError, match="not finite"):
+        _faces(WIDE, ONE, hit)
 
 
 def test_overlapping_detections_of_one_face_collapse_to_the_surest():
@@ -237,17 +283,24 @@ def test_faces_of_one_size_come_surest_first():
     assert [face.score for face in faces] == [pytest.approx(0.9), pytest.approx(0.7)]
 
 
-def test_the_network_is_fed_the_letterboxed_frame_in_single_precision():
+@pytest.mark.parametrize(
+    ("order", "fed"),
+    [("bgr", (10, 120, 250)), ("rgb", (250, 120, 10))],
+)
+def test_the_network_is_fed_the_letterboxed_frame_in_its_own_colour_order(
+    order, fed
+):
+    # Blue 10, green 120, red 250, as every frame is.
     frame = np.empty((256, 128, 3), dtype=np.uint8)
     frame[:] = (10, 120, 250)
-    engine = _Engine()
+    engine = _Engine(meta={**META, "color_order": order})
     Detector(engine, SIZE).faces(frame)
     (feeds,) = engine.fed
     blob = feeds["input"]
     assert blob.dtype == np.float32
     assert blob.shape == (1, 3, 64, 96)
-    # The pixels as they are, neither scaled nor reordered, in the middle.
-    for channel, value in enumerate((10, 120, 250)):
+    # The pixels unscaled, in the middle.
+    for channel, value in enumerate(fed):
         assert_array_equal(blob[0, channel, :, 32:64], value)
     assert_array_equal(blob[..., :32], 0)
     assert_array_equal(blob[..., 64:], 0)
