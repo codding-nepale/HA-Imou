@@ -128,17 +128,19 @@ MUTATIONS = [
     (
         "store: removing a person leaves their pictures on the disk",
         PEOPLE,
-        "        await self._hass.async_add_executor_job(\n"
-        "            _erase_folder, self.root() / person_id\n        )\n        return True",
-        "        return True",
+        "            await self._hass.async_add_executor_job(\n"
+        "                _erase_folder, self.root() / person_id\n            )\n"
+        "            return True",
+        "            return True",
         [T_PEOPLE, T_PANEL],
     ),
     (
         "store: removing a photograph leaves its file on the disk",
         PEOPLE,
-        "        await self._hass.async_add_executor_job(\n"
-        "            _erase_photo, self.root() / person_id, photo_id\n        )\n        return True",
-        "        return True",
+        "            await self._hass.async_add_executor_job(\n"
+        "                _erase_photo, self.root() / person_id, photo_id\n            )\n"
+        "            return True",
+        "            return True",
         [T_PEOPLE, T_PANEL],
     ),
     (
@@ -200,6 +202,43 @@ MUTATIONS = [
         [T_PEOPLE],
     ),
     (
+        "store: a record that could not be read is taken to mean nobody",
+        PEOPLE,
+        "        known = isinstance(people, Mapping)",
+        "        known = True",
+        [T_PEOPLE],
+    ),
+    (
+        "store: an entry too broken to use is taken as permission to delete",
+        PEOPLE,
+        "            if path.name in self._people or path.name in unparsed:",
+        "            if path.name in self._people:",
+        [T_PEOPLE],
+    ),
+    (
+        "store: a record that could not be read is not said out loud",
+        PEOPLE,
+        "            if standing:\n                _LOGGER.error(",
+        "            if False:\n                _LOGGER.error(",
+        [T_PEOPLE],
+    ),
+    (
+        "store: adding and removing are not held apart",
+        PEOPLE,
+        "        if not is_id(person_id):\n            raise ValueError(\"not_an_id\")\n"
+        "        async with self._writing:\n            person = self._people.get(person_id)",
+        "        if not is_id(person_id):\n            raise ValueError(\"not_an_id\")\n"
+        "        if True:\n            person = self._people.get(person_id)",
+        [T_PEOPLE],
+    ),
+    (
+        "gate: a browser's payload may reach any decoder Pillow has",
+        PORTRAIT,
+        "        image = Image.open(io.BytesIO(data), formats=ALLOWED_FORMATS)",
+        "        image = Image.open(io.BytesIO(data))",
+        [T_PORTRAIT],
+    ),
+    (
         "store: a thumbnail is followed out of the folder",
         PEOPLE,
         "                if path.is_symlink() or not path.is_file():",
@@ -209,8 +248,8 @@ MUTATIONS = [
     (
         "store: a folder nobody owns is left on the disk",
         PEOPLE,
-        "            if not is_id(path.name) or path.name in self._people:",
-        "            if True:",
+        "            if not is_id(path.name):\n                continue",
+        "            if True:\n                continue",
         [T_PEOPLE],
     ),
     (

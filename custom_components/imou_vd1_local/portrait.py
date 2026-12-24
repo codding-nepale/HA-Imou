@@ -73,6 +73,15 @@ MAX_PIXELS = 20_000_000
 # What is kept, and what is measured: the same array, so that the photograph
 # on the disk is the one the numbers below were taken from.
 MAX_SIDE = 1600
+# Which decoders a browser's payload is allowed to reach. The same three the
+# page offers in its file picker, named again here because a picker is a
+# hint and this is the check. Left open, ``Image.open`` picks from every
+# decoder Pillow was built with -- forty-odd formats, most of them older and
+# far less walked than these three. We cannot patch those decoders: Pillow is
+# pinned by Home Assistant core and the pin is not ours to move, with known
+# advisories open against the version this runs on. Narrowing what can be
+# reached is the only lever this repository has, so it is pulled.
+ALLOWED_FORMATS = ("JPEG", "PNG", "WEBP")
 
 # SFace takes a 112-wide crop. Below that the crop is upscaled into it and
 # the detail is invented rather than measured.
@@ -189,6 +198,10 @@ def _refused(why: str) -> Portrait:
 def read_image(data: bytes) -> np.ndarray:
     """``data`` as a ``(height, width, 3)`` ``uint8`` frame, channels in BGR.
 
+    Only the three formats in ``ALLOWED_FORMATS`` are even offered to a
+    decoder; anything else raises before a byte of it is interpreted, and is
+    reported as what it is -- not a picture, as far as this is concerned.
+
     The size is read from the header and refused before anything is decoded,
     so a few hundred bytes claiming a hundred megapixels cost nothing. What
     comes back is re-encoded pixels and not the bytes that arrived: whatever
@@ -198,7 +211,7 @@ def read_image(data: bytes) -> np.ndarray:
     from PIL import Image, UnidentifiedImageError
 
     try:
-        image = Image.open(io.BytesIO(data))
+        image = Image.open(io.BytesIO(data), formats=ALLOWED_FORMATS)
     except Image.DecompressionBombError as error:
         raise PictureError("too_large") from error
     except (UnidentifiedImageError, OSError, ValueError, SyntaxError) as error:

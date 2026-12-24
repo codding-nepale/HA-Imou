@@ -148,6 +148,43 @@ def test_what_is_not_a_photograph_is_refused_by_name(data, why):
     assert portrait.image is None
 
 
+@pytest.mark.parametrize("kind", ["BMP", "GIF", "TIFF", "PPM", "ICO", "TGA"])
+def test_a_format_the_page_does_not_offer_never_reaches_its_decoder(kind):
+    """Swept across formats, because the decoder reached is the parameter.
+
+    Pillow is pinned by Home Assistant core, with known advisories open
+    against the version this runs on, and the pin is not ours to move. We
+    cannot patch a decoder, so the only lever left is which of the forty-odd
+    of them a browser's payload can reach at all. Each of these is a real
+    picture that Pillow would happily have opened.
+    """
+    frame, face = draw(width=320, height=320, face_width=200)
+    buffer = io.BytesIO()
+    Image.fromarray(frame[..., ::-1]).save(buffer, kind)
+    offered = buffer.getvalue()
+    # It really is a picture, and big enough to hold a face: the refusal is
+    # about which decoder it would reach, not about the bytes being junk.
+    opened = Image.open(io.BytesIO(offered))
+    assert opened.format == kind and min(opened.size) >= 112
+
+    portrait = judge(offered, _models(frame, face))
+
+    assert portrait.verdict.checked is False
+    assert portrait.verdict.why == "not_an_image"
+    assert portrait.image is None and portrait.embedding is None
+
+
+@pytest.mark.parametrize("kind", ["JPEG", "PNG", "WEBP"])
+def test_the_three_formats_the_page_offers_are_read(kind):
+    """The twin: narrowing the decoders must not refuse what is wanted."""
+    frame, face = draw()
+    buffer = io.BytesIO()
+    Image.fromarray(frame[..., ::-1]).save(buffer, kind)
+    portrait = judge(buffer.getvalue(), _models(frame, face))
+    assert portrait.verdict.checked is True
+    assert portrait.verdict.why is None
+
+
 def test_a_picture_too_big_to_decode_safely_is_refused_without_decoding_it():
     """A few hundred bytes that claim a hundred megapixels.
 

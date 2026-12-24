@@ -9,9 +9,11 @@ worst thing this feature could do.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import stat
+import time
 
 import numpy as np
 import pytest
@@ -426,6 +428,139 @@ async def test_a_folder_no_person_owns_is_swept_up_at_the_next_load(hass):
     assert not stranger.exists()
     assert folder.is_dir()  # and the person who is still known is untouched
     assert (folder / f"{photo['id']}.jpg").is_file()
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        None,  # no file at all
+        {},  # a file with nothing in it
+        {"people": None},
+        {"people": []},  # a list, not a mapping
+        {"people": "nobody"},
+        {"nothing": "here"},  # a mapping, but not one of ours
+        [],  # the whole record is not a mapping
+        "not a record",
+    ],
+)
+async def test_a_record_that_cannot_be_read_never_erases_anybodys_photographs(
+    hass, hass_storage, caplog, stored
+):
+    """The guard whose own blindness would be the way through it.
+
+    The sweep cannot tell "nobody is enrolled" from "I could not find out
+    who is enrolled", and a file that is missing, truncated by a power cut,
+    left by a failed migration or restored a version behind reads as the
+    first. Answering that by deleting every photograph of every enrolled
+    person is the one mistake here that cannot be undone, because the
+    pictures are the only thing a new model could be re-enrolled from.
+
+    Swept across the ways a record can fail rather than asserted at one of
+    them: each of these is a real way for a store to come back wrong.
+    """
+    store, person, photo = await _with_a_photo(hass)
+    folder = store.directory(person["id"])
+    faces = sorted(path.name for path in folder.iterdir())
+    assert faces
+
+    if stored is None:
+        hass_storage.pop(PEOPLE_STORE_KEY, None)
+    else:
+        hass_storage[PEOPLE_STORE_KEY] = {
+            "version": 1, "minor_version": 1,
+            "key": PEOPLE_STORE_KEY, "data": stored,
+        }
+
+    again = PeopleStore(hass)
+    with caplog.at_level("ERROR"):
+        await again.async_load()
+
+    # Nothing was taken, and nothing was invented either.
+    assert folder.is_dir()
+    assert sorted(path.name for path in folder.iterdir()) == faces
+    assert again.people() == []
+    # And it was said out loud, because an installation with faces on the
+    # disk and no record is broken, not empty.
+    said = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "custom_components.imou_vd1_local.people"
+    ]
+    assert any("could not be read" in line for line in said), said
+    # How many, never whose: no id and no name in anything this module said.
+    assert not any(person["id"] in line or "Raphaël" in line for line in said)
+
+
+async def test_an_installation_with_no_faces_at_all_says_nothing(hass, caplog):
+    """The twin: no record and no folders is a new install, not a fault."""
+    with caplog.at_level("ERROR"):
+        store = PeopleStore(hass)
+        await store.async_load()
+    assert store.people() == []
+    assert not [
+        record
+        for record in caplog.records
+        if record.name == "custom_components.imou_vd1_local.people"
+    ]
+
+
+async def test_a_person_the_record_describes_badly_keeps_their_photographs(hass):
+    """Dropped because unparsable is not the same as told they are gone.
+
+    The entry cannot be used, so the person does not appear; but the folder
+    is somebody's face, and a record we failed to read is no authority to
+    delete it.
+    """
+    store, person, photo = await _with_a_photo(hass)
+    folder = store.directory(person["id"])
+    kept = sorted(path.name for path in folder.iterdir())
+    store._people[person["id"]] = {"id": person["id"], "name": "Raphaël"}  # no photos
+    await store._save()
+
+    again = await _store(hass)
+
+    assert again.people() == []  # it could not be used
+    assert sorted(path.name for path in folder.iterdir()) == kept  # and it stands
+
+
+async def test_a_photograph_written_while_the_person_is_removed_does_not_survive(
+    hass, monkeypatch
+):
+    """Biometric data must not outlive its own deletion.
+
+    Adding reads the person, awaits a write to the disk, then records it;
+    removing empties the folder. Unless the two are held apart, the write
+    can land *after* the folder was emptied, and that face stays on the disk
+    under a person the household was told every trace of was gone.
+
+    The write is made slow on purpose rather than left to chance: handed to
+    the same executor, a quick write simply happens to finish first and the
+    race never shows. A slow one makes the damaging order the one that
+    happens, so this fails for real when the two are not serialised.
+    """
+    store, person, photo = await _with_a_photo(hass)
+    folder = store.directory(person["id"])
+    real = people_module._write_photo
+
+    def slowly(folder_path, photo_id, image):
+        time.sleep(0.25)
+        real(folder_path, photo_id, image)
+
+    monkeypatch.setattr(people_module, "_write_photo", slowly)
+
+    adding = asyncio.create_task(
+        store.async_add_photo(person["id"], _picture(210), MEASURED, VECTOR)
+    )
+    await asyncio.sleep(0)  # let the add reach its write
+    removing = asyncio.create_task(store.async_remove_person(person["id"]))
+    done = await asyncio.gather(adding, removing, return_exceptions=True)
+
+    assert done[1] is True  # the removal happened
+    assert store.people() == []
+    assert store.vectors(person["id"]) == []
+    # Whichever order they ran in, nothing of that face is on the disk.
+    assert not folder.exists(), sorted(path.name for path in folder.iterdir())
+    assert not any(store.root().rglob("*.jpg"))
 
 
 async def test_a_person_whose_folder_is_a_link_is_unlinked_and_never_walked(

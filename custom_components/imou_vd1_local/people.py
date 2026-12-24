@@ -27,11 +27,14 @@ face on the disk under a person who no longer exists.
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import io
+import logging
 import os
 import re
 import unicodedata
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -42,6 +45,8 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
+
+_LOGGER = logging.getLogger(__name__)
 
 PEOPLE_STORE_KEY = f"{DOMAIN}_people"
 PEOPLE_STORE_VERSION = 1
@@ -120,19 +125,62 @@ class PeopleStore:
             atomic_writes=True,
         )
         self._people: dict[str, dict[str, Any]] = {}
+        # Every change to who is enrolled is taken one at a time. Each of
+        # them reads the dict, awaits the disk, then writes the dict back,
+        # and anything at all can happen across that await: the commonest
+        # pair is a photograph being written while the person it belongs to
+        # is being deleted, which leaves a face on the disk **after** the
+        # household was told it was gone. Serialising them is the whole
+        # answer, and the cost is that two enrolments queue -- which they
+        # would anyway, since they share one set of models.
+        self._writing = asyncio.Lock()
 
     # -- reading ---------------------------------------------------------------
 
     async def async_load(self) -> None:
         data = await self._store.async_load()
-        people = (data or {}).get("people", {})
-        # An id that is not one cannot have come from here, and would be
-        # joined to a path later: it is dropped rather than carried.
-        self._people = {
-            person_id: person
-            for person_id, person in people.items()
-            if is_id(person_id) and isinstance(person, dict)
-        }
+        people = data.get("people") if isinstance(data, Mapping) else None
+        # Whether we know who is enrolled -- which is **not** the same as
+        # knowing that nobody is. A file that is missing, truncated by a
+        # power cut, left behind by a failed migration or restored a version
+        # behind all read as "no people", and the sweep below would answer
+        # that by deleting every photograph of every enrolled person. So the
+        # reading of the record is kept apart from its contents, and nothing
+        # is erased on the strength of a record that was never understood.
+        known = isinstance(people, Mapping)
+        kept: dict[str, dict[str, Any]] = {}
+        # Ids that were in the record and could not be used. Their folders
+        # are left alone too: dropping an entry we cannot parse is not the
+        # same as being told that person is gone.
+        unparsed: set[str] = set()
+        if known:
+            for person_id, person in people.items():
+                # An id that is not one cannot have come from here, and would
+                # be joined to a path later: it is dropped rather than carried.
+                if not is_id(person_id):
+                    continue
+                if isinstance(person, dict) and isinstance(person.get("photos"), list):
+                    kept[person_id] = person
+                else:
+                    unparsed.add(person_id)
+        self._people = kept
+
+        if not known:
+            # Said out loud rather than swallowed: on an installation that has
+            # faces on the disk this is the difference between "nobody is
+            # enrolled yet" and "the list of who is enrolled did not survive".
+            # Only how many, never whose.
+            standing = await self._hass.async_add_executor_job(self._count_folders)
+            if standing:
+                _LOGGER.error(
+                    "the record of who is enrolled could not be read, and %s "
+                    "folder(s) of photographs are on the disk: they have been "
+                    "left untouched rather than swept, and nothing will be "
+                    "recognised until the record is restored",
+                    standing,
+                )
+            return
+
         if data is not None:
             # Written again on purpose, and not redundant: a file written
             # before `private` was asked for keeps the permissions it was
@@ -142,7 +190,7 @@ class PeopleStore:
             # dropping above, so a bad id is gone rather than dropped afresh
             # at every start.
             await self._save()
-        await self._hass.async_add_executor_job(self._sweep)
+        await self._hass.async_add_executor_job(self._sweep, frozenset(unparsed))
 
     def root(self) -> Path:
         return Path(self._hass.config.path(DOMAIN, FACES_SUBDIR))
@@ -212,29 +260,36 @@ class PeopleStore:
 
     async def async_add_person(self, name: str) -> dict[str, Any]:
         cleaned = clean_name(name)
-        if len(self._people) >= MAX_PEOPLE:
-            raise ValueError("too_many_people")
-        person = {
-            "id": new_id(),
-            "name": cleaned,
-            "added": dt_util.utcnow().isoformat(),
-            "photos": [],
-        }
-        self._people[person["id"]] = person
-        await self._save()
-        return _public(person)
+        async with self._writing:
+            if len(self._people) >= MAX_PEOPLE:
+                raise ValueError("too_many_people")
+            person = {
+                "id": new_id(),
+                "name": cleaned,
+                "added": dt_util.utcnow().isoformat(),
+                "photos": [],
+            }
+            self._people[person["id"]] = person
+            await self._save()
+            return _public(person)
 
     async def async_remove_person(self, person_id: Any) -> bool:
-        """Take the person, their photographs and their vectors. Everything."""
+        """Take the person, their photographs and their vectors. Everything.
+
+        The folder goes last and under the lock, so a photograph whose write
+        was in flight cannot land in it afterwards: the write holds the same
+        lock, and by the time it gets it the person is gone and it refuses.
+        """
         if not is_id(person_id):
             return False
-        if self._people.pop(person_id, None) is None:
-            return False
-        await self._save()
-        await self._hass.async_add_executor_job(
-            _erase_folder, self.root() / person_id
-        )
-        return True
+        async with self._writing:
+            if self._people.pop(person_id, None) is None:
+                return False
+            await self._save()
+            await self._hass.async_add_executor_job(
+                _erase_folder, self.root() / person_id
+            )
+            return True
 
     async def async_add_photo(
         self,
@@ -243,64 +298,94 @@ class PeopleStore:
         measured: dict[str, Any],
         embedding: np.ndarray,
     ) -> dict[str, Any]:
-        """Keep one photograph of ``person_id``: the picture and the vector."""
+        """Keep one photograph of ``person_id``: the picture and the vector.
+
+        Held under the lock from the check to the save, because the check
+        and the save sit either side of a write to the disk. Without it, a
+        photograph can be written for somebody who was deleted while it was
+        being written, and stay on the disk after the household was told
+        every trace of them was gone.
+        """
         if not is_id(person_id):
             raise ValueError("not_an_id")
-        person = self._people.get(person_id)
-        if person is None:
-            raise KeyError(person_id)
-        if len(person["photos"]) >= MAX_PHOTOS:
-            raise ValueError("too_many_photos")
-        photo_id = new_id()
-        await self._hass.async_add_executor_job(
-            _write_photo, self.root() / person_id, photo_id, image
-        )
-        photo = {
-            "id": photo_id,
-            "added": dt_util.utcnow().isoformat(),
-            "measured": copy.deepcopy(measured),
-            "embedding": [float(each) for each in np.asarray(embedding).ravel()],
-        }
-        person["photos"].append(photo)
-        try:
-            await self._save()
-        except Exception:
-            # The file is written and the record is not: take the file back
-            # rather than leave a face nothing points at.
-            person["photos"].remove(photo)
+        async with self._writing:
+            person = self._people.get(person_id)
+            if person is None:
+                raise KeyError(person_id)
+            if len(person["photos"]) >= MAX_PHOTOS:
+                raise ValueError("too_many_photos")
+            photo_id = new_id()
             await self._hass.async_add_executor_job(
-                _erase_photo, self.root() / person_id, photo_id
+                _write_photo, self.root() / person_id, photo_id, image
             )
-            raise
-        return _public_photo(photo)
+            photo = {
+                "id": photo_id,
+                "added": dt_util.utcnow().isoformat(),
+                "measured": copy.deepcopy(measured),
+                "embedding": [float(each) for each in np.asarray(embedding).ravel()],
+            }
+            person["photos"].append(photo)
+            try:
+                await self._save()
+            except Exception:
+                # The file is written and the record is not: take the file back
+                # rather than leave a face nothing points at.
+                person["photos"].remove(photo)
+                await self._hass.async_add_executor_job(
+                    _erase_photo, self.root() / person_id, photo_id
+                )
+                raise
+            return _public_photo(photo)
 
     async def async_remove_photo(self, person_id: Any, photo_id: Any) -> bool:
         if not is_id(person_id) or not is_id(photo_id):
             return False
-        person = self._people.get(person_id)
-        if person is None:
-            return False
-        kept = [photo for photo in person["photos"] if photo["id"] != photo_id]
-        if len(kept) == len(person["photos"]):
-            return False
-        person["photos"] = kept
-        await self._save()
-        await self._hass.async_add_executor_job(
-            _erase_photo, self.root() / person_id, photo_id
-        )
-        return True
+        async with self._writing:
+            person = self._people.get(person_id)
+            if person is None:
+                return False
+            kept = [photo for photo in person["photos"] if photo["id"] != photo_id]
+            if len(kept) == len(person["photos"]):
+                return False
+            person["photos"] = kept
+            await self._save()
+            await self._hass.async_add_executor_job(
+                _erase_photo, self.root() / person_id, photo_id
+            )
+            return True
 
     async def _save(self) -> None:
         await self._store.async_save({"people": self._people})
 
     # -- the disk --------------------------------------------------------------
 
-    def _sweep(self) -> None:
+    def _count_folders(self) -> int:
+        """How many folders of photographs are standing, and nothing else.
+
+        Used only to say how much is at stake when the record could not be
+        read. A count, never a name and never an id.
+        """
+        try:
+            return sum(1 for path in self.root().iterdir() if is_id(path.name))
+        except OSError:
+            return 0
+
+    def _sweep(self, unparsed: frozenset[str] = frozenset()) -> None:
         """Take any folder named for somebody who is no longer enrolled.
 
         The other half of an interrupted removal: the record went and the
         pictures stayed. Only folders wearing one of our own ids are touched;
         whatever else is down there belongs to somebody else.
+
+        **Only ever called with a record that was read and understood.** This
+        cannot itself tell "nobody is enrolled" from "I could not find out
+        who is enrolled", and answering the second by deleting everybody's
+        photographs is the worse of the two mistakes by a long way --
+        irreversibly so, since the pictures are the only thing a new model
+        could be re-enrolled from. ``async_load`` makes that distinction and
+        does not call this unless it came out on the right side of it.
+        ``unparsed`` carries the ids that were in the record and could not be
+        used: their folders are not ours to take either.
         """
         root = self.root()
         try:
@@ -308,7 +393,9 @@ class PeopleStore:
         except OSError:
             return
         for path in found:
-            if not is_id(path.name) or path.name in self._people:
+            if not is_id(path.name):
+                continue
+            if path.name in self._people or path.name in unparsed:
                 continue
             if path.is_symlink() or not path.is_dir():
                 continue
