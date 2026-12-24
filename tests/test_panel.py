@@ -500,3 +500,35 @@ async def test_a_face_setting_the_pair_allows_is_saved(
     assert reply["success"]
     assert reply["result"]["face_certain"] == 90
     assert reply["result"]["face_doubt"] == 60
+
+
+def test_every_setting_on_the_page_is_named_in_both_languages():
+    """A setting whose wording is filed under the wrong key shows its key.
+
+    The page asks for a setting's label as ``set_<name>`` and its hint as
+    ``set_<name>_hint``. File the wording under the bare name and nothing
+    errors: the owner is simply shown ``set_face_enabled`` where the label
+    belongs, and no hint at all. That is how five settings shipped once,
+    so the check is over every setting the page offers rather than over
+    the one that happened to be noticed.
+    """
+    import re
+    from pathlib import Path
+
+    page = (
+        Path(__file__).parents[1]
+        / "custom_components/imou_vd1_local/frontend/panel.js"
+    ).read_text(encoding="utf-8")
+    offered = page.split("return [")[1].split("];")[0]
+    names = re.findall(r'name: "([a-z_]+)", selector', offered)
+    names += re.findall(r'number\("([a-z_]+)"', offered)
+    assert len(names) >= 15, f"only found {names}"
+
+    missing = [
+        key
+        for name in names
+        for key in (f"set_{name}:", f"set_{name}_hint:")
+        # Twice: once in the English table, once in the French one.
+        if page.count(key) != 2
+    ]
+    assert not missing, f"not worded in both languages: {missing}"

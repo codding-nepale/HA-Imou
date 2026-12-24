@@ -201,20 +201,20 @@
       unit_days: "days",
       unit_gigabytes: "GB",
       unit_percent: "%",
-      face_enabled: "Face recognition (experimental)",
-      face_enabled_hint:
+      set_face_enabled: "Face recognition (experimental)",
+      set_face_enabled_hint:
         "Nothing happens yet: the engine is here, the part that runs it on a picture is not. These settings are kept so that what you choose now survives the release that starts using them.",
-      face_certain: "Recognised outright above",
-      face_certain_hint:
+      set_face_certain: "Recognised outright above",
+      set_face_certain_hint:
         "A match at least this good is taken as the person, with no question asked. Provisional until the thresholds are measured at your own door.",
-      face_doubt: "Worth asking about above",
-      face_doubt_hint:
+      set_face_doubt: "Worth asking about above",
+      set_face_doubt_hint:
         "Between this and the figure above, a face is plausible and not certain, and that is when you get asked. It must stay below it, or there is no band left to ask about.",
-      face_accept_undetermined: "Accept an undetermined liveness",
-      face_accept_undetermined_hint:
+      set_face_accept_undetermined: "Accept an undetermined liveness",
+      set_face_accept_undetermined_hint:
         "A person's sensor normally waits for a face judged alive. At night, in infrared, that judgement often cannot be made at all — switch this on if the refusals cost you more than the risk.",
-      face_debug: "Draw what it saw on the picture",
-      face_debug_hint:
+      set_face_debug: "Draw what it saw on the picture",
+      set_face_debug_hint:
         "A box around each face, with the verdict and the name when there is one. For working out why a face is missed or mistaken, which no figure in a log explains as well.",
       set_steady_light: "Lift the veil a corridor light leaves",
       set_steady_light_hint:
@@ -296,20 +296,20 @@
       unit_days: "jours",
       unit_gigabytes: "Go",
       unit_percent: "%",
-      face_enabled: "Reconnaissance faciale (expérimental)",
-      face_enabled_hint:
+      set_face_enabled: "Reconnaissance faciale (expérimental)",
+      set_face_enabled_hint:
         "Rien ne se passe encore : le moteur est là, ce qui le fait tourner sur une image ne l'est pas. Ces réglages sont conservés pour que votre choix d'aujourd'hui survive à la version qui s'en servira.",
-      face_certain: "Reconnu d'emblée au-dessus de",
-      face_certain_hint:
+      set_face_certain: "Reconnu d'emblée au-dessus de",
+      set_face_certain_hint:
         "Une correspondance au moins aussi bonne est prise pour la personne, sans question. Provisoire tant que les seuils n'ont pas été mesurés devant votre porte.",
-      face_doubt: "Vaut la peine de demander au-dessus de",
-      face_doubt_hint:
+      set_face_doubt: "Vaut la peine de demander au-dessus de",
+      set_face_doubt_hint:
         "Entre ce chiffre et celui du dessus, un visage est plausible sans être certain, et c'est là qu'on vous demande. Il doit rester en dessous, sinon il ne reste aucune marge où demander.",
-      face_accept_undetermined: "Accepter une vivacité indéterminée",
-      face_accept_undetermined_hint:
+      set_face_accept_undetermined: "Accepter une vivacité indéterminée",
+      set_face_accept_undetermined_hint:
         "Le capteur d'une personne attend normalement un visage jugé vivant. La nuit, en infrarouge, ce jugement est souvent impossible — activez ceci si les refus vous coûtent plus que le risque.",
-      face_debug: "Dessiner ce qu'il a vu sur l'image",
-      face_debug_hint:
+      set_face_debug: "Dessiner ce qu'il a vu sur l'image",
+      set_face_debug_hint:
         "Un cadre par visage, avec le verdict et le nom s'il y en a un. Pour comprendre pourquoi un visage est manqué ou confondu, ce qu'aucun chiffre dans un journal n'explique aussi bien.",
       set_steady_light: "Lever le voile que laisse la lumière du couloir",
       set_steady_light_hint:
