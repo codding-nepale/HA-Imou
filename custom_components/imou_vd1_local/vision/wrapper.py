@@ -21,6 +21,28 @@ def setting(engine: Engine, key: str) -> Any:
         raise ValueError(f"the bundle's meta has no {key!r}") from None
 
 
+def size(engine: Engine) -> tuple[int, int]:
+    """The network's input, as ``(width, height)``.
+
+    Two sides read the wrong way round go unnoticed for a square model, so the
+    order is said here, once.
+    """
+    stated = setting(engine, "size")
+    # Types are asked for exactly: True is an int to Python, and a string of
+    # digits would pass for a number after conversion.
+    if not (
+        type(stated) in (list, tuple)
+        and len(stated) == 2
+        and all(type(side) is int and side > 0 for side in stated)
+    ):
+        raise ValueError(
+            "the bundle's size must be two positive whole numbers, "
+            f"not {stated!r}"
+        )
+    width, height = stated
+    return width, height
+
+
 def color_order(engine: Engine) -> str:
     """The order the model wants its channels in, ``"bgr"`` or ``"rgb"``.
 

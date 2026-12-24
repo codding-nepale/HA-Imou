@@ -26,6 +26,7 @@ import numpy as np
 
 from .engine import Engine
 from .wrapper import check_frame, color_order, resize, setting
+from .wrapper import size as bundle_size
 
 
 @dataclass(frozen=True, eq=False)
@@ -51,7 +52,7 @@ class Detector:
         self._width, self._height = size
         # Checked here: a session whose input shape is fixed would refuse any
         # other size, and the engine would give it up for numpy for good.
-        stated = tuple(setting(engine, "size"))
+        stated = bundle_size(engine)
         if tuple(size) != stated:
             raise ValueError(
                 f"input size {tuple(size)}, where the bundle's meta says "

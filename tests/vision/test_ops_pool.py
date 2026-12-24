@@ -99,6 +99,18 @@ def test_pooling_accepts_the_defaults_written_out(op):
     assert_array_equal(out, [[[[2]]]])
 
 
+def test_max_pooling_accepts_the_default_storage_order_written_out():
+    attrs = {"kernel_shape": [1, 2], "storage_order": 0}
+    out = OPS["MaxPool"](_f32([[[[2, 3]]]]), attrs=attrs)
+    assert_array_equal(out, [[[[3]]]])
+
+
+def test_max_pooling_refuses_the_other_storage_order():
+    attrs = {"kernel_shape": [1, 2], "storage_order": 1}
+    with pytest.raises(ValueError, match="MaxPool: unsupported storage_order 1"):
+        OPS["MaxPool"](_f32([[[[2, 3]]]]), attrs=attrs)
+
+
 @pytest.mark.parametrize("op", ["MaxPool", "AveragePool"])
 @pytest.mark.parametrize(
     ("attrs", "message"),

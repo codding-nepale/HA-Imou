@@ -45,6 +45,11 @@ class Engine:
     def open(cls, directory: Path) -> Engine:
         """Open the bundle in ``directory``.
 
+        Synchronous, and heavy on the disk and the processor: SFace's weights
+        alone are a zip of some 37 MB, and a session reads the model a second
+        time. Never call it from Home Assistant's event loop; hand it to an
+        executor.
+
         The bundle is read whichever backend is taken: it names the model's
         inputs and outputs, and a broken one should not pass on one machine
         and fail on the next.

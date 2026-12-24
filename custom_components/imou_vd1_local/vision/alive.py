@@ -29,6 +29,7 @@ from .engine import Engine
 from .errors import VisionError
 from .ops import OPS
 from .wrapper import check_frame, color_order, resize, setting
+from .wrapper import size as bundle_size
 
 
 class Liveness:
@@ -62,19 +63,7 @@ class _Model:
         self._name = name
         self._engine = engine
         try:
-            size = setting(engine, "size")
-            # Types are asked for exactly: True is an int to Python, and a
-            # string of digits would pass for a number after conversion.
-            if not (
-                type(size) in (list, tuple)
-                and len(size) == 2
-                and all(type(side) is int and side > 0 for side in size)
-            ):
-                raise ValueError(
-                    "the bundle's size must be two positive whole numbers, "
-                    f"not {size!r}"
-                )
-            self._width, self._height = size
+            self._width, self._height = bundle_size(engine)
             self._scale = setting(engine, "crop_scale")
             # A NaN holds for no comparison, so it is refused here too.
             if not (

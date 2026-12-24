@@ -38,6 +38,15 @@ viewing, negligible against the monthly free tier.
 - For **push events**: Home Assistant reachable from the internet (Nabu Casa,
   reverse proxy, Cloudflare Tunnel…). Local live view works without it.
 
+The integration installs **numpy** for every user, whether or not face
+recognition is ever switched on. Home Assistant normally ships it already.
+
+It is required as `numpy>=1.26.0`, and must not be pinned with `==`: Home
+Assistant fixes its own numpy version (1.26.4 in 2024.11, 2.3.2 later), a pin
+that differs from it cannot be installed, and `hassfest` rejects `==` in a
+custom integration on a package Home Assistant ships. A floor lets numpy
+follow Home Assistant.
+
 ## Entities
 
 - **Camera** — the local live view (H.264, full 2880×1620 by default; see

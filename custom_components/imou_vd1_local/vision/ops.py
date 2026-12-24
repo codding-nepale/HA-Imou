@@ -337,8 +337,11 @@ def _pooling(
     return windows[:, :, ::stride_y, ::stride_x], mask[::stride_y, ::stride_x]
 
 
-@_operator("MaxPool", *_POOL_ATTRS)
+@_operator("MaxPool", *_POOL_ATTRS, "storage_order")
 def _max_pool(x: np.ndarray, *, attrs: Attrs) -> np.ndarray:
+    # It only orders the Indices output, but any value other than the default
+    # asks for something that is not done here.
+    _default_only("MaxPool", attrs, "storage_order", 0)
     # Padding must never be the largest; zero would beat every negative value.
     windows, _ = _pooling("MaxPool", x, attrs, -np.inf)
     return windows.max(axis=(-2, -1))

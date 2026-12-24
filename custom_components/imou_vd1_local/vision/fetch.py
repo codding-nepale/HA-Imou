@@ -64,8 +64,10 @@ async def async_fetch_model(hass: HomeAssistant, name: str) -> Path:
             return directory
         try:
             await _async_replace(hass, directory, source)
-        # A full disk and a dropped connection are alike to the caller.
-        except (ClientError, OSError) as error:
+        # A full disk and a dropped connection are alike to the caller. So is
+        # a redirect to a host name that cannot be encoded, which aiohttp
+        # raises as a UnicodeError of its own: the server chooses that name.
+        except (ClientError, OSError, UnicodeError) as error:
             raise VisionDownloadError(
                 f"{name}: download failed ({type(error).__name__})"
             ) from error

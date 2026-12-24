@@ -396,6 +396,40 @@ async def test_a_redirect_to_a_garbled_address_is_a_failed_download(
     assert _on_disk(root) == []
 
 
+async def test_a_redirect_to_a_host_that_cannot_be_encoded_is_a_failed_download(
+    hass, aioclient_mock, root
+):
+    elsewhere = "https://assets.example/blob"
+
+    # The mock stands where aiohttp would encode the host name, and fail.
+    async def unencodable(method, url, data):
+        raise UnicodeError("label empty or too long")
+
+    aioclient_mock.get(
+        f"{BASE}/graph.json", status=302, headers={"Location": elsewhere}
+    )
+    aioclient_mock.get(elsewhere, side_effect=unencodable)
+
+    with pytest.raises(VisionDownloadError, match=r"download failed \(UnicodeError\)"):
+        await async_fetch_model(hass, "tiny")
+
+    assert _on_disk(root) == []
+
+
+async def test_a_model_recorded_without_its_onnx_file_is_fetched_without_it(
+    hass, aioclient_mock, root, monkeypatch
+):
+    recorded = {name: _recorded(body) for name, body in BODIES.items()}
+    source = const._model_source("tiny", recorded)
+    monkeypatch.setitem(MODELS, "tiny", ModelSource(BASE, source.files, source.optional))
+    _serve_all(aioclient_mock)
+
+    await async_fetch_model(hass, "tiny")
+
+    assert aioclient_mock.call_count == 2
+    assert _on_disk(root) == ["tiny", "tiny/graph.json", "tiny/weights.npz"]
+
+
 @pytest.mark.parametrize(
     "failure",
     [

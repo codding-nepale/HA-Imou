@@ -22,6 +22,7 @@ import numpy as np
 from .detect import Face
 from .engine import Engine
 from .wrapper import check_frame, color_order, setting
+from .wrapper import size as bundle_size
 
 # How far from 1 the length of a normalised vector may be. Rounding to single
 # precision leaves it within about a millionth.
@@ -33,7 +34,7 @@ class Embedder:
 
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
-        self._width, self._height = setting(engine, "size")
+        self._width, self._height = bundle_size(engine)
         self._reference = np.array(
             setting(engine, "reference_points"), dtype=np.float64
         )

@@ -455,17 +455,26 @@ _RECORDED: dict[str, dict[str, BundleFile]] = {
 
 _MODEL_RELEASES = "https://github.com/codding-nepale/HA-Imou/releases/download"
 
-MODELS: dict[str, ModelSource] = {
-    name: ModelSource(
+
+def _model_source(name: str, recorded: dict[str, BundleFile]) -> ModelSource:
+    """Where ``name`` is published, and what was recorded of each of its files.
+
+    Nothing here may raise over a file that is missing from the record: this
+    module is imported at startup, and the whole integration would go with it.
+    """
+    return ModelSource(
         f"{_MODEL_RELEASES}/model-{name}",
         {
             filename: recorded.get(filename, _UNRECORDED)
             for filename in ("graph.json", "weights.npz")
         },
         # What onnxruntime runs, where it can be imported.
-        {"model.onnx": recorded["model.onnx"]},
+        {"model.onnx": recorded.get("model.onnx", _UNRECORDED)},
     )
-    for name, recorded in _RECORDED.items()
+
+
+MODELS: dict[str, ModelSource] = {
+    name: _model_source(name, recorded) for name, recorded in _RECORDED.items()
 }
 
 # Longest one file may take. The identity model is tens of megabytes and the
