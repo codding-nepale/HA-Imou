@@ -19,8 +19,9 @@ from __future__ import annotations
 
 import numpy as np
 
-from .detect import Face, _check, _setting
+from .detect import Face
 from .engine import Engine
+from .wrapper import check_frame, color_order, setting
 
 # How far from 1 the length of a normalised vector may be. Rounding to single
 # precision leaves it within about a millionth.
@@ -32,25 +33,20 @@ class Embedder:
 
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
-        self._width, self._height = _setting(engine, "size")
+        self._width, self._height = setting(engine, "size")
         self._reference = np.array(
-            _setting(engine, "reference_points"), dtype=np.float64
+            setting(engine, "reference_points"), dtype=np.float64
         )
         if not _spread_out(self._reference):
             raise ValueError(
                 "the bundle's reference_points must be five finite (x, y), "
                 "not all one point"
             )
-        self._color_order = _setting(engine, "color_order")
-        if self._color_order not in ("bgr", "rgb"):
-            raise ValueError(
-                "the bundle's color_order must be 'bgr' or 'rgb', not "
-                f"{self._color_order!r}"
-            )
+        self._color_order = color_order(engine)
 
     def vector(self, frame: np.ndarray, face: Face) -> np.ndarray:
         """``face`` of ``frame`` as a ``float32`` vector of length 1."""
-        _check(frame)
+        check_frame(frame)
         crop = self._aligned(frame, face.landmarks)
         if self._color_order == "rgb":
             crop = crop[..., ::-1]

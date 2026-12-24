@@ -21,11 +21,11 @@ What may change with the model is read from the bundle's ``meta``:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
 
 import numpy as np
 
 from .engine import Engine
+from .wrapper import check_frame, color_order, resize, setting
 
 
 @dataclass(frozen=True, eq=False)
@@ -51,20 +51,15 @@ class Detector:
         self._width, self._height = size
         # Checked here: a session whose input shape is fixed would refuse any
         # other size, and the engine would give it up for numpy for good.
-        stated = tuple(_setting(engine, "size"))
+        stated = tuple(setting(engine, "size"))
         if tuple(size) != stated:
             raise ValueError(
                 f"input size {tuple(size)}, where the bundle's meta says "
                 f"{stated}"
             )
-        self._color_order = _setting(engine, "color_order")
-        if self._color_order not in ("bgr", "rgb"):
-            raise ValueError(
-                "the bundle's color_order must be 'bgr' or 'rgb', not "
-                f"{self._color_order!r}"
-            )
-        self._strides = tuple(_setting(engine, "strides"))
-        self._nms_threshold = float(_setting(engine, "nms_threshold"))
+        self._color_order = color_order(engine)
+        self._strides = tuple(setting(engine, "strides"))
+        self._nms_threshold = float(setting(engine, "nms_threshold"))
         if any(side % stride for side in size for stride in self._strides):
             raise ValueError(
                 f"input size {tuple(size)} is not a multiple of every stride "
@@ -94,9 +89,9 @@ class Detector:
         ``score_threshold`` when none is given. Faces of one size come the
         surest first.
         """
-        _check(frame)
+        check_frame(frame)
         if threshold is None:
-            threshold = float(_setting(self._engine, "score_threshold"))
+            threshold = float(setting(self._engine, "score_threshold"))
         blob, scale, offset = self._letterbox(frame)
         outputs = self._engine.run({self._engine.inputs[0]: blob})
 
@@ -170,7 +165,7 @@ class Detector:
         left = (self._width - new_width) // 2
         top = (self._height - new_height) // 2
         blob = np.zeros((1, 3, self._height, self._width), dtype=np.float32)
-        blob[0, :, top : top + new_height, left : left + new_width] = _resize(
+        blob[0, :, top : top + new_height, left : left + new_width] = resize(
             frame, new_width, new_height
         ).transpose(2, 0, 1)
         # Per axis, since rounding to whole pixels bends the fit a little.
@@ -192,39 +187,6 @@ class Detector:
                 )
             parts.append(outputs[name].reshape(cells, width))
         return np.concatenate(parts)
-
-
-def _setting(engine: Engine, key: str) -> Any:
-    try:
-        return engine.meta[key]
-    except KeyError:
-        raise ValueError(f"the bundle's meta has no {key!r}") from None
-
-
-def _check(frame: np.ndarray) -> None:
-    shape = getattr(frame, "shape", None)
-    if shape is None or len(shape) != 3 or shape[2] != 3 or 0 in shape:
-        raise ValueError(f"frame shape must be (height, width, 3), not {shape}")
-    if frame.dtype != np.uint8:
-        raise ValueError(f"frame dtype must be uint8, not {frame.dtype}")
-
-
-def _resize(frame: np.ndarray, width: int, height: int) -> np.ndarray:
-    """``frame`` at another size, by bilinear interpolation, in ``float32``."""
-
-    def along(image: np.ndarray, axis: int, length: int) -> np.ndarray:
-        old = image.shape[axis]
-        # Where each new pixel's centre falls among the old pixels' centres.
-        at = (np.arange(length, dtype=np.float32) + 0.5) * (old / length) - 0.5
-        at = np.clip(at, 0, old - 1)
-        low = at.astype(int)
-        high = np.minimum(low + 1, old - 1)
-        share = (at - low).astype(np.float32)
-        share = share.reshape([-1 if i == axis else 1 for i in range(3)])
-        first = image.take(low, axis).astype(np.float32)
-        return first + (image.take(high, axis) - first) * share
-
-    return along(along(frame, 0, height), 1, width)
 
 
 def _suppress(
