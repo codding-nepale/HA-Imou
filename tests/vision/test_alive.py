@@ -236,6 +236,13 @@ def test_an_answer_that_is_no_verdict_is_refused_naming_the_model(name, outputs)
         Liveness(engines).score(FRAME, _face())
 
 
+def test_a_single_value_is_no_verdict_however_low():
+    # Its softmax is 1 whatever it says: every photograph would be alive.
+    engine = _Engine([-30.0], meta={**NEAR, "real_class": 0})
+    with pytest.raises(VisionError, match="'near'"):
+        Liveness({"near": engine}).score(FRAME, _face())
+
+
 @pytest.mark.parametrize("name", ["near", "wide"])
 @pytest.mark.parametrize("key", ["size", "crop_scale", "color_order", "real_class"])
 def test_a_bundle_lacking_a_setting_is_refused_at_once_by_name(name, key):
@@ -256,6 +263,19 @@ def test_a_bundle_lacking_a_setting_is_refused_at_once_by_name(name, key):
         ("real_class", -1),
         ("real_class", 1.0),
         ("real_class", True),
+        ("crop_scale", None),
+        ("crop_scale", [2.7]),
+        ("crop_scale", True),
+        ("crop_scale", "2.7"),
+        ("size", 80),
+        ("size", None),
+        ("size", "80"),
+        ("size", [80]),
+        ("size", [80, 80, 3]),
+        ("size", [0, 80]),
+        ("size", [80, -1]),
+        ("size", [80.0, 80]),
+        ("size", [80, True]),
     ],
 )
 def test_a_setting_that_means_nothing_is_refused_by_name(key, value):
@@ -296,11 +316,16 @@ def test_a_face_wholly_outside_the_frame_is_refused(box):
 
 @pytest.mark.parametrize(
     "box",
-    [(80, 40, 0, 30), (80, 40, 20, -30), (math.nan, 40, 20, 30)],
-    ids=["no width", "negative height", "NaN"],
+    [
+        (80, 40, 0, 30),
+        (80, 40, 20, -30),
+        (math.nan, 40, 20, 30),
+        (80, 40, math.inf, 30),
+    ],
+    ids=["no width", "negative height", "NaN", "endless width"],
 )
 def test_a_box_that_is_no_box_is_refused(box):
-    with pytest.raises(ValueError, match="face's box"):
+    with pytest.raises(ValueError, match="must have a size"):
         Liveness(_pair()).score(FRAME, _face(box))
 
 

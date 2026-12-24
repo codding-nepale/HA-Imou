@@ -20,6 +20,8 @@ which of the classes is a living face.
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from .detect import Face
@@ -60,9 +62,25 @@ class _Model:
         self._name = name
         self._engine = engine
         try:
-            self._width, self._height = setting(engine, "size")
-            self._scale = float(setting(engine, "crop_scale"))
-            if not (np.isfinite(self._scale) and self._scale > 0):
+            size = setting(engine, "size")
+            # Types are asked for exactly: True is an int to Python, and a
+            # string of digits would pass for a number after conversion.
+            if not (
+                type(size) in (list, tuple)
+                and len(size) == 2
+                and all(type(side) is int and side > 0 for side in size)
+            ):
+                raise ValueError(
+                    "the bundle's size must be two positive whole numbers, "
+                    f"not {size!r}"
+                )
+            self._width, self._height = size
+            self._scale = setting(engine, "crop_scale")
+            # A NaN holds for no comparison, so it is refused here too.
+            if not (
+                type(self._scale) in (int, float)
+                and 0 < self._scale < math.inf
+            ):
                 raise ValueError(
                     "the bundle's crop_scale must be a positive number, not "
                     f"{self._scale!r}"
@@ -92,6 +110,9 @@ class _Model:
                 len(outputs) != 1
                 or outputs[0].ndim != 2
                 or len(outputs[0]) != 1
+                # The softmax of a single value is 1 whatever the value:
+                # such a model would call every photograph alive.
+                or outputs[0].shape[1] < 2
                 or outputs[0].shape[1] <= self._real
             ):
                 raise ValueError(
