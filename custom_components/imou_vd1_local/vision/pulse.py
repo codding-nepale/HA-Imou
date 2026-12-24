@@ -76,7 +76,11 @@ nothing, then whatever is in front of the camera ends exactly where the
 detector drew its line -- a print cut square and waved, a panel whose bezel
 falls on that edge -- and the run is refused. So is a living head that
 overfills its own box, which produces the same picture and used to come back
-as 0.05, a number that reads as a face with no pulse in it.
+as 0.05, a number that reads as a face with no pulse in it. And where the
+corners themselves cannot be read -- pinned at an end of the scale by a
+corridor lit hard from one end -- that is said rather than passed over: a
+guard that quietly stops guarding hands back a number that looks measured,
+which is how a square sheet held in that backlight scored 0.98.
 
 What none of this can catch is a face cut to the shape of a head and waved
 on its own: it fills the box as a head does, leaves the corners to the
@@ -330,7 +334,9 @@ def pulse(
             "cannot tell a pulse from the grain",
         )
 
-    skin, corner, around, witness, steady = _patches(frames, faces)
+    skin, corner, around, witness, steady, corners_read = _patches(
+        frames, faces
+    )
     # The face is set against what lies outside its box, and some faces leave
     # nothing outside: one that fills the frame, one pressed against the edge
     # of it, one whose box is most of the picture. Reaching back inside the
@@ -414,7 +420,20 @@ def pulse(
     # all -- a flicker too fast to see, a swell too slow, plain grain -- the
     # answer is already nothing found, and the corners of the box would then
     # be a nothing set against a nothing.
-    if face > 0 and len(corner):
+    if face > 0 and ahead >= _SAME_OBJECT:
+        # And only where the corners can be read at all. Pinned at an end of
+        # the scale -- a corridor lit hard from one end, a sheet held in that
+        # backlight -- they answer nothing, and a guard that quietly stops
+        # guarding hands back a number that looks measured. It says so
+        # instead, in the same words and against the same bar as the face
+        # and its surroundings are held to.
+        if corners_read < _LEAST_STABLE:
+            return Signal(
+                None,
+                f"{corners_read:.0%} of the corners of the face's box stayed "
+                "off the ends of the scale: too little to tell a face from "
+                "a thing that ends where the box does",
+            )
         edged, _ = _project(corner / corner.mean(axis=0), clock, weight)
         at_the_edge = _periodogram(edged, clock, rates)[inside].mean()
         both = power + at_the_edge
@@ -425,7 +444,7 @@ def pulse(
         # nothing. The outside's own silence is the second half: where it
         # hears what the face hears there is no question to answer, and the
         # comparison above answers it.
-        if over_the_edge < _SAME_OBJECT <= ahead:
+        if over_the_edge < _SAME_OBJECT:
             return Signal(
                 None,
                 "what moves on this face stops at the edge of its box, so "
@@ -439,7 +458,9 @@ def pulse(
 
 def _patches(
     frames: Sequence[np.ndarray], faces: Sequence[Face]
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, float, float]:
+) -> tuple[
+    np.ndarray, np.ndarray, np.ndarray, float, float, float
+]:
     """A sample per frame from the face's middle, from the corners of its
     box and from outside the box, how much of a witness that outside is, and
     how much of either patch could be read.
@@ -488,7 +509,12 @@ def _patches(
     # used to do wrong.
     if outside.sum() < is_face.sum():
         return (
-            np.zeros((0, 3)), np.zeros((0, 3)), np.zeros((0, 3)), 0.0, 0.0
+            np.zeros((0, 3)),
+            np.zeros((0, 3)),
+            np.zeros((0, 3)),
+            0.0,
+            0.0,
+            0.0,
         )
     # Pixels off both ends of the scale in every frame of the run, and only
     # those: the set itself must not move while the light does.
@@ -499,11 +525,13 @@ def _patches(
     held, beside = stable & is_face, stable & outside
     edges = stable & corners
     steady = min(held.sum() / is_face.sum(), beside.sum() / outside.sum())
+    corners_read = edges.sum() / corners.sum() if corners.any() else 0.0
     if not (held.any() and beside.any()):
         return (
             np.zeros((len(frames), 3)),
             np.zeros((0, 3)),
             np.zeros((len(frames), 3)),
+            0.0,
             0.0,
             0.0,
         )
@@ -531,7 +559,14 @@ def _patches(
         if before is not None:
             grain.append(_colourful(now - before))
         before = now
-    return skin, corner, around, _witness(sides, grain), float(steady)
+    return (
+        skin,
+        corner,
+        around,
+        _witness(sides, grain),
+        float(steady),
+        float(corners_read),
+    )
 
 
 def _oval(in_box: np.ndarray) -> np.ndarray:

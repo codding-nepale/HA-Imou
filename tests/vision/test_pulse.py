@@ -397,6 +397,84 @@ def test_a_thing_that_ends_at_the_edge_of_the_box_is_refused(
     assert signal.score is None and "edge of its box" in signal.why
 
 
+def _burn_corners(
+    frames: list[np.ndarray],
+    level: int,
+    share: float = 1.0,
+    seed: int = 4,
+) -> list[np.ndarray]:
+    """``frames`` with the corners of the box pinned at an end of the scale.
+
+    A corridor lit hard from one end and a sheet held up in that backlight:
+    the corners go to white, or to black, and stop answering anything.
+    """
+    down, across = np.indices((SIZE, SIZE))
+    middle_row = BOX[1] + BOX[3] / 2 - 0.5
+    middle_col = BOX[0] + BOX[2] / 2 - 0.5
+    oval = (
+        ((down - middle_row) / (BOX[3] / 2)) ** 2
+        + ((across - middle_col) / (BOX[2] / 2)) ** 2
+    ) <= 1.0
+    in_box = (
+        (down >= BOX[1]) & (down < BOX[1] + BOX[3])
+        & (across >= BOX[0]) & (across < BOX[0] + BOX[2])
+    )
+    corners = in_box & ~oval
+    if share < 1.0:
+        corners = corners & (
+            np.random.default_rng(seed).random(corners.shape) < share
+        )
+    burnt = []
+    for frame in frames:
+        lit = frame.copy()
+        lit[corners] = level
+        burnt.append(lit)
+    return burnt
+
+
+@pytest.mark.parametrize("level", [0, 255])
+@pytest.mark.parametrize(
+    "rate, swing",
+    [(1.2, BEAT), (2.5, BEAT), (29.0, BEAT * 6)],
+    ids=["a heart's rate", "a faster one", "a panel's refresh"],
+)
+def test_a_thing_whose_corners_cannot_be_read_is_refused_not_believed(
+    level, rate, swing
+):
+    # The corners are what tells a face from a thing that ends where the box
+    # does, and pinned at an end of the scale they tell nothing: the light
+    # may change and they will not move. The guard used simply to stop
+    # existing there -- no corner pixel left, no check, and the square
+    # object behind the backlight came back with 0.98, a number that looks
+    # exactly like a measured one. It is refused in the same words and
+    # against the same bar as the face and its surroundings are held to.
+    #
+    # Swept over both ends of the scale and over the rate, since the fault
+    # had nothing to do with either.
+    blinded = _burn_corners(
+        _object(STEADY, "box", rate=rate, swing=swing), level
+    )
+
+    signal = pulse(blinded, FACES, STEADY, DAYLIGHT)
+
+    assert signal.score is None and "corners of the face's box" in signal.why
+
+
+@pytest.mark.parametrize("level", [0, 255])
+@pytest.mark.parametrize("share", [0.2, 0.4, 0.6])
+def test_a_doorstep_with_some_of_its_corners_burnt_is_still_read(
+    level, share
+):
+    # What it costs an honest visitor, measured: with up to three fifths of
+    # the corners gone to white or to black there are enough left to answer
+    # with, and the face reads 0.98 as it did. Only when all four corners
+    # are unreadable does the run refuse, which is a blown scene and not a
+    # doorstep.
+    living = _burn_corners(_run(STEADY, beat=BEAT), level, share=share)
+
+    assert pulse(living, FACES, STEADY, DAYLIGHT).score > LIVING_BAR
+
+
 @pytest.mark.parametrize("seed", range(2))
 def test_a_face_cut_out_round_the_head_is_a_limit_and_is_said_to_be_one(
     seed
