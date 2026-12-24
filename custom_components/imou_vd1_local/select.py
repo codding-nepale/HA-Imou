@@ -18,6 +18,17 @@ from .entity import VD1Entity
 _LOGGER = logging.getLogger(__name__)
 OPTIONS = "options"
 
+# Where a select's chosen value really lives. The library writes it under
+# `current_option` and never under `state`: the two places it sets it are
+# both that key, one for a device answering with a raw value and one for a
+# device answering with a name. Reading `state`, as the switches and the
+# sensors rightly do, found nothing here for as long as this entity has
+# existed -- wide dynamic range sat at "unknown" on a peephole that was
+# awake and answering, with nothing in the log to say why. `state` is still
+# read after it, because a shape this code does not own may yet use it, and
+# a second silent gap would be no improvement on the first.
+CURRENT_OPTION = "current_option"
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -63,8 +74,10 @@ class VD1Select(VD1Entity, SelectEntity):
         if device is None:
             return None
         entry = device.selects.get(self._key) or {}
-        state = entry.get(STATE)
-        return None if state is None else str(state)
+        chosen = entry.get(CURRENT_OPTION)
+        if chosen is None:
+            chosen = entry.get(STATE)
+        return None if chosen is None else str(chosen)
 
     async def async_select_option(self, option: str) -> None:
         device = self.coordinator.data
