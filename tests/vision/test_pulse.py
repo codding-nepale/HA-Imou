@@ -318,19 +318,147 @@ def test_a_whole_head_alive_across_its_own_box_is_found(fills, seed):
     assert pulse(living, FACES, STEADY, DAYLIGHT).score > LIVING_BAR
 
 
-def test_a_head_larger_than_the_box_drawn_round_it_is_not_claimed_to_be_dead():
+@pytest.mark.parametrize("fills", [1.1, 1.2])
+def test_a_head_larger_than_the_box_drawn_round_it_refuses(fills):
     # The other side of that: a head spilling past its own box leaves the
     # reference standing on skin, and skin has the same blood in it. The
-    # measure cannot separate them and must not pretend to -- what it may
-    # not do is call such a visitor a photograph. It scores 0.05 here, which
-    # is the honest answer to "how much more does the face do than what
-    # surrounds it" when the two are the same thing, and the verdict is left
-    # to read that as thin evidence rather than as evidence against.
-    spilling = _head(STEADY, 1.2)
+    # measure cannot separate them and must not pretend to. It used to
+    # answer 0.05 -- a number that reads as a face with no pulse in it --
+    # and it refuses now, because the thing that tells this from a cut-out
+    # of a face is nothing the camera can see: in both of them what moves
+    # goes right to the edge of the box and no further.
+    spilling = _head(STEADY, fills)
 
     signal = pulse(spilling, FACES, STEADY, DAYLIGHT)
 
-    assert signal.score is None or signal.score < UNEVEN_BAR
+    assert signal.score is None and "edge of its box" in signal.why
+
+
+def _object(
+    times: np.ndarray,
+    shape: str,
+    rate: float = 1.2,
+    swing: np.ndarray = BEAT,
+    seed: int = 0,
+    noise: float = 1.5,
+) -> list[np.ndarray]:
+    """A thing the size of the box, swinging in colour, on a still wall.
+
+    ``shape`` is ``"box"`` for something with corners of its own -- a print
+    cut square, a panel whose bezel falls on the box's edge -- and ``"head"``
+    for something cut round a head, which is the shape nothing here can tell
+    from a head.
+    """
+    rng = np.random.default_rng(seed)
+    down, across = np.indices((SIZE, SIZE))
+    if shape == "box":
+        thing = (
+            (down >= BOX[1]) & (down < BOX[1] + BOX[3])
+            & (across >= BOX[0]) & (across < BOX[0] + BOX[2])
+        )
+    else:
+        middle_row = BOX[1] + BOX[3] / 2 - 0.5
+        middle_col = BOX[0] + BOX[2] / 2 - 0.5
+        thing = (
+            ((down - middle_row) / (BOX[3] / 2)) ** 2
+            + ((across - middle_col) / (BOX[2] / 2)) ** 2
+        ) <= 1.0
+    frames = []
+    for at in times:
+        frame = DOORWAY * SURROUND
+        frame[thing] = SKIN + swing * np.cos(2 * np.pi * rate * at)
+        frames.append(
+            np.clip(frame + rng.normal(0, noise, frame.shape), 0, 255).astype(
+                np.uint8
+            )
+        )
+    return frames
+
+
+@pytest.mark.parametrize(
+    "rate, swing",
+    [(1.2, BEAT), (2.5, BEAT), (1.2, BEAT * 6), (29.0, BEAT * 6)],
+    ids=["a heart's rate", "a faster one", "louder", "a panel's refresh"],
+)
+@pytest.mark.parametrize("seed", range(2))
+def test_a_thing_that_ends_at_the_edge_of_the_box_is_refused(
+    rate, swing, seed
+):
+    # A print cut square and waved, or a panel whose bezel falls exactly on
+    # the box's edge: the wall behind it never moves, so nothing outside the
+    # box can speak for it, and inside the box it goes all the way to the
+    # corners. A head does not: the corners of a box drawn round a head are
+    # the doorway showing past it, which is why an ordinary face stands 0.93
+    # ahead of its own corners and these stand at 0.00 or below.
+    thing = _object(STEADY, "box", rate=rate, swing=swing, seed=seed)
+
+    signal = pulse(thing, FACES, STEADY, DAYLIGHT)
+
+    assert signal.score is None and "edge of its box" in signal.why
+
+
+@pytest.mark.parametrize("seed", range(2))
+def test_a_face_cut_out_round_the_head_is_a_limit_and_is_said_to_be_one(
+    seed
+):
+    # The same thing cut to the shape of a head instead of a rectangle, and
+    # this one gets through: it fills the box exactly as a head does, leaves
+    # the corners to the doorway exactly as a head does, and swings in
+    # colour at a heart's rate. Every number it produces is a living face's
+    # number -- 0.98, against 0.98 -- and nothing read from colour can part
+    # them, because there is nothing to part.
+    #
+    # The assertion is written the way it is on purpose. It records what the
+    # measure does rather than what anyone would like it to do, and if some
+    # later change separates the two this test will fail and make whoever
+    # made it say so out loud. Micro-motion and parallax are what the design
+    # has for this; the pulse does not.
+    cut_to_shape = _object(STEADY, "head", seed=seed)
+
+    assert pulse(cut_to_shape, FACES, STEADY, DAYLIGHT).score > LIVING_BAR
+
+
+@pytest.mark.parametrize("sway", [0.0, 0.2])
+def test_a_head_in_a_hood_is_still_read(sway):
+    # Hair filling the corners of the box, still or swaying by a fifth of a
+    # pixel at the very rate of the heart in front of it. Hair has no blood
+    # in it, so the corners stay quiet and the face is read: 0.98 either
+    # way. A whole pixel of sway at that rate does tip it into a refusal,
+    # which is the cost of this guard and is stated rather than hidden.
+    hair = np.random.default_rng(5).uniform(0.6, 1.4, (SIZE + 4, SIZE + 4, 3))
+    sheet = hair * HAIR
+    rng = np.random.default_rng(0)
+    down, across = np.indices((SIZE, SIZE))
+    middle_row = BOX[1] + BOX[3] / 2 - 0.5
+    middle_col = BOX[0] + BOX[2] / 2 - 0.5
+    skin = (
+        ((down - middle_row) / (0.9 * BOX[3] / 2)) ** 2
+        + ((across - middle_col) / (0.9 * BOX[2] / 2)) ** 2
+    ) <= 1.0
+    in_box = (
+        (down >= BOX[1]) & (down < BOX[1] + BOX[3])
+        & (across >= BOX[0]) & (across < BOX[0] + BOX[2])
+    )
+    hooded = []
+    for at in STEADY:
+        slid = sway * np.cos(2 * np.pi * 1.2 * at)
+        whole = int(np.floor(slid))
+        part = slid - whole
+        left = 2 + whole
+        moved = (
+            (1 - part) * sheet[:, left : left + SIZE]
+            + part * sheet[:, left + 1 : left + 1 + SIZE]
+        )[2 : 2 + SIZE]
+        frame = DOORWAY * SURROUND
+        frame[in_box] = moved[in_box]
+        frame[skin] = SKIN + BEAT * np.cos(2 * np.pi * 1.2 * at)
+        hooded.append(
+            np.clip(frame + rng.normal(0, 1.5, frame.shape), 0, 255).astype(
+                np.uint8
+            )
+        )
+
+    assert pulse(hooded, FACES, STEADY, DAYLIGHT).score > LIVING_BAR
 
 
 def test_a_face_that_fills_the_frame_is_refused_not_read_from_its_own_cheek():

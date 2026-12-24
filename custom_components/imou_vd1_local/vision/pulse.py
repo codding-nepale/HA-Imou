@@ -68,12 +68,24 @@ than not at all. Noise alone has no rate and so favours no band: it scores
 around zero, and so does a face whose colour swings at a rate no heart beats
 at.
 
-What none of this can catch is a disturbance that reaches the face and not
-its surroundings: a face cut from a photograph and waved on its own, a panel
-framed so that the box's edge falls on its own bezel, a print slid against a
-wall with too little colour in it to show the slide. The first two are left
-to micro-motion and parallax, which the design put there for them; the third
-is why the surround is asked how much colour it has before it is believed.
+One thing more is asked of what is inside the box, now that the reference no
+longer comes from there. The corners of a box drawn round a head are the
+doorway showing past it: they carry no blood and nothing else either. When
+they carry what the middle carries while the band outside the box carries
+nothing, then whatever is in front of the camera ends exactly where the
+detector drew its line -- a print cut square and waved, a panel whose bezel
+falls on that edge -- and the run is refused. So is a living head that
+overfills its own box, which produces the same picture and used to come back
+as 0.05, a number that reads as a face with no pulse in it.
+
+What none of this can catch is a face cut to the shape of a head and waved
+on its own: it fills the box as a head does, leaves the corners to the
+doorway as a head does, and swings in colour at a heart's rate. Its numbers
+are a living face's numbers and nothing read from colour will part them --
+micro-motion and parallax are what the design has for it. Nor can a print
+slid against a wall with too little colour in it to show the slide be
+caught, which is why the surround is asked how much colour it has before it
+is believed at all.
 
 The rates are read where the frames really fall, by Lomb and Scargle's
 least-squares periodogram, and not off an even time base laid under them.
@@ -204,6 +216,21 @@ _DEAD = 5
 # being a corner of it.
 _LEAST_STABLE = 0.5
 
+# How far the face must stand ahead of the corners of its own box before
+# what is in front of the camera counts as a face rather than an object that
+# ends where the box does -- and, the same number read the other way, how
+# far it must stand ahead of the band outside the box before the question
+# arises at all.
+#
+# Measured as the two are set against each other: an ordinary living face
+# stands 0.93 ahead of its corners, a head in a hood 0.93 still and 0.81
+# swaying a fifth of a pixel, every head from four tenths of its box to all
+# of it 0.94 or better -- while a rectangle of a face flickering to the
+# box's edge stands at -0.02, a panel whose bezel falls on that edge at
+# 0.00, and a living head overfilling its own box at 0.12. Half sits between
+# the two groups with room on both sides.
+_SAME_OBJECT = 0.5
+
 
 def pulse(
     frames: Sequence[np.ndarray],
@@ -303,7 +330,7 @@ def pulse(
             "cannot tell a pulse from the grain",
         )
 
-    skin, around, witness, steady = _patches(frames, faces)
+    skin, corner, around, witness, steady = _patches(frames, faces)
     # The face is set against what lies outside its box, and some faces leave
     # nothing outside: one that fills the frame, one pressed against the edge
     # of it, one whose box is most of the picture. Reaching back inside the
@@ -373,6 +400,37 @@ def pulse(
     rim_power = beside[inside].mean()
     together = power + rim_power
     ahead = (power - rim_power) / together if together > 0 else 0.0
+
+    # The corners of the box, which on a face are the doorway showing past a
+    # head and on an object are the object. When they carry what the middle
+    # carries and the band outside the box carries nothing, what is in front
+    # of the camera ends exactly where the detector drew its line, which a
+    # head does not do: a rectangle of a face flickering to the box's edge, a
+    # panel whose bezel falls on it, or -- just as honestly -- a living head
+    # that overfills its own box, which cannot be told from either. There is
+    # no reading to be had there, and a low score would be read as a face
+    # with no pulse in it.
+    # Only where the face claims something. Where it leans into no band at
+    # all -- a flicker too fast to see, a swell too slow, plain grain -- the
+    # answer is already nothing found, and the corners of the box would then
+    # be a nothing set against a nothing.
+    if face > 0 and len(corner):
+        edged, _ = _project(corner / corner.mean(axis=0), clock, weight)
+        at_the_edge = _periodogram(edged, clock, rates)[inside].mean()
+        both = power + at_the_edge
+        over_the_edge = (power - at_the_edge) / both if both > 0 else 0.0
+        # Set against each other the same way everything else here is, so
+        # that a face carrying nothing at all -- a flicker too fast to see, a
+        # swell too slow, plain grain -- does not divide a nothing by a
+        # nothing. The outside's own silence is the second half: where it
+        # hears what the face hears there is no question to answer, and the
+        # comparison above answers it.
+        if over_the_edge < _SAME_OBJECT <= ahead:
+            return Signal(
+                None,
+                "what moves on this face stops at the edge of its box, so "
+                "it is an object's edge or a head larger than the box",
+            )
     return Signal(
         max(0.0, min(face - rim, ahead)),
         f"read from {len(frames)} frames over {span:.1f} s",
@@ -381,9 +439,10 @@ def pulse(
 
 def _patches(
     frames: Sequence[np.ndarray], faces: Sequence[Face]
-) -> tuple[np.ndarray, np.ndarray, float, float]:
-    """A sample per frame from the face's middle and from its rim, how much
-    of a witness that rim is, and how much of either patch could be read.
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, float, float]:
+    """A sample per frame from the face's middle, from the corners of its
+    box and from outside the box, how much of a witness that outside is, and
+    how much of either patch could be read.
 
     Whole patches averaged into three numbers each, because the colour a beat
     moves is smaller than the noise of a single pixel. The rim is the rest of
@@ -419,14 +478,18 @@ def _patches(
     rows = min(wide[1] - wide[0] for wide, _, _ in places)
     cols = min(wide[3] - wide[2] for wide, _, _ in places)
     is_face = _rect(places, 2, rows, cols)
-    outside = ~_rect(places, 1, rows, cols)
+    in_box = _rect(places, 1, rows, cols)
+    outside = ~in_box
+    corners = in_box & ~_oval(in_box)
     # The reference must be at least as big as the face it answers for.
     # Where there is not that much outside the box -- a face that fills the
     # frame, or one pressed against the edge of it -- there is no reading to
     # be had, and reaching back inside the box for one is what this measure
     # used to do wrong.
     if outside.sum() < is_face.sum():
-        return np.zeros((0, 3)), np.zeros((0, 3)), 0.0, 0.0
+        return (
+            np.zeros((0, 3)), np.zeros((0, 3)), np.zeros((0, 3)), 0.0, 0.0
+        )
     # Pixels off both ends of the scale in every frame of the run, and only
     # those: the set itself must not move while the light does.
     stable = np.ones((rows, cols), dtype=bool)
@@ -434,11 +497,20 @@ def _patches(
         crop = frame[wide[0] : wide[0] + rows, wide[2] : wide[2] + cols]
         stable &= ((crop > _DEAD) & (crop < 255 - _DEAD)).all(axis=2)
     held, beside = stable & is_face, stable & outside
+    edges = stable & corners
     steady = min(held.sum() / is_face.sum(), beside.sum() / outside.sum())
     if not (held.any() and beside.any()):
-        return np.zeros((len(frames), 3)), np.zeros((len(frames), 3)), 0.0, 0.0
+        return (
+            np.zeros((len(frames), 3)),
+            np.zeros((0, 3)),
+            np.zeros((len(frames), 3)),
+            0.0,
+            0.0,
+        )
 
     skin = np.empty((len(frames), 3), dtype=np.float64)
+    corner = np.empty((len(frames), 3), dtype=np.float64) if edges.any() \
+        else np.zeros((0, 3))
     around = np.empty((len(frames), 3), dtype=np.float64)
     sides = np.empty((len(frames), 4), dtype=np.float64)
     grain: list[float] = []
@@ -446,6 +518,8 @@ def _patches(
     for at, (frame, (wide, _, _)) in enumerate(zip(frames, places)):
         crop = frame[wide[0] : wide[0] + rows, wide[2] : wide[2] + cols]
         skin[at] = crop[held].mean(axis=0)
+        if len(corner):
+            corner[at] = crop[edges].mean(axis=0)
         around[at] = crop[beside].mean(axis=0)
         sides[at] = _sides(crop, beside, is_face, around[at])
         # Each frame set against its own level before anything is compared,
@@ -457,7 +531,27 @@ def _patches(
         if before is not None:
             grain.append(_colourful(now - before))
         before = now
-    return skin, around, _witness(sides, grain), float(steady)
+    return skin, corner, around, _witness(sides, grain), float(steady)
+
+
+def _oval(in_box: np.ndarray) -> np.ndarray:
+    """The oval drawn inside a box, which is about where a head sits in one.
+
+    What the box holds and the oval does not is its corners: on a head those
+    are the doorway showing past it, and on anything with corners of its own
+    they are that thing.
+    """
+    rows = np.flatnonzero(in_box.any(axis=1))
+    cols = np.flatnonzero(in_box.any(axis=0))
+    down, across = np.indices(in_box.shape)
+    middle_row = (rows[0] + rows[-1]) / 2
+    middle_col = (cols[0] + cols[-1]) / 2
+    half_row = (rows[-1] - rows[0] + 1) / 2
+    half_col = (cols[-1] - cols[0] + 1) / 2
+    return (
+        ((down - middle_row) / half_row) ** 2
+        + ((across - middle_col) / half_col) ** 2
+    ) <= 1.0
 
 
 def _rect(
