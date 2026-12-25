@@ -1,0 +1,262 @@
+"""What crosses the socket between Home Assistant and the face worker.
+
+A message is four bytes giving the header's length, big end first, the
+header as JSON, then the bytes of each array the header describes, in order.
+Nothing else is ever read off the wire: the worker is the less trusted of the
+two sides, and nothing it sends is turned into anything but numbers, text and
+arrays of numbers.
+
+A header is believed only as far as it agrees with itself and with what
+arrives. A message that does not is refused whole, with ``ProtocolError``,
+and nothing is padded to make it fit.
+
+Both sides import this, so it imports neither, and nothing of Home
+Assistant. It does import numpy: the worker must be confined first.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import json
+import math
+import struct
+import sys
+from collections.abc import Sequence
+from typing import Any
+
+import numpy as np
+
+# How long the rest of a message may take once its first byte is in. It is
+# bytes over a local socket, with no engine work inside it.
+FRAME_TIMEOUT = 10.0
+
+# Ceilings on what a header may ask a reader to hold, far above a few
+# seconds of frames at a working width.
+MAX_HEADER = 1 << 20
+MAX_PAYLOAD = 1 << 28
+
+_DTYPES = frozenset({"|u1", "<u2", "<f4", "<f8"})
+_ARRAYS = "_arrays"
+_LENGTH = struct.Struct(">I")
+_NAMES = ("live", "spoof", "undetermined")
+
+
+class ProtocolError(Exception):
+    """A message that cannot be trusted, or one that never arrived."""
+
+
+def pack(header: dict, frames: Sequence[np.ndarray]) -> bytes:
+    """One message. Refuses here whatever ``unpack`` would refuse there."""
+    if _ARRAYS in header:
+        raise ProtocolError(f"{_ARRAYS} is the protocol's own key")
+    specs = [
+        {"dtype": one.dtype.str, "shape": list(one.shape), "nbytes": one.nbytes}
+        for one in frames
+    ]
+    _check_specs(specs)
+    try:
+        encoded = json.dumps(
+            {**header, _ARRAYS: specs}, allow_nan=False, default=_plain
+        ).encode()
+    except (TypeError, ValueError) as error:
+        raise ProtocolError(f"the header cannot be written: {error}") from error
+    if len(encoded) > MAX_HEADER:
+        raise ProtocolError(f"a header of more than {MAX_HEADER} bytes")
+    return b"".join(
+        [_LENGTH.pack(len(encoded)), encoded, *(one.tobytes() for one in frames)]
+    )
+
+
+async def unpack(
+    reader: asyncio.StreamReader, *, timeout: float = FRAME_TIMEOUT
+) -> tuple[dict, list[np.ndarray]]:
+    """The next message of ``reader``. The arrays are read-only.
+
+    Waiting for a message to begin has no limit here, since an idle
+    connection is not a fault: whoever expects an answer bounds that wait.
+    Once it has begun, all of it must arrive within ``timeout`` seconds.
+    """
+    try:
+        first = await reader.readexactly(1)
+        async with asyncio.timeout(timeout):
+            return await _rest(reader, first)
+    except TimeoutError as error:
+        raise ProtocolError(f"a message stalled for {timeout} s") from error
+    except asyncio.IncompleteReadError as error:
+        raise ProtocolError("the stream ended inside a message") from error
+    except OSError as error:
+        raise ProtocolError(f"the connection failed: {error}") from error
+
+
+async def _rest(
+    reader: asyncio.StreamReader, first: bytes
+) -> tuple[dict, list[np.ndarray]]:
+    (length,) = _LENGTH.unpack(first + await reader.readexactly(_LENGTH.size - 1))
+    if length > MAX_HEADER:
+        raise ProtocolError(f"a header of more than {MAX_HEADER} bytes")
+    encoded = await reader.readexactly(length)
+    try:
+        header = json.loads(
+            encoded.decode(), parse_constant=_finite, parse_float=_finite
+        )
+    except (ValueError, RecursionError) as error:
+        raise ProtocolError(f"the header is not JSON: {error}") from error
+    if not isinstance(header, dict):
+        raise ProtocolError("the header is not a table")
+    specs = header.pop(_ARRAYS, None)
+    _check_specs(specs)
+    frames = []
+    for spec in specs:
+        body = await reader.readexactly(spec["nbytes"])
+        frames.append(
+            np.frombuffer(body, dtype=spec["dtype"]).reshape(spec["shape"])
+        )
+    return header, frames
+
+
+def _check_specs(specs: Any) -> None:
+    """Every array is checked before the first byte of any of them is read."""
+    if not isinstance(specs, list):
+        raise ProtocolError("the header does not list its arrays")
+    total = 0
+    for spec in specs:
+        if not isinstance(spec, dict):
+            raise ProtocolError(f"not the description of an array: {spec!r:.80}")
+        dtype, shape, nbytes = (
+            spec.get("dtype"),
+            spec.get("shape"),
+            spec.get("nbytes"),
+        )
+        if not isinstance(dtype, str) or dtype not in _DTYPES:
+            raise ProtocolError(f"an array of {dtype!r:.80} is not carried")
+        if not (
+            isinstance(shape, list)
+            and 1 <= len(shape) <= 4
+            and all(
+                type(side) is int and 0 < side <= MAX_PAYLOAD for side in shape
+            )
+        ):
+            raise ProtocolError(f"not the shape of an array: {shape!r:.80}")
+        size = math.prod(shape) * np.dtype(dtype).itemsize
+        if type(nbytes) is not int or nbytes != size:
+            raise ProtocolError(
+                f"shape {shape} of {dtype} is {size} bytes, not {nbytes!r:.80}"
+            )
+        total += size
+        if total > MAX_PAYLOAD:
+            raise ProtocolError(f"arrays of more than {MAX_PAYLOAD} bytes")
+
+
+def _plain(value: Any) -> Any:
+    """A numpy number as the Python one JSON knows."""
+    if isinstance(value, (np.bool_, np.integer, np.floating)):
+        return value.item()
+    raise TypeError(f"{type(value).__name__} does not cross the wire")
+
+
+def _finite(written: str) -> float:
+    """Refuses ``NaN``, ``Infinity``, and a figure too large to be a float."""
+    value = float(written)
+    if not math.isfinite(value):
+        raise ValueError(f"{written:.40} is not a finite number")
+    return value
+
+
+def request(light: str, bars: Any) -> dict:
+    """The header of a question, with the bars the worker is to judge by.
+
+    The worker cannot load them itself, so all of ``Thresholds`` goes, and
+    it builds one from ``header["bars"]``: a bar left out fails there.
+    """
+    return {"light": light, "bars": dataclasses.asdict(bars)}
+
+
+def verdict_to_header(verdict: Any) -> dict:
+    """A ``Verdict`` as header values, field by field."""
+    return {
+        field.name: getattr(verdict, field.name)
+        for field in dataclasses.fields(verdict)
+    }
+
+
+def verdict_from_header(data: Any, kind: type) -> Any:
+    """The ``Verdict`` that ``data`` describes, or ``ProtocolError``.
+
+    ``kind`` is the caller's ``Verdict`` class: the two sides import
+    ``vision`` under different names.
+    """
+    try:
+        verdict = kind(**data)
+    except TypeError as error:
+        raise ProtocolError(f"not a verdict: {error}") from error
+    signals, words = verdict.signals, verdict.words
+    if not (
+        verdict.name in _NAMES
+        and _number(verdict.score)
+        and 0 <= verdict.score <= 1
+        and isinstance(verdict.why, str)
+        and isinstance(signals, dict)
+        and all(one is None or _number(one) for one in signals.values())
+        and isinstance(words, dict)
+        and all(isinstance(one, str) for one in words.values())
+        and isinstance(verdict.conditions, dict)
+        and all(
+            one is None or isinstance(one, (str, bool)) or _number(one)
+            for one in verdict.conditions.values()
+        )
+        and type(verdict.frames) is int
+        and _number(verdict.seconds)
+    ):
+        raise ProtocolError(f"not a verdict: {data!r:.200}")
+    return verdict
+
+
+def _number(value: Any) -> bool:
+    # Compared, not converted: JSON carries integers no float can hold.
+    return type(value) in (int, float) and abs(value) <= sys.float_info.max
+
+
+class Connection:
+    """The asking end of one connection, carrying one request at a time.
+
+    Nothing on the wire says which question an answer belongs to; the order
+    does. So a second ``ask`` waits for the first, and after any exchange
+    that did not finish the connection is closed and never used again, lest a
+    late answer be taken for the next one.
+    """
+
+    def __init__(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        self._reader = reader
+        self._writer = writer
+        self._turn = asyncio.Lock()
+        self._spoiled = False
+
+    async def ask(
+        self,
+        header: dict,
+        frames: Sequence[np.ndarray] = (),
+        *,
+        timeout: float,
+    ) -> tuple[dict, list[np.ndarray]]:
+        """Sends a request and gives back its answer.
+
+        ``timeout`` bounds this exchange, not the wait for a turn.
+        """
+        message = pack(header, frames)
+        async with self._turn:
+            if self._spoiled:
+                raise ProtocolError("this connection is spoiled")
+            try:
+                async with asyncio.timeout(timeout):
+                    self._writer.write(message)
+                    await self._writer.drain()
+                    return await unpack(self._reader)
+            except BaseException as error:
+                self._spoiled = True
+                self._writer.close()
+                if isinstance(error, (TimeoutError, OSError)):
+                    raise ProtocolError(f"no answer: {error!r}") from error
+                raise

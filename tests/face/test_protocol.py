@@ -1,0 +1,337 @@
+"""The wire between Home Assistant and the face worker."""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+import dataclasses
+import json
+import socket
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from custom_components.imou_vd1_local.const import PROVISIONAL_FACE_BARS
+from custom_components.imou_vd1_local.face import protocol
+from custom_components.imou_vd1_local.vision.verdict import Thresholds, Verdict
+
+COMPONENT = Path(protocol.__file__).resolve().parents[1]
+
+
+def _reader(data: bytes, *, closed: bool = True) -> asyncio.StreamReader:
+    reader = asyncio.StreamReader()
+    reader.feed_data(data)
+    if closed:
+        reader.feed_eof()
+    return reader
+
+
+def _raw(header: object, body: bytes = b"") -> bytes:
+    """A message as a liar would write it, past every check ``pack`` makes."""
+    encoded = header if isinstance(header, bytes) else json.dumps(header).encode()
+    return struct.pack(">I", len(encoded)) + encoded + body
+
+
+def _spec(shape, nbytes, dtype="|u1") -> dict:
+    return {"_arrays": [{"dtype": dtype, "shape": shape, "nbytes": nbytes}]}
+
+
+def _verdict() -> Verdict:
+    return Verdict(
+        name="undetermined",
+        score=0.0,
+        why="the pulse could not be read",
+        signals={"pulse": None, "moire": 0.0, "single_frame": 0.91},
+        words={"pulse": "too close", "moire": "none", "single_frame": "0.91"},
+        conditions={
+            "light": "daylight",
+            "repeats": 0,
+            "measured": False,
+            "settled": None,
+            "rate": 9.0,
+        },
+        frames=27,
+        seconds=3.0,
+    )
+
+
+async def test_a_header_and_its_frames_survive_the_round_trip():
+    frames = [
+        np.arange(24, dtype=np.uint8).reshape(2, 4, 3),
+        np.arange(12, dtype=np.float32).reshape(3, 4).T,  # not contiguous
+    ]
+    header = {"light": "daylight", "none": None, "one": 1.0, "n": 1}
+
+    got, back = await protocol.unpack(_reader(protocol.pack(header, frames)))
+
+    assert got == header
+    assert [type(got[key]) for key in ("one", "n")] == [float, int]
+    assert [one.dtype for one in back] == [one.dtype for one in frames]
+    for sent, received in zip(frames, back, strict=True):
+        np.testing.assert_array_equal(sent, received)
+
+
+async def test_two_messages_in_one_stream_are_read_one_at_a_time():
+    one = np.full((2, 2), 1, np.uint8)
+    reader = _reader(
+        protocol.pack({"at": 1}, [one]) + protocol.pack({"at": 2}, [])
+    )
+
+    assert (await protocol.unpack(reader))[0] == {"at": 1}
+    assert await protocol.unpack(reader) == ({"at": 2}, [])
+
+
+@pytest.mark.parametrize("kept", [0, 2, 6, -1])
+async def test_a_truncated_frame_is_refused_rather_than_padded(kept):
+    message = protocol.pack({}, [np.ones((4, 4), np.uint8)])
+
+    with pytest.raises(protocol.ProtocolError):
+        await protocol.unpack(_reader(message[:kept]))
+
+
+@pytest.mark.parametrize("sent", [2, 4, 20, -1])
+async def test_a_header_promising_more_bytes_than_will_ever_come_times_out(sent):
+    message = protocol.pack({}, [np.ones((64, 64), np.uint8)])[:sent]
+
+    with pytest.raises(protocol.ProtocolError, match="stalled"):
+        await asyncio.wait_for(
+            protocol.unpack(_reader(message, closed=False), timeout=0.05), 2
+        )
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        _spec([4, 4], 15),
+        _spec([4, 4], 17),
+        _spec([4, 4], 16, "<f4"),
+        _spec([-4, -4], 16),
+        _spec([0, 10**30], 0),
+        _spec([True, 16], 16),
+        _spec([16.0], 16),
+        _spec([1] * 9 + [16], 16),
+        _spec([16], 16, "|O"),
+        _spec([16], 16, ["|u1"]),
+        _spec([10**12], 10**12),
+        {"_arrays": [{"dtype": "|u1", "shape": [16]}]},
+        {"_arrays": [None]},
+        {"_arrays": 16},
+        {},
+        [],
+        b"{",
+        b"\xff",
+        b'{"_arrays": [], "score": NaN}',
+        b"[" * 100_000,
+        b'{"_arrays": [], "rate": 1e999}',
+        _spec([10**4000, 10**4000], 16),
+        _spec(["x" * 100_000], 16),
+    ],
+)
+async def test_a_shape_that_does_not_match_the_byte_count_is_refused(header):
+    """And every other header that does not describe what follows it."""
+    with pytest.raises(protocol.ProtocolError) as refused:
+        await protocol.unpack(_reader(_raw(header, bytes(64))))
+
+    # What the other side wrote is not copied whole into a log line.
+    assert len(str(refused.value)) < 300
+
+
+async def test_a_length_past_the_ceiling_is_refused_before_it_is_read():
+    for message in (
+        struct.pack(">I", 0xFFFFFFFF),
+        _raw({"_arrays": [_spec([2**27], 2**27)["_arrays"][0]] * 3}),
+    ):
+        with pytest.raises(protocol.ProtocolError, match="more than"):
+            # Left open: a reader that trusted the figure would wait here.
+            await protocol.unpack(_reader(message, closed=False), timeout=30)
+
+
+@pytest.mark.parametrize(
+    ("header", "frames"),
+    [
+        ({"_arrays": []}, []),
+        ({"score": float("nan")}, []),
+        ({"what": object()}, []),
+        ({}, [np.array([object()])]),
+        ({}, [np.zeros((0, 3), np.uint8)]),
+    ],
+)
+def test_pack_refuses_what_unpack_would(header, frames):
+    with pytest.raises(protocol.ProtocolError):
+        protocol.pack(header, frames)
+
+
+async def test_every_bar_crosses_and_a_missing_one_is_loud():
+    bars = Thresholds(**PROVISIONAL_FACE_BARS, measured=True)
+
+    got, _ = await protocol.unpack(
+        _reader(protocol.pack(protocol.request("daylight", bars), []))
+    )
+
+    assert got["light"] == "daylight"
+    assert set(got["bars"]) == {f.name for f in dataclasses.fields(Thresholds)}
+    assert Thresholds(**got["bars"]) == bars
+    del got["bars"]["pulse_live"]
+    with pytest.raises(TypeError, match="pulse_live"):
+        Thresholds(**got["bars"])
+
+
+async def test_a_verdict_crosses_with_its_absent_readings():
+    verdict = _verdict()
+    # What numpy arithmetic leaves behind, which JSON will not take as it is.
+    sent = dataclasses.replace(
+        verdict,
+        conditions={**verdict.conditions, "settled": None, "repeats": np.int64(0)},
+        score=np.float32(0.0),
+    )
+    header = {"verdict": protocol.verdict_to_header(sent)}
+
+    got, _ = await protocol.unpack(_reader(protocol.pack(header, [])))
+    back = protocol.verdict_from_header(got["verdict"], Verdict)
+
+    assert back == verdict
+    assert back.signals["pulse"] is None
+    assert back.signals["moire"] == 0.0
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"name": "open"},
+        {"name": None},
+        {"score": 1.5},
+        {"score": None},
+        {"score": True},
+        {"why": 3},
+        {"signals": {"pulse": "high"}},
+        {"signals": None},
+        {"words": {"pulse": 1}},
+        {"conditions": []},
+        {"frames": 1.5},
+        {"seconds": "3"},
+        {"extra": 1},
+        {"score": 10**400},
+        {"seconds": 10**400},
+        {"signals": {"pulse": 10**400}},
+        {"conditions": {"rate": float("inf")}},
+        {"conditions": {"rate": [1]}},
+    ],
+)
+def test_a_verdict_that_is_not_one_is_refused(change):
+    data = {**protocol.verdict_to_header(_verdict()), **change}
+
+    with pytest.raises(protocol.ProtocolError):
+        protocol.verdict_from_header(data, Verdict)
+
+
+def test_a_verdict_short_of_a_field_is_refused():
+    data = protocol.verdict_to_header(_verdict())
+    del data["why"]
+
+    for short in (data, None):
+        with pytest.raises(protocol.ProtocolError):
+            protocol.verdict_from_header(short, Verdict)
+
+
+def test_nothing_in_this_module_calls_pickle_or_eval():
+    tree = ast.parse(Path(protocol.__file__).read_text(encoding="utf-8"))
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            names.add(node.id)
+        elif isinstance(node, ast.Attribute):
+            names.add(node.attr)
+        elif isinstance(node, ast.Import):
+            names.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            names.add((node.module or "").split(".")[0])
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.keyword):
+            names.add(node.arg)
+
+    assert not names & {
+        "pickle", "cPickle", "marshal", "shelve", "dill", "eval", "exec",
+        "__import__", "import_module", "load", "allow_pickle",
+    }
+
+
+def test_the_worker_can_import_it_without_home_assistant():
+    code = (
+        "import sys; sys.path.append(sys.argv[1]); "
+        "from face import protocol; "
+        "sys.exit('homeassistant' in sys.modules)"
+    )
+
+    subprocess.run(
+        [sys.executable, "-c", code, str(COMPONENT)], check=True, timeout=60
+    )
+
+
+async def _pair():
+    near, far = socket.socketpair()
+    return (
+        await asyncio.open_connection(sock=near),
+        await asyncio.open_connection(sock=far),
+    )
+
+
+async def test_a_second_request_on_one_connection_waits_for_the_first():
+    (reader, writer), (worker_reader, worker_writer) = await _pair()
+    connection = protocol.Connection(reader, writer)
+    first = asyncio.create_task(connection.ask({"at": 1}, timeout=5))
+    second = asyncio.create_task(connection.ask({"at": 2}, timeout=5))
+
+    assert (await protocol.unpack(worker_reader))[0] == {"at": 1}
+    # Nothing of the second is on the wire while the first is unanswered.
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(worker_reader.read(1), 0.05)
+    worker_writer.write(protocol.pack({"to": 1}, []))
+    assert (await protocol.unpack(worker_reader))[0] == {"at": 2}
+    worker_writer.write(protocol.pack({"to": 2}, []))
+
+    assert (await first)[0] == {"to": 1}
+    assert (await second)[0] == {"to": 2}
+    writer.close()
+    worker_writer.close()
+
+
+@pytest.mark.parametrize("how", ["silence", "cancel", "garbage", "gone"])
+async def test_a_failed_request_spoils_the_connection(how):
+    """A late answer must never be read as the answer to the next question."""
+    (reader, writer), (worker_reader, worker_writer) = await _pair()
+    connection = protocol.Connection(reader, writer)
+    first = asyncio.create_task(
+        connection.ask({"at": 1}, timeout=0.05 if how == "silence" else 5)
+    )
+    await protocol.unpack(worker_reader)
+    if how == "cancel":
+        first.cancel()
+    elif how == "garbage":
+        worker_writer.write(_raw([]))
+    elif how == "gone":
+        worker_writer.close()
+
+    expected = asyncio.CancelledError if how == "cancel" else protocol.ProtocolError
+    with pytest.raises(expected):
+        await first
+    assert writer.is_closing()
+    worker_writer.write(protocol.pack({"to": 1}, []))
+    with pytest.raises(protocol.ProtocolError, match="spoiled"):
+        await connection.ask({"at": 2}, timeout=5)
+    worker_writer.close()
+
+
+async def test_a_request_that_cannot_be_packed_leaves_the_connection_whole():
+    (reader, writer), (_, worker_writer) = await _pair()
+    connection = protocol.Connection(reader, writer)
+
+    with pytest.raises(protocol.ProtocolError):
+        await connection.ask({"_arrays": 1}, timeout=5)
+
+    assert not writer.is_closing()
+    writer.close()
+    worker_writer.close()
