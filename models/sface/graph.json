@@ -1,0 +1,1285 @@
+{
+ "format": 1,
+ "inputs": [
+  "data"
+ ],
+ "outputs": [
+  "fc1"
+ ],
+ "meta": {
+  "reference_points": [
+   [
+    38.2946,
+    51.6963
+   ],
+   [
+    73.5318,
+    51.5014
+   ],
+   [
+    56.0252,
+    71.7366
+   ],
+   [
+    41.5493,
+    92.3655
+   ],
+   [
+    70.7299,
+    92.2041
+   ]
+  ],
+  "size": [
+   112,
+   112
+  ],
+  "color_order": "rgb",
+  "opset": 13
+ },
+ "nodes": [
+  {
+   "op": "Sub",
+   "inputs": [
+    "data",
+    "scalar_op1"
+   ],
+   "outputs": [
+    "_minusscalar0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Mul",
+   "inputs": [
+    "_minusscalar0",
+    "scalar_op2"
+   ],
+   "outputs": [
+    "_mulscalar0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "_mulscalar0",
+    "conv_1_batchnorm/folded_weight",
+    "conv_1_batchnorm/folded_bias"
+   ],
+   "outputs": [
+    "conv_1_batchnorm"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "conv_1_batchnorm",
+    "conv_1_relu_gamma"
+   ],
+   "outputs": [
+    "conv_1_relu"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "conv_1_relu",
+    "conv_2_dw_batchnorm/folded_weight",
+    "conv_2_dw_batchnorm/folded_bias"
+   ],
+   "outputs": [
+    "conv_2_dw_batchnorm"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 32,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "conv_2_dw_batchnorm",
+    "conv_2_dw_relu_gamma"
+   ],
+   "outputs": [
+    "conv_2_dw_relu"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "conv_2_dw_relu",
+    "conv_2_batchnorm/folded_weight",
+    "conv_2_batchnorm/folded_bias"
+   ],
+   "outputs": [
+    "conv_2_batchnorm"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "conv_2_batchnorm",
+    "conv_2_relu_gamma"
+   ],
+   "outputs": [
+    "conv_2_relu"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "conv_2_relu",
+    "conv_3_dw_batchnorm/folded_weight",
+    "conv_3_dw_batchnorm/folded_bias"
+   ],
+   "outputs": [
+    "conv_3_dw_batchnorm"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 64,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     2,
+     2
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "conv_3_dw_batchnorm",
+    "conv_3_dw_relu_gamma"
+   ],
+   "outputs": [
+    "conv_3_dw_relu"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "conv_3_dw_relu",
+    "conv_3_batchnorm/folded_weight",
+    "conv_3_batchnorm/folded_bias"
+   ],
+   "outputs": [
+    "conv_3_batchnorm"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "conv_3_batchnorm",
+    "conv_3_relu_gamma"
+   ],
+   "outputs": [
+    "conv_3_relu"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "conv_3_relu",
+    "conv_4_dw_batchnorm/folded_weight",
+    "conv_4_dw_batchnorm/folded_bias"
+   ],
+   "outputs": [
+    "conv_4_dw_batchnorm"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 128,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "conv_4_dw_batchnorm",
+    "conv_4_dw_relu_gamma"
+   ],
+   "outputs": [
+    "conv_4_dw_relu"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "conv_4_dw_relu",
+    "conv_4_batchnorm/folded_weight",
+    "conv_4_batchnorm/folded_bias"
+   ],
+   "outputs": [
+    "conv_4_batchnorm"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "conv_4_batchnorm",
+    "conv_4_relu_gamma"
+   ],
+   "outputs": [
+    "conv_4_relu"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "conv_4_relu",
+    "conv_5_dw_batchnorm/folded_weight",
+    "conv_5_dw_batchnorm/folded_bias"
+   ],
+   "outputs": [
+    "conv_5_dw_batchnorm"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 128,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     2,
+     2
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "conv_5_dw_batchnorm",
+    "conv_5_dw_relu_gamma"
+   ],
+   "outputs": [
+    "conv_5_dw_relu"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "conv_5_dw_relu",
+    "conv_5_batchnorm/folded_weight",
+    "conv_5_batchnorm/folded_bias"
+   ],
+   "outputs": [
+    "conv_5_batchnorm"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "conv_5_batchnorm",
+    "conv_5_relu_gamma"
+   ],
+   "outputs": [
+    "conv_5_relu"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "conv_5_relu",
+    "conv_6_dw_batchnorm/folded_weight",
+    "conv_6_dw_batchnorm/folded_bias"
+   ],
+   "outputs": [
+    "conv_6_dw_batchnorm"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 256,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "conv_6_dw_batchnorm",
+    "conv_6_dw_relu_gamma"
+   ],
+   "outputs": [
+    "conv_6_dw_relu"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "conv_6_dw_relu",
+    "conv_6_batchnorm/folded_weight",
+    "conv_6_batchnorm/folded_bias"
+   ],
+   "outputs": [
+    "conv_6_batchnorm"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "conv_6_batchnorm",
+    "conv_6_relu_gamma"
+   ],
+   "outputs": [
+    "conv_6_relu"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "conv_6_relu",
+    "conv_7_dw_batchnorm/folded_weight",
+    "conv_7_dw_batchnorm/folded_bias"
+   ],
+   "outputs": [
+    "conv_7_dw_batchnorm"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 256,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     2,
+     2
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "conv_7_dw_batchnorm",
+    "conv_7_dw_relu_gamma"
+   ],
+   "outputs": [
+    "conv_7_dw_relu"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "conv_7_dw_relu",
+    "conv_7_batchnorm/folded_weight",
+    "conv_7_batchnorm/folded_bias"
+   ],
+   "outputs": [
+    "conv_7_batchnorm"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "conv_7_batchnorm",
+    "conv_7_relu_gamma"
+   ],
+   "outputs": [
+    "conv_7_relu"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "conv_7_relu",
+    "conv_8_dw_batchnorm/folded_weight",
+    "conv_8_dw_batchnorm/folded_bias"
+   ],
+   "outputs": [
+    "conv_8_dw_batchnorm"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 512,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "conv_8_dw_batchnorm",
+    "conv_8_dw_relu_gamma"
+   ],
+   "outputs": [
+    "conv_8_dw_relu"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "conv_8_dw_relu",
+    "conv_8_batchnorm/folded_weight",
+    "conv_8_batchnorm/folded_bias"
+   ],
+   "outputs": [
+    "conv_8_batchnorm"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "conv_8_batchnorm",
+    "conv_8_relu_gamma"
+   ],
+   "outputs": [
+    "conv_8_relu"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "conv_8_relu",
+    "conv_9_dw_batchnorm/folded_weight",
+    "conv_9_dw_batchnorm/folded_bias"
+   ],
+   "outputs": [
+    "conv_9_dw_batchnorm"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 512,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "conv_9_dw_batchnorm",
+    "conv_9_dw_relu_gamma"
+   ],
+   "outputs": [
+    "conv_9_dw_relu"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "conv_9_dw_relu",
+    "conv_9_batchnorm/folded_weight",
+    "conv_9_batchnorm/folded_bias"
+   ],
+   "outputs": [
+    "conv_9_batchnorm"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "conv_9_batchnorm",
+    "conv_9_relu_gamma"
+   ],
+   "outputs": [
+    "conv_9_relu"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "conv_9_relu",
+    "conv_10_dw_batchnorm/folded_weight",
+    "conv_10_dw_batchnorm/folded_bias"
+   ],
+   "outputs": [
+    "conv_10_dw_batchnorm"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 512,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "conv_10_dw_batchnorm",
+    "conv_10_dw_relu_gamma"
+   ],
+   "outputs": [
+    "conv_10_dw_relu"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "conv_10_dw_relu",
+    "conv_10_batchnorm/folded_weight",
+    "conv_10_batchnorm/folded_bias"
+   ],
+   "outputs": [
+    "conv_10_batchnorm"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "conv_10_batchnorm",
+    "conv_10_relu_gamma"
+   ],
+   "outputs": [
+    "conv_10_relu"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "conv_10_relu",
+    "conv_11_dw_batchnorm/folded_weight",
+    "conv_11_dw_batchnorm/folded_bias"
+   ],
+   "outputs": [
+    "conv_11_dw_batchnorm"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 512,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "conv_11_dw_batchnorm",
+    "conv_11_dw_relu_gamma"
+   ],
+   "outputs": [
+    "conv_11_dw_relu"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "conv_11_dw_relu",
+    "conv_11_batchnorm/folded_weight",
+    "conv_11_batchnorm/folded_bias"
+   ],
+   "outputs": [
+    "conv_11_batchnorm"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "conv_11_batchnorm",
+    "conv_11_relu_gamma"
+   ],
+   "outputs": [
+    "conv_11_relu"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "conv_11_relu",
+    "conv_12_dw_batchnorm/folded_weight",
+    "conv_12_dw_batchnorm/folded_bias"
+   ],
+   "outputs": [
+    "conv_12_dw_batchnorm"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 512,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "conv_12_dw_batchnorm",
+    "conv_12_dw_relu_gamma"
+   ],
+   "outputs": [
+    "conv_12_dw_relu"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "conv_12_dw_relu",
+    "conv_12_batchnorm/folded_weight",
+    "conv_12_batchnorm/folded_bias"
+   ],
+   "outputs": [
+    "conv_12_batchnorm"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "conv_12_batchnorm",
+    "conv_12_relu_gamma"
+   ],
+   "outputs": [
+    "conv_12_relu"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "conv_12_relu",
+    "conv_13_dw_batchnorm/folded_weight",
+    "conv_13_dw_batchnorm/folded_bias"
+   ],
+   "outputs": [
+    "conv_13_dw_batchnorm"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 512,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     2,
+     2
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "conv_13_dw_batchnorm",
+    "conv_13_dw_relu_gamma"
+   ],
+   "outputs": [
+    "conv_13_dw_relu"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "conv_13_dw_relu",
+    "conv_13_batchnorm/folded_weight",
+    "conv_13_batchnorm/folded_bias"
+   ],
+   "outputs": [
+    "conv_13_batchnorm"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "conv_13_batchnorm",
+    "conv_13_relu_gamma"
+   ],
+   "outputs": [
+    "conv_13_relu"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "conv_13_relu",
+    "conv_14_dw_batchnorm/folded_weight",
+    "conv_14_dw_batchnorm/folded_bias"
+   ],
+   "outputs": [
+    "conv_14_dw_batchnorm"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1024,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "conv_14_dw_batchnorm",
+    "conv_14_dw_relu_gamma"
+   ],
+   "outputs": [
+    "conv_14_dw_relu"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "conv_14_dw_relu",
+    "conv_14_batchnorm/folded_weight",
+    "conv_14_batchnorm/folded_bias"
+   ],
+   "outputs": [
+    "conv_14_batchnorm"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "conv_14_batchnorm",
+    "conv_14_relu_gamma"
+   ],
+   "outputs": [
+    "conv_14_relu"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "BatchNormalization",
+   "inputs": [
+    "conv_14_relu",
+    "bn1_gamma",
+    "bn1_beta",
+    "bn1_moving_mean",
+    "bn1_moving_var"
+   ],
+   "outputs": [
+    "bn1"
+   ],
+   "attrs": {
+    "epsilon": 1.9999999494757503e-05,
+    "momentum": 0.8999999761581421
+   }
+  },
+  {
+   "op": "Flatten",
+   "inputs": [
+    "bn1"
+   ],
+   "outputs": [
+    "flatten_254"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Gemm",
+   "inputs": [
+    "flatten_254",
+    "pre_fc1_weight",
+    "pre_fc1_bias"
+   ],
+   "outputs": [
+    "pre_fc1"
+   ],
+   "attrs": {
+    "alpha": 1.0,
+    "beta": 1.0,
+    "transA": 0,
+    "transB": 1
+   }
+  },
+  {
+   "op": "BatchNormalization",
+   "inputs": [
+    "pre_fc1",
+    "fc1_gamma",
+    "fc1_beta",
+    "fc1_moving_mean",
+    "fc1_moving_var"
+   ],
+   "outputs": [
+    "fc1"
+   ],
+   "attrs": {
+    "epsilon": 1.9999999494757503e-05,
+    "momentum": 0.8999999761581421
+   }
+  }
+ ]
+}

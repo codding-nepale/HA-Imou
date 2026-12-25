@@ -33,6 +33,15 @@ WEIGHTS = b"tensors, or near enough"
 BODIES = {"graph.json": GRAPH, "weights.npz": WEIGHTS}
 ONNX = b"the model as it was published"
 
+# The root of this repository, where the published bundles live.
+REPOSITORY = Path(__file__).resolve().parents[2]
+
+# Every status a server may answer with that is not a 200 and not one of the
+# redirects fetch.py follows. 404 and 410 say "not published", which an
+# optional file is allowed to meet; the rest say nothing of the kind, and 429
+# in particular is how GitHub answers a caller it is rate-limiting.
+NOT_A_BODY = (201, 202, 204, 206, 400, 401, 403, 405, 418, 429, 500, 502, 503)
+
 
 def _recorded(body: bytes) -> BundleFile:
     return BundleFile(sha256=hashlib.sha256(body).hexdigest(), size=len(body))
@@ -67,6 +76,15 @@ def _serve_all(aioclient_mock) -> None:
 def _on_disk(root: Path) -> list[str]:
     """Everything under the models' directory, hidden entries included."""
     return sorted(str(path.relative_to(root)) for path in root.rglob("*"))
+
+
+def _one_byte_changed(body: bytes, where: int) -> bytes:
+    """``body`` with the byte at ``where`` turned over, and as long as it was.
+
+    Nothing but the digest can tell this from the real thing.
+    """
+    where %= len(body)
+    return body[:where] + bytes([body[where] ^ 0xFF]) + body[where + 1 :]
 
 
 @pytest.fixture(autouse=True)
@@ -188,14 +206,18 @@ async def test_an_optional_file_that_is_not_published_is_done_without(
     assert aioclient_mock.call_count == 0
 
 
+@pytest.mark.parametrize("status", NOT_A_BODY)
 async def test_an_optional_file_that_fails_otherwise_fails_the_bundle(
-    hass, aioclient_mock, root, monkeypatch
+    hass, aioclient_mock, root, monkeypatch, status
 ):
+    # Only 404 and 410 mean "there is no such file". Everything else is the
+    # server failing to answer, and a rate-limited 429 is not an invitation
+    # to go on without the model onnxruntime would have run.
     monkeypatch.setitem(MODELS, "tiny", _with_onnx())
     _serve_all(aioclient_mock)
-    _serve(aioclient_mock, "model.onnx", b"broken", status=500)
+    _serve(aioclient_mock, "model.onnx", b"broken", status=status)
 
-    with pytest.raises(VisionDownloadError, match="500"):
+    with pytest.raises(VisionDownloadError, match=str(status)):
         await async_fetch_model(hass, "tiny")
 
     assert _on_disk(root) == []
@@ -245,14 +267,29 @@ async def test_an_optional_file_half_recorded_is_refused(
     assert aioclient_mock.call_count == 0
 
 
+@pytest.mark.parametrize(
+    "where", [0, 1, 7, -1], ids=["first", "second", "middle", "last"]
+)
+@pytest.mark.parametrize("spoiled", ["graph.json", "weights.npz", "model.onnx"])
 async def test_a_file_whose_digest_is_wrong_is_refused_and_removed(
-    hass, aioclient_mock, root
+    hass, aioclient_mock, root, monkeypatch, spoiled, where
 ):
-    _serve(aioclient_mock, "graph.json", GRAPH)
-    # Declared and delivered at the recorded length: only the bytes differ.
-    _serve(aioclient_mock, "weights.npz", WEIGHTS.upper())
+    """Whichever file was altered, and wherever in it.
 
-    with pytest.raises(VisionDownloadError, match="tiny/weights.npz: digest"):
+    One byte anywhere is enough, and the optional file is no exception: a
+    ``model.onnx`` nobody vouched for is what onnxruntime would then run.
+    """
+    monkeypatch.setitem(MODELS, "tiny", _with_onnx())
+    for filename, body in {**BODIES, "model.onnx": ONNX}.items():
+        # Delivered and declared at the recorded length, since
+        # ``_one_byte_changed`` keeps it: only the bytes differ.
+        if filename == spoiled:
+            body = _one_byte_changed(body, where)
+        _serve(aioclient_mock, filename, body)
+
+    with pytest.raises(
+        VisionDownloadError, match=f"tiny/{re.escape(spoiled)}: digest"
+    ):
         await async_fetch_model(hass, "tiny")
 
     assert _on_disk(root) == []
@@ -278,6 +315,50 @@ async def test_a_body_of_the_wrong_length_is_refused(
         await async_fetch_model(hass, "tiny")
 
     assert _on_disk(root) == []
+
+
+@pytest.mark.parametrize(
+    "declared",
+    ["", " ", "abc", "-23", "+23", "023", " 23", "23 ", "22", "24", "0", "2300"],
+)
+async def test_a_declared_length_that_is_not_the_recorded_one_is_refused(
+    hass, aioclient_mock, root, declared
+):
+    """Off by one, padded, signed or nonsense: none of it is the number.
+
+    The body is the real one, so nothing but the declaration speaks against
+    it, and a length merely spelled differently is still not what was
+    recorded.
+    """
+    _serve(aioclient_mock, "graph.json", GRAPH)
+    _serve(
+        aioclient_mock,
+        "weights.npz",
+        WEIGHTS,
+        headers={"Content-Length": declared},
+    )
+
+    with pytest.raises(VisionDownloadError, match="declares"):
+        await async_fetch_model(hass, "tiny")
+
+    assert _on_disk(root) == []
+
+
+async def test_every_request_asks_for_the_file_and_not_a_compressed_form(
+    hass, aioclient_mock
+):
+    """A compressed reply declares its own length, not the file's.
+
+    raw.githubusercontent.com really does gzip what it can when a caller lets
+    it, so the declared length is worth comparing only while this is sent.
+    """
+    _serve_all(aioclient_mock)
+
+    await async_fetch_model(hass, "tiny")
+
+    assert aioclient_mock.mock_calls
+    for _method, _url, _data, headers in aioclient_mock.mock_calls:
+        assert headers["Accept-Encoding"] == "identity"
 
 
 async def test_nothing_past_the_recorded_size_reaches_the_disk(
@@ -306,20 +387,31 @@ async def test_nothing_past_the_recorded_size_reaches_the_disk(
     assert written and max(written) <= len(WEIGHTS)
 
 
-async def test_a_reply_that_is_not_a_200_is_refused(hass, aioclient_mock, root):
-    # The right bytes, so that only the status speaks against them.
-    _serve(aioclient_mock, "graph.json", GRAPH, status=206)
+@pytest.mark.parametrize("status", NOT_A_BODY)
+async def test_a_reply_that_is_not_a_200_is_refused(
+    hass, aioclient_mock, root, status
+):
+    # The right bytes, so that only the status speaks against them. A 206 in
+    # particular carries a part of the file and would hash to nothing good.
+    _serve(aioclient_mock, "graph.json", GRAPH, status=status)
 
-    with pytest.raises(VisionDownloadError, match="206"):
+    with pytest.raises(VisionDownloadError, match=str(status)):
         await async_fetch_model(hass, "tiny")
 
     assert _on_disk(root) == []
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://models.example/tiny-v1",
+        "ftp://models.example/tiny-v1",
+        "file:///var/tmp/tiny-v1",
+    ],
+)
 async def test_a_url_that_is_not_https_is_refused(
-    hass, aioclient_mock, root, monkeypatch
+    hass, aioclient_mock, root, monkeypatch, url
 ):
-    url = "http://models.example/tiny-v1"
     monkeypatch.setitem(MODELS, "tiny", _source(url))
     # Everything would succeed, were the request made.
     for filename, body in BODIES.items():
@@ -336,12 +428,13 @@ async def test_a_url_that_is_not_https_is_refused(
     assert _on_disk(root) == []
 
 
+@pytest.mark.parametrize("status", fetch._REDIRECTS)
 async def test_a_redirect_is_followed_as_long_as_it_stays_on_https(
-    hass, aioclient_mock
+    hass, aioclient_mock, status
 ):
     elsewhere = "https://assets.example/blob"
     aioclient_mock.get(
-        f"{BASE}/graph.json", status=302, headers={"Location": elsewhere}
+        f"{BASE}/graph.json", status=status, headers={"Location": elsewhere}
     )
     aioclient_mock.get(
         elsewhere, content=GRAPH, headers={"Content-Length": str(len(GRAPH))}
@@ -353,13 +446,24 @@ async def test_a_redirect_is_followed_as_long_as_it_stays_on_https(
     assert (directory / "graph.json").read_bytes() == GRAPH
 
 
+@pytest.mark.parametrize("status", fetch._REDIRECTS)
+@pytest.mark.parametrize(
+    "elsewhere",
+    [
+        "http://assets.example/blob",
+        "ftp://assets.example/blob",
+        "file:///etc/passwd",
+        "data:text/plain,nothing",
+    ],
+)
 async def test_a_redirect_off_https_is_refused_before_it_is_followed(
-    hass, aioclient_mock, root
+    hass, aioclient_mock, root, elsewhere, status
 ):
-    plain = "http://assets.example/blob"
-    aioclient_mock.get(f"{BASE}/graph.json", status=302, headers={"Location": plain})
     aioclient_mock.get(
-        plain, content=GRAPH, headers={"Content-Length": str(len(GRAPH))}
+        f"{BASE}/graph.json", status=status, headers={"Location": elsewhere}
+    )
+    aioclient_mock.get(
+        elsewhere, content=GRAPH, headers={"Content-Length": str(len(GRAPH))}
     )
     _serve(aioclient_mock, "weights.npz", WEIGHTS)
 
@@ -580,18 +684,127 @@ async def test_a_file_with_nothing_recorded_is_never_asked_for(
     assert aioclient_mock.call_count == 0
 
 
+def _listed() -> dict[str, ModelSource]:
+    """The real models, without whatever a test put beside them."""
+    return {name: source for name, source in MODELS.items() if name != "tiny"}
+
+
 def test_every_model_the_engine_needs_is_listed_over_https():
-    listed = {name: source for name, source in MODELS.items() if name != "tiny"}
+    listed = _listed()
     assert set(listed) == {"yunet", "sface", "liveness_v2", "liveness_v1se"}
     for name, source in listed.items():
         assert source.url.startswith("https://"), name
         assert {"graph.json", "weights.npz"} <= set(source.files), name
         # Without it here a fetched bundle could never reach onnxruntime.
         assert "model.onnx" in source.optional, name
-        for recorded in (*source.files.values(), *source.optional.values()):
-            # Blank until the conversion tool fills it in, and never a
-            # string that only looks like a digest.
-            assert re.fullmatch(r"|[0-9a-f]{64}", recorded.sha256), name
+
+
+def test_every_published_file_is_recorded_and_none_is_left_blank():
+    """The bundles are published now, so nothing may still be blank.
+
+    A blank digest was how this record said "not published yet", and fetch.py
+    goes on refusing one -- loudly, by name. What this guards is the record
+    slipping back to blank while the files stay up, which would turn every
+    installation's recognition off again without a word.
+    """
+    for name, source in _listed().items():
+        for filename, recorded in (*source.files.items(), *source.optional.items()):
+            assert re.fullmatch(r"[0-9a-f]{64}", recorded.sha256), (name, filename)
+            assert recorded.size > 0, (name, filename)
+
+
+def test_nothing_in_the_record_is_left_unfetched():
+    """A file added to ``_RECORDED`` is one the fetch really asks for.
+
+    ``_model_source`` names the files itself, so one recorded but not named
+    there would be hashed by nobody and downloaded by nobody.
+    """
+    for name, recorded in const._RECORDED.items():
+        source = MODELS[name]
+        assert set(recorded) == set(source.files) | set(source.optional), name
+
+
+# A reference that cannot move: the tag cut for one set of weights, or the
+# commit itself. Anything else serves whatever it holds on the day.
+PINNED_REF = r"models-\d+|[0-9a-f]{40}"
+
+
+def test_the_weights_are_fetched_from_a_reference_that_cannot_move():
+    """A branch would let the weights change under an installation.
+
+    The digests would then stop matching and every download would be refused
+    by name, which is the safety net; pinning the reference is the plan.
+    """
+    for name, source in _listed().items():
+        host, _, path = source.url.removeprefix("https://").partition("/")
+        assert host == "raw.githubusercontent.com", name
+        _owner, _repo, ref, *directories = path.split("/")
+        assert re.fullmatch(PINNED_REF, ref), (name, ref)
+        # Each bundle under a directory of its own: were two to share one,
+        # a file name alone would decide which model's weights were loaded.
+        assert directories[-1] == name, (name, directories)
+    # One tag for all four, so that they can only ever be published together.
+    assert len({source.url.rsplit("/", 1)[0] for source in _listed().values()}) == 1
+
+
+@pytest.mark.parametrize(
+    "moving",
+    [
+        "main",
+        "master",
+        "HEAD",
+        "develop",
+        "gh-pages",
+        "latest",
+        "models",
+        "models-latest",
+        "refs/heads/main",
+        "v1.0.0",
+    ],
+)
+def test_the_pinning_check_would_catch_a_reference_that_moves(moving):
+    """What the check above is able to catch, said in its own terms.
+
+    ``v1.0.0`` is in here not because a tag moves but because a tag shaped
+    like a version is what HACS reads as one of the integration's.
+    """
+    assert not re.fullmatch(PINNED_REF, moving)
+
+
+def test_the_bundles_in_this_repository_are_the_ones_recorded():
+    """What the tag serves is, file by file, what ``const.py`` records.
+
+    Published bytes that did not match would be refused by every
+    installation, and nothing short of hashing them here would say so before
+    the tag was cut.
+    """
+    checked = 0
+    for name, source in _listed().items():
+        for filename, expected in (*source.files.items(), *source.optional.items()):
+            path = REPOSITORY / "models" / name / filename
+            assert path.is_file(), f"models/{name}/{filename} is not here"
+            data = path.read_bytes()
+            assert len(data) == expected.size, f"{name}/{filename}"
+            assert hashlib.sha256(data).hexdigest() == expected.sha256, (
+                f"{name}/{filename}"
+            )
+            checked += 1
+    # Four bundles of three files. Without this a record gone empty, or a
+    # loop that read nothing, would pass for a repository that matched.
+    assert checked == 12
+
+
+def test_every_published_bundle_carries_the_licence_it_is_redistributed_under():
+    """The licences ask to travel with the weights, so they sit beside them.
+
+    They are not fetched: an installation downloads only the files recorded
+    for it, and a name that is not recorded is never asked for.
+    """
+    for name, source in _listed().items():
+        licence = REPOSITORY / "models" / name / "LICENSE"
+        assert licence.is_file(), name
+        assert licence.stat().st_size > 0, name
+        assert "LICENSE" not in {*source.files, *source.optional}, name
 
 
 def test_a_download_error_is_a_vision_error():

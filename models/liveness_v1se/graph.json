@@ -1,0 +1,2449 @@
+{
+ "format": 1,
+ "inputs": [
+  "input"
+ ],
+ "outputs": [
+  "logits"
+ ],
+ "meta": {
+  "size": [
+   80,
+   80
+  ],
+  "crop_scale": 4.0,
+  "color_order": "bgr",
+  "real_class": 1,
+  "opset": 13
+ },
+ "nodes": [
+  {
+   "op": "Conv",
+   "inputs": [
+    "input",
+    "onnx::Conv_618",
+    "onnx::Conv_619"
+   ],
+   "outputs": [
+    "/conv1/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     2,
+     2
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv1/conv/Conv_output_0",
+    "onnx::PRelu_782"
+   ],
+   "outputs": [
+    "/conv1/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv1/prelu/PRelu_output_0",
+    "onnx::Conv_621",
+    "onnx::Conv_622"
+   ],
+   "outputs": [
+    "/conv2_dw/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 32,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv2_dw/conv/Conv_output_0",
+    "onnx::PRelu_783"
+   ],
+   "outputs": [
+    "/conv2_dw/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv2_dw/prelu/PRelu_output_0",
+    "onnx::Conv_624",
+    "onnx::Conv_625"
+   ],
+   "outputs": [
+    "/conv_23/conv/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv_23/conv/conv/Conv_output_0",
+    "onnx::PRelu_784"
+   ],
+   "outputs": [
+    "/conv_23/conv/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_23/conv/prelu/PRelu_output_0",
+    "onnx::Conv_627",
+    "onnx::Conv_628"
+   ],
+   "outputs": [
+    "/conv_23/conv_dw/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 103,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     2,
+     2
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv_23/conv_dw/conv/Conv_output_0",
+    "onnx::PRelu_785"
+   ],
+   "outputs": [
+    "/conv_23/conv_dw/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_23/conv_dw/prelu/PRelu_output_0",
+    "onnx::Conv_630",
+    "onnx::Conv_631"
+   ],
+   "outputs": [
+    "/conv_23/project/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_23/project/conv/Conv_output_0",
+    "onnx::Conv_633",
+    "onnx::Conv_634"
+   ],
+   "outputs": [
+    "/conv_3/model/model.0/conv/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv_3/model/model.0/conv/conv/Conv_output_0",
+    "onnx::PRelu_786"
+   ],
+   "outputs": [
+    "/conv_3/model/model.0/conv/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_3/model/model.0/conv/prelu/PRelu_output_0",
+    "onnx::Conv_636",
+    "onnx::Conv_637"
+   ],
+   "outputs": [
+    "/conv_3/model/model.0/conv_dw/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 13,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv_3/model/model.0/conv_dw/conv/Conv_output_0",
+    "onnx::PRelu_787"
+   ],
+   "outputs": [
+    "/conv_3/model/model.0/conv_dw/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_3/model/model.0/conv_dw/prelu/PRelu_output_0",
+    "onnx::Conv_639",
+    "onnx::Conv_640"
+   ],
+   "outputs": [
+    "/conv_3/model/model.0/project/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Add",
+   "inputs": [
+    "/conv_23/project/conv/Conv_output_0",
+    "/conv_3/model/model.0/project/conv/Conv_output_0"
+   ],
+   "outputs": [
+    "/conv_3/model/model.0/Add_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_3/model/model.0/Add_output_0",
+    "onnx::Conv_642",
+    "onnx::Conv_643"
+   ],
+   "outputs": [
+    "/conv_3/model/model.1/conv/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv_3/model/model.1/conv/conv/Conv_output_0",
+    "onnx::PRelu_788"
+   ],
+   "outputs": [
+    "/conv_3/model/model.1/conv/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_3/model/model.1/conv/prelu/PRelu_output_0",
+    "onnx::Conv_645",
+    "onnx::Conv_646"
+   ],
+   "outputs": [
+    "/conv_3/model/model.1/conv_dw/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 26,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv_3/model/model.1/conv_dw/conv/Conv_output_0",
+    "onnx::PRelu_789"
+   ],
+   "outputs": [
+    "/conv_3/model/model.1/conv_dw/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_3/model/model.1/conv_dw/prelu/PRelu_output_0",
+    "onnx::Conv_648",
+    "onnx::Conv_649"
+   ],
+   "outputs": [
+    "/conv_3/model/model.1/project/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Add",
+   "inputs": [
+    "/conv_3/model/model.0/Add_output_0",
+    "/conv_3/model/model.1/project/conv/Conv_output_0"
+   ],
+   "outputs": [
+    "/conv_3/model/model.1/Add_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_3/model/model.1/Add_output_0",
+    "onnx::Conv_651",
+    "onnx::Conv_652"
+   ],
+   "outputs": [
+    "/conv_3/model/model.2/conv/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv_3/model/model.2/conv/conv/Conv_output_0",
+    "onnx::PRelu_790"
+   ],
+   "outputs": [
+    "/conv_3/model/model.2/conv/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_3/model/model.2/conv/prelu/PRelu_output_0",
+    "onnx::Conv_654",
+    "onnx::Conv_655"
+   ],
+   "outputs": [
+    "/conv_3/model/model.2/conv_dw/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 13,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv_3/model/model.2/conv_dw/conv/Conv_output_0",
+    "onnx::PRelu_791"
+   ],
+   "outputs": [
+    "/conv_3/model/model.2/conv_dw/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_3/model/model.2/conv_dw/prelu/PRelu_output_0",
+    "onnx::Conv_657",
+    "onnx::Conv_658"
+   ],
+   "outputs": [
+    "/conv_3/model/model.2/project/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Add",
+   "inputs": [
+    "/conv_3/model/model.1/Add_output_0",
+    "/conv_3/model/model.2/project/conv/Conv_output_0"
+   ],
+   "outputs": [
+    "/conv_3/model/model.2/Add_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_3/model/model.2/Add_output_0",
+    "onnx::Conv_660",
+    "onnx::Conv_661"
+   ],
+   "outputs": [
+    "/conv_3/model/model.3/conv/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv_3/model/model.3/conv/conv/Conv_output_0",
+    "onnx::PRelu_792"
+   ],
+   "outputs": [
+    "/conv_3/model/model.3/conv/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_3/model/model.3/conv/prelu/PRelu_output_0",
+    "onnx::Conv_663",
+    "onnx::Conv_664"
+   ],
+   "outputs": [
+    "/conv_3/model/model.3/conv_dw/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 52,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv_3/model/model.3/conv_dw/conv/Conv_output_0",
+    "onnx::PRelu_793"
+   ],
+   "outputs": [
+    "/conv_3/model/model.3/conv_dw/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_3/model/model.3/conv_dw/prelu/PRelu_output_0",
+    "onnx::Conv_666",
+    "onnx::Conv_667"
+   ],
+   "outputs": [
+    "/conv_3/model/model.3/project/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "GlobalAveragePool",
+   "inputs": [
+    "/conv_3/model/model.3/project/conv/Conv_output_0"
+   ],
+   "outputs": [
+    "/conv_3/model/model.3/se_module/avg_pool/GlobalAveragePool_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_3/model/model.3/se_module/avg_pool/GlobalAveragePool_output_0",
+    "onnx::Conv_669",
+    "onnx::Conv_670"
+   ],
+   "outputs": [
+    "/conv_3/model/model.3/se_module/fc1/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Relu",
+   "inputs": [
+    "/conv_3/model/model.3/se_module/fc1/Conv_output_0"
+   ],
+   "outputs": [
+    "/conv_3/model/model.3/se_module/relu/Relu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_3/model/model.3/se_module/relu/Relu_output_0",
+    "onnx::Conv_672",
+    "onnx::Conv_673"
+   ],
+   "outputs": [
+    "/conv_3/model/model.3/se_module/fc2/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Sigmoid",
+   "inputs": [
+    "/conv_3/model/model.3/se_module/fc2/Conv_output_0"
+   ],
+   "outputs": [
+    "/conv_3/model/model.3/se_module/sigmoid/Sigmoid_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Mul",
+   "inputs": [
+    "/conv_3/model/model.3/project/conv/Conv_output_0",
+    "/conv_3/model/model.3/se_module/sigmoid/Sigmoid_output_0"
+   ],
+   "outputs": [
+    "/conv_3/model/model.3/se_module/Mul_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Add",
+   "inputs": [
+    "/conv_3/model/model.2/Add_output_0",
+    "/conv_3/model/model.3/se_module/Mul_output_0"
+   ],
+   "outputs": [
+    "/conv_3/model/model.3/Add_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_3/model/model.3/Add_output_0",
+    "onnx::Conv_675",
+    "onnx::Conv_676"
+   ],
+   "outputs": [
+    "/conv_34/conv/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv_34/conv/conv/Conv_output_0",
+    "onnx::PRelu_794"
+   ],
+   "outputs": [
+    "/conv_34/conv/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_34/conv/prelu/PRelu_output_0",
+    "onnx::Conv_678",
+    "onnx::Conv_679"
+   ],
+   "outputs": [
+    "/conv_34/conv_dw/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 231,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     2,
+     2
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv_34/conv_dw/conv/Conv_output_0",
+    "onnx::PRelu_795"
+   ],
+   "outputs": [
+    "/conv_34/conv_dw/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_34/conv_dw/prelu/PRelu_output_0",
+    "onnx::Conv_681",
+    "onnx::Conv_682"
+   ],
+   "outputs": [
+    "/conv_34/project/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_34/project/conv/Conv_output_0",
+    "onnx::Conv_684",
+    "onnx::Conv_685"
+   ],
+   "outputs": [
+    "/conv_4/model/model.0/conv/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv_4/model/model.0/conv/conv/Conv_output_0",
+    "onnx::PRelu_796"
+   ],
+   "outputs": [
+    "/conv_4/model/model.0/conv/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_4/model/model.0/conv/prelu/PRelu_output_0",
+    "onnx::Conv_687",
+    "onnx::Conv_688"
+   ],
+   "outputs": [
+    "/conv_4/model/model.0/conv_dw/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 154,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv_4/model/model.0/conv_dw/conv/Conv_output_0",
+    "onnx::PRelu_797"
+   ],
+   "outputs": [
+    "/conv_4/model/model.0/conv_dw/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_4/model/model.0/conv_dw/prelu/PRelu_output_0",
+    "onnx::Conv_690",
+    "onnx::Conv_691"
+   ],
+   "outputs": [
+    "/conv_4/model/model.0/project/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Add",
+   "inputs": [
+    "/conv_34/project/conv/Conv_output_0",
+    "/conv_4/model/model.0/project/conv/Conv_output_0"
+   ],
+   "outputs": [
+    "/conv_4/model/model.0/Add_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_4/model/model.0/Add_output_0",
+    "onnx::Conv_693",
+    "onnx::Conv_694"
+   ],
+   "outputs": [
+    "/conv_4/model/model.1/conv/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv_4/model/model.1/conv/conv/Conv_output_0",
+    "onnx::PRelu_798"
+   ],
+   "outputs": [
+    "/conv_4/model/model.1/conv/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_4/model/model.1/conv/prelu/PRelu_output_0",
+    "onnx::Conv_696",
+    "onnx::Conv_697"
+   ],
+   "outputs": [
+    "/conv_4/model/model.1/conv_dw/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 52,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv_4/model/model.1/conv_dw/conv/Conv_output_0",
+    "onnx::PRelu_799"
+   ],
+   "outputs": [
+    "/conv_4/model/model.1/conv_dw/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_4/model/model.1/conv_dw/prelu/PRelu_output_0",
+    "onnx::Conv_699",
+    "onnx::Conv_700"
+   ],
+   "outputs": [
+    "/conv_4/model/model.1/project/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Add",
+   "inputs": [
+    "/conv_4/model/model.0/Add_output_0",
+    "/conv_4/model/model.1/project/conv/Conv_output_0"
+   ],
+   "outputs": [
+    "/conv_4/model/model.1/Add_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_4/model/model.1/Add_output_0",
+    "onnx::Conv_702",
+    "onnx::Conv_703"
+   ],
+   "outputs": [
+    "/conv_4/model/model.2/conv/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv_4/model/model.2/conv/conv/Conv_output_0",
+    "onnx::PRelu_800"
+   ],
+   "outputs": [
+    "/conv_4/model/model.2/conv/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_4/model/model.2/conv/prelu/PRelu_output_0",
+    "onnx::Conv_705",
+    "onnx::Conv_706"
+   ],
+   "outputs": [
+    "/conv_4/model/model.2/conv_dw/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 26,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv_4/model/model.2/conv_dw/conv/Conv_output_0",
+    "onnx::PRelu_801"
+   ],
+   "outputs": [
+    "/conv_4/model/model.2/conv_dw/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_4/model/model.2/conv_dw/prelu/PRelu_output_0",
+    "onnx::Conv_708",
+    "onnx::Conv_709"
+   ],
+   "outputs": [
+    "/conv_4/model/model.2/project/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Add",
+   "inputs": [
+    "/conv_4/model/model.1/Add_output_0",
+    "/conv_4/model/model.2/project/conv/Conv_output_0"
+   ],
+   "outputs": [
+    "/conv_4/model/model.2/Add_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_4/model/model.2/Add_output_0",
+    "onnx::Conv_711",
+    "onnx::Conv_712"
+   ],
+   "outputs": [
+    "/conv_4/model/model.3/conv/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv_4/model/model.3/conv/conv/Conv_output_0",
+    "onnx::PRelu_802"
+   ],
+   "outputs": [
+    "/conv_4/model/model.3/conv/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_4/model/model.3/conv/prelu/PRelu_output_0",
+    "onnx::Conv_714",
+    "onnx::Conv_715"
+   ],
+   "outputs": [
+    "/conv_4/model/model.3/conv_dw/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 52,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv_4/model/model.3/conv_dw/conv/Conv_output_0",
+    "onnx::PRelu_803"
+   ],
+   "outputs": [
+    "/conv_4/model/model.3/conv_dw/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_4/model/model.3/conv_dw/prelu/PRelu_output_0",
+    "onnx::Conv_717",
+    "onnx::Conv_718"
+   ],
+   "outputs": [
+    "/conv_4/model/model.3/project/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Add",
+   "inputs": [
+    "/conv_4/model/model.2/Add_output_0",
+    "/conv_4/model/model.3/project/conv/Conv_output_0"
+   ],
+   "outputs": [
+    "/conv_4/model/model.3/Add_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_4/model/model.3/Add_output_0",
+    "onnx::Conv_720",
+    "onnx::Conv_721"
+   ],
+   "outputs": [
+    "/conv_4/model/model.4/conv/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv_4/model/model.4/conv/conv/Conv_output_0",
+    "onnx::PRelu_804"
+   ],
+   "outputs": [
+    "/conv_4/model/model.4/conv/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_4/model/model.4/conv/prelu/PRelu_output_0",
+    "onnx::Conv_723",
+    "onnx::Conv_724"
+   ],
+   "outputs": [
+    "/conv_4/model/model.4/conv_dw/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 26,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv_4/model/model.4/conv_dw/conv/Conv_output_0",
+    "onnx::PRelu_805"
+   ],
+   "outputs": [
+    "/conv_4/model/model.4/conv_dw/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_4/model/model.4/conv_dw/prelu/PRelu_output_0",
+    "onnx::Conv_726",
+    "onnx::Conv_727"
+   ],
+   "outputs": [
+    "/conv_4/model/model.4/project/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Add",
+   "inputs": [
+    "/conv_4/model/model.3/Add_output_0",
+    "/conv_4/model/model.4/project/conv/Conv_output_0"
+   ],
+   "outputs": [
+    "/conv_4/model/model.4/Add_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_4/model/model.4/Add_output_0",
+    "onnx::Conv_729",
+    "onnx::Conv_730"
+   ],
+   "outputs": [
+    "/conv_4/model/model.5/conv/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv_4/model/model.5/conv/conv/Conv_output_0",
+    "onnx::PRelu_806"
+   ],
+   "outputs": [
+    "/conv_4/model/model.5/conv/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_4/model/model.5/conv/prelu/PRelu_output_0",
+    "onnx::Conv_732",
+    "onnx::Conv_733"
+   ],
+   "outputs": [
+    "/conv_4/model/model.5/conv_dw/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 26,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv_4/model/model.5/conv_dw/conv/Conv_output_0",
+    "onnx::PRelu_807"
+   ],
+   "outputs": [
+    "/conv_4/model/model.5/conv_dw/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_4/model/model.5/conv_dw/prelu/PRelu_output_0",
+    "onnx::Conv_735",
+    "onnx::Conv_736"
+   ],
+   "outputs": [
+    "/conv_4/model/model.5/project/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "GlobalAveragePool",
+   "inputs": [
+    "/conv_4/model/model.5/project/conv/Conv_output_0"
+   ],
+   "outputs": [
+    "/conv_4/model/model.5/se_module/avg_pool/GlobalAveragePool_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_4/model/model.5/se_module/avg_pool/GlobalAveragePool_output_0",
+    "onnx::Conv_738",
+    "onnx::Conv_739"
+   ],
+   "outputs": [
+    "/conv_4/model/model.5/se_module/fc1/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Relu",
+   "inputs": [
+    "/conv_4/model/model.5/se_module/fc1/Conv_output_0"
+   ],
+   "outputs": [
+    "/conv_4/model/model.5/se_module/relu/Relu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_4/model/model.5/se_module/relu/Relu_output_0",
+    "onnx::Conv_741",
+    "onnx::Conv_742"
+   ],
+   "outputs": [
+    "/conv_4/model/model.5/se_module/fc2/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Sigmoid",
+   "inputs": [
+    "/conv_4/model/model.5/se_module/fc2/Conv_output_0"
+   ],
+   "outputs": [
+    "/conv_4/model/model.5/se_module/sigmoid/Sigmoid_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Mul",
+   "inputs": [
+    "/conv_4/model/model.5/project/conv/Conv_output_0",
+    "/conv_4/model/model.5/se_module/sigmoid/Sigmoid_output_0"
+   ],
+   "outputs": [
+    "/conv_4/model/model.5/se_module/Mul_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Add",
+   "inputs": [
+    "/conv_4/model/model.4/Add_output_0",
+    "/conv_4/model/model.5/se_module/Mul_output_0"
+   ],
+   "outputs": [
+    "/conv_4/model/model.5/Add_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_4/model/model.5/Add_output_0",
+    "onnx::Conv_744",
+    "onnx::Conv_745"
+   ],
+   "outputs": [
+    "/conv_45/conv/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv_45/conv/conv/Conv_output_0",
+    "onnx::PRelu_808"
+   ],
+   "outputs": [
+    "/conv_45/conv/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_45/conv/prelu/PRelu_output_0",
+    "onnx::Conv_747",
+    "onnx::Conv_748"
+   ],
+   "outputs": [
+    "/conv_45/conv_dw/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 308,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     2,
+     2
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv_45/conv_dw/conv/Conv_output_0",
+    "onnx::PRelu_809"
+   ],
+   "outputs": [
+    "/conv_45/conv_dw/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_45/conv_dw/prelu/PRelu_output_0",
+    "onnx::Conv_750",
+    "onnx::Conv_751"
+   ],
+   "outputs": [
+    "/conv_45/project/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_45/project/conv/Conv_output_0",
+    "onnx::Conv_753",
+    "onnx::Conv_754"
+   ],
+   "outputs": [
+    "/conv_5/model/model.0/conv/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv_5/model/model.0/conv/conv/Conv_output_0",
+    "onnx::PRelu_810"
+   ],
+   "outputs": [
+    "/conv_5/model/model.0/conv/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_5/model/model.0/conv/prelu/PRelu_output_0",
+    "onnx::Conv_756",
+    "onnx::Conv_757"
+   ],
+   "outputs": [
+    "/conv_5/model/model.0/conv_dw/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 26,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv_5/model/model.0/conv_dw/conv/Conv_output_0",
+    "onnx::PRelu_811"
+   ],
+   "outputs": [
+    "/conv_5/model/model.0/conv_dw/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_5/model/model.0/conv_dw/prelu/PRelu_output_0",
+    "onnx::Conv_759",
+    "onnx::Conv_760"
+   ],
+   "outputs": [
+    "/conv_5/model/model.0/project/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Add",
+   "inputs": [
+    "/conv_45/project/conv/Conv_output_0",
+    "/conv_5/model/model.0/project/conv/Conv_output_0"
+   ],
+   "outputs": [
+    "/conv_5/model/model.0/Add_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_5/model/model.0/Add_output_0",
+    "onnx::Conv_762",
+    "onnx::Conv_763"
+   ],
+   "outputs": [
+    "/conv_5/model/model.1/conv/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv_5/model/model.1/conv/conv/Conv_output_0",
+    "onnx::PRelu_812"
+   ],
+   "outputs": [
+    "/conv_5/model/model.1/conv/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_5/model/model.1/conv/prelu/PRelu_output_0",
+    "onnx::Conv_765",
+    "onnx::Conv_766"
+   ],
+   "outputs": [
+    "/conv_5/model/model.1/conv_dw/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 26,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv_5/model/model.1/conv_dw/conv/Conv_output_0",
+    "onnx::PRelu_813"
+   ],
+   "outputs": [
+    "/conv_5/model/model.1/conv_dw/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_5/model/model.1/conv_dw/prelu/PRelu_output_0",
+    "onnx::Conv_768",
+    "onnx::Conv_769"
+   ],
+   "outputs": [
+    "/conv_5/model/model.1/project/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "GlobalAveragePool",
+   "inputs": [
+    "/conv_5/model/model.1/project/conv/Conv_output_0"
+   ],
+   "outputs": [
+    "/conv_5/model/model.1/se_module/avg_pool/GlobalAveragePool_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_5/model/model.1/se_module/avg_pool/GlobalAveragePool_output_0",
+    "onnx::Conv_771",
+    "onnx::Conv_772"
+   ],
+   "outputs": [
+    "/conv_5/model/model.1/se_module/fc1/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Relu",
+   "inputs": [
+    "/conv_5/model/model.1/se_module/fc1/Conv_output_0"
+   ],
+   "outputs": [
+    "/conv_5/model/model.1/se_module/relu/Relu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_5/model/model.1/se_module/relu/Relu_output_0",
+    "onnx::Conv_774",
+    "onnx::Conv_775"
+   ],
+   "outputs": [
+    "/conv_5/model/model.1/se_module/fc2/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Sigmoid",
+   "inputs": [
+    "/conv_5/model/model.1/se_module/fc2/Conv_output_0"
+   ],
+   "outputs": [
+    "/conv_5/model/model.1/se_module/sigmoid/Sigmoid_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Mul",
+   "inputs": [
+    "/conv_5/model/model.1/project/conv/Conv_output_0",
+    "/conv_5/model/model.1/se_module/sigmoid/Sigmoid_output_0"
+   ],
+   "outputs": [
+    "/conv_5/model/model.1/se_module/Mul_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Add",
+   "inputs": [
+    "/conv_5/model/model.0/Add_output_0",
+    "/conv_5/model/model.1/se_module/Mul_output_0"
+   ],
+   "outputs": [
+    "/conv_5/model/model.1/Add_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_5/model/model.1/Add_output_0",
+    "onnx::Conv_777",
+    "onnx::Conv_778"
+   ],
+   "outputs": [
+    "/conv_6_sep/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "PRelu",
+   "inputs": [
+    "/conv_6_sep/conv/Conv_output_0",
+    "onnx::PRelu_814"
+   ],
+   "outputs": [
+    "/conv_6_sep/prelu/PRelu_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "/conv_6_sep/prelu/PRelu_output_0",
+    "onnx::Conv_780",
+    "onnx::Conv_781"
+   ],
+   "outputs": [
+    "/conv_6_dw/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 512,
+    "kernel_shape": [
+     5,
+     5
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Reshape",
+   "inputs": [
+    "/conv_6_dw/conv/Conv_output_0",
+    "/conv_6_flatten/Constant_output_0"
+   ],
+   "outputs": [
+    "/conv_6_flatten/Reshape_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "MatMul",
+   "inputs": [
+    "/conv_6_flatten/Reshape_output_0",
+    "onnx::MatMul_818"
+   ],
+   "outputs": [
+    "/linear/MatMul_output_0"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "BatchNormalization",
+   "inputs": [
+    "/linear/MatMul_output_0",
+    "bn.weight",
+    "bn.bias",
+    "bn.running_mean",
+    "bn.running_var"
+   ],
+   "outputs": [
+    "/bn/BatchNormalization_output_0"
+   ],
+   "attrs": {
+    "epsilon": 9.999999747378752e-06,
+    "momentum": 0.8999999761581421
+   }
+  },
+  {
+   "op": "MatMul",
+   "inputs": [
+    "/bn/BatchNormalization_output_0",
+    "onnx::MatMul_819"
+   ],
+   "outputs": [
+    "logits"
+   ],
+   "attrs": {}
+  }
+ ]
+}

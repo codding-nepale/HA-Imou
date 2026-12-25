@@ -1,0 +1,2439 @@
+{
+ "format": 1,
+ "inputs": [
+  "input"
+ ],
+ "outputs": [
+  "cls_8",
+  "cls_16",
+  "cls_32",
+  "obj_8",
+  "obj_16",
+  "obj_32",
+  "bbox_8",
+  "bbox_16",
+  "bbox_32",
+  "kps_8",
+  "kps_16",
+  "kps_32"
+ ],
+ "meta": {
+  "size": [
+   640,
+   640
+  ],
+  "strides": [
+   8,
+   16,
+   32
+  ],
+  "score_threshold": 0.9,
+  "nms_threshold": 0.3,
+  "color_order": "bgr",
+  "opset": 13
+ },
+ "nodes": [
+  {
+   "op": "Conv",
+   "inputs": [
+    "input",
+    "420",
+    "421"
+   ],
+   "outputs": [
+    "419"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     2,
+     2
+    ]
+   }
+  },
+  {
+   "op": "Relu",
+   "inputs": [
+    "419"
+   ],
+   "outputs": [
+    "184"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "184",
+    "backbone.model0.conv2.conv1.weight",
+    "backbone.model0.conv2.conv1.bias"
+   ],
+   "outputs": [
+    "185"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "185",
+    "423",
+    "424"
+   ],
+   "outputs": [
+    "422"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 16,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Relu",
+   "inputs": [
+    "422"
+   ],
+   "outputs": [
+    "188"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "MaxPool",
+   "inputs": [
+    "188"
+   ],
+   "outputs": [
+    "189"
+   ],
+   "attrs": {
+    "ceil_mode": 0,
+    "kernel_shape": [
+     2,
+     2
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     2,
+     2
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "189",
+    "backbone.model1.conv1.conv1.weight",
+    "backbone.model1.conv1.conv1.bias"
+   ],
+   "outputs": [
+    "190"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "190",
+    "426",
+    "427"
+   ],
+   "outputs": [
+    "425"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 16,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Relu",
+   "inputs": [
+    "425"
+   ],
+   "outputs": [
+    "193"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "193",
+    "backbone.model1.conv2.conv1.weight",
+    "backbone.model1.conv2.conv1.bias"
+   ],
+   "outputs": [
+    "194"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "194",
+    "429",
+    "430"
+   ],
+   "outputs": [
+    "428"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 32,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Relu",
+   "inputs": [
+    "428"
+   ],
+   "outputs": [
+    "197"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "197",
+    "backbone.model2.conv1.conv1.weight",
+    "backbone.model2.conv1.conv1.bias"
+   ],
+   "outputs": [
+    "198"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "198",
+    "432",
+    "433"
+   ],
+   "outputs": [
+    "431"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 32,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Relu",
+   "inputs": [
+    "431"
+   ],
+   "outputs": [
+    "201"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "201",
+    "backbone.model2.conv2.conv1.weight",
+    "backbone.model2.conv2.conv1.bias"
+   ],
+   "outputs": [
+    "202"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "202",
+    "435",
+    "436"
+   ],
+   "outputs": [
+    "434"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 64,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Relu",
+   "inputs": [
+    "434"
+   ],
+   "outputs": [
+    "205"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "MaxPool",
+   "inputs": [
+    "205"
+   ],
+   "outputs": [
+    "206"
+   ],
+   "attrs": {
+    "ceil_mode": 0,
+    "kernel_shape": [
+     2,
+     2
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     2,
+     2
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "206",
+    "backbone.model3.conv1.conv1.weight",
+    "backbone.model3.conv1.conv1.bias"
+   ],
+   "outputs": [
+    "207"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "207",
+    "438",
+    "439"
+   ],
+   "outputs": [
+    "437"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 64,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Relu",
+   "inputs": [
+    "437"
+   ],
+   "outputs": [
+    "210"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "210",
+    "backbone.model3.conv2.conv1.weight",
+    "backbone.model3.conv2.conv1.bias"
+   ],
+   "outputs": [
+    "211"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "211",
+    "441",
+    "442"
+   ],
+   "outputs": [
+    "440"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 64,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Relu",
+   "inputs": [
+    "440"
+   ],
+   "outputs": [
+    "214"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "MaxPool",
+   "inputs": [
+    "214"
+   ],
+   "outputs": [
+    "215"
+   ],
+   "attrs": {
+    "ceil_mode": 0,
+    "kernel_shape": [
+     2,
+     2
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     2,
+     2
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "215",
+    "backbone.model4.conv1.conv1.weight",
+    "backbone.model4.conv1.conv1.bias"
+   ],
+   "outputs": [
+    "216"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "216",
+    "444",
+    "445"
+   ],
+   "outputs": [
+    "443"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 64,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Relu",
+   "inputs": [
+    "443"
+   ],
+   "outputs": [
+    "219"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "219",
+    "backbone.model4.conv2.conv1.weight",
+    "backbone.model4.conv2.conv1.bias"
+   ],
+   "outputs": [
+    "220"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "220",
+    "447",
+    "448"
+   ],
+   "outputs": [
+    "446"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 64,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Relu",
+   "inputs": [
+    "446"
+   ],
+   "outputs": [
+    "223"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "MaxPool",
+   "inputs": [
+    "223"
+   ],
+   "outputs": [
+    "224"
+   ],
+   "attrs": {
+    "ceil_mode": 0,
+    "kernel_shape": [
+     2,
+     2
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     2,
+     2
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "224",
+    "backbone.model5.conv1.conv1.weight",
+    "backbone.model5.conv1.conv1.bias"
+   ],
+   "outputs": [
+    "225"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "225",
+    "450",
+    "451"
+   ],
+   "outputs": [
+    "449"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 64,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Relu",
+   "inputs": [
+    "449"
+   ],
+   "outputs": [
+    "228"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "228",
+    "backbone.model5.conv2.conv1.weight",
+    "backbone.model5.conv2.conv1.bias"
+   ],
+   "outputs": [
+    "229"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "229",
+    "453",
+    "454"
+   ],
+   "outputs": [
+    "452"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 64,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Relu",
+   "inputs": [
+    "452"
+   ],
+   "outputs": [
+    "232"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "232",
+    "neck.lateral_convs.2.conv1.weight",
+    "neck.lateral_convs.2.conv1.bias"
+   ],
+   "outputs": [
+    "233"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "233",
+    "456",
+    "457"
+   ],
+   "outputs": [
+    "455"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 64,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Relu",
+   "inputs": [
+    "455"
+   ],
+   "outputs": [
+    "236"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Resize",
+   "inputs": [
+    "236",
+    "240",
+    "464"
+   ],
+   "outputs": [
+    "241"
+   ],
+   "attrs": {
+    "coordinate_transformation_mode": "asymmetric",
+    "cubic_coeff_a": -0.75,
+    "mode": "nearest",
+    "nearest_mode": "floor"
+   }
+  },
+  {
+   "op": "Add",
+   "inputs": [
+    "223",
+    "241"
+   ],
+   "outputs": [
+    "242"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "242",
+    "neck.lateral_convs.1.conv1.weight",
+    "neck.lateral_convs.1.conv1.bias"
+   ],
+   "outputs": [
+    "243"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "243",
+    "459",
+    "460"
+   ],
+   "outputs": [
+    "458"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 64,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Relu",
+   "inputs": [
+    "458"
+   ],
+   "outputs": [
+    "246"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Resize",
+   "inputs": [
+    "246",
+    "240",
+    "465"
+   ],
+   "outputs": [
+    "251"
+   ],
+   "attrs": {
+    "coordinate_transformation_mode": "asymmetric",
+    "cubic_coeff_a": -0.75,
+    "mode": "nearest",
+    "nearest_mode": "floor"
+   }
+  },
+  {
+   "op": "Add",
+   "inputs": [
+    "214",
+    "251"
+   ],
+   "outputs": [
+    "252"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "252",
+    "neck.lateral_convs.0.conv1.weight",
+    "neck.lateral_convs.0.conv1.bias"
+   ],
+   "outputs": [
+    "253"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "253",
+    "462",
+    "463"
+   ],
+   "outputs": [
+    "461"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 64,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Relu",
+   "inputs": [
+    "461"
+   ],
+   "outputs": [
+    "256"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "256",
+    "bbox_head.multi_level_cls.0.conv1.weight",
+    "bbox_head.multi_level_cls.0.conv1.bias"
+   ],
+   "outputs": [
+    "257"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "257",
+    "bbox_head.multi_level_cls.0.conv2.weight",
+    "bbox_head.multi_level_cls.0.conv2.bias"
+   ],
+   "outputs": [
+    "258"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "246",
+    "bbox_head.multi_level_cls.1.conv1.weight",
+    "bbox_head.multi_level_cls.1.conv1.bias"
+   ],
+   "outputs": [
+    "259"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "259",
+    "bbox_head.multi_level_cls.1.conv2.weight",
+    "bbox_head.multi_level_cls.1.conv2.bias"
+   ],
+   "outputs": [
+    "260"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "236",
+    "bbox_head.multi_level_cls.2.conv1.weight",
+    "bbox_head.multi_level_cls.2.conv1.bias"
+   ],
+   "outputs": [
+    "261"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "261",
+    "bbox_head.multi_level_cls.2.conv2.weight",
+    "bbox_head.multi_level_cls.2.conv2.bias"
+   ],
+   "outputs": [
+    "262"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "256",
+    "bbox_head.multi_level_bbox.0.conv1.weight",
+    "bbox_head.multi_level_bbox.0.conv1.bias"
+   ],
+   "outputs": [
+    "263"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "263",
+    "bbox_head.multi_level_bbox.0.conv2.weight",
+    "bbox_head.multi_level_bbox.0.conv2.bias"
+   ],
+   "outputs": [
+    "264"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 4,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "246",
+    "bbox_head.multi_level_bbox.1.conv1.weight",
+    "bbox_head.multi_level_bbox.1.conv1.bias"
+   ],
+   "outputs": [
+    "265"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "265",
+    "bbox_head.multi_level_bbox.1.conv2.weight",
+    "bbox_head.multi_level_bbox.1.conv2.bias"
+   ],
+   "outputs": [
+    "266"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 4,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "236",
+    "bbox_head.multi_level_bbox.2.conv1.weight",
+    "bbox_head.multi_level_bbox.2.conv1.bias"
+   ],
+   "outputs": [
+    "267"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "267",
+    "bbox_head.multi_level_bbox.2.conv2.weight",
+    "bbox_head.multi_level_bbox.2.conv2.bias"
+   ],
+   "outputs": [
+    "268"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 4,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "256",
+    "bbox_head.multi_level_obj.0.conv1.weight",
+    "bbox_head.multi_level_obj.0.conv1.bias"
+   ],
+   "outputs": [
+    "269"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "269",
+    "bbox_head.multi_level_obj.0.conv2.weight",
+    "bbox_head.multi_level_obj.0.conv2.bias"
+   ],
+   "outputs": [
+    "270"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "246",
+    "bbox_head.multi_level_obj.1.conv1.weight",
+    "bbox_head.multi_level_obj.1.conv1.bias"
+   ],
+   "outputs": [
+    "271"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "271",
+    "bbox_head.multi_level_obj.1.conv2.weight",
+    "bbox_head.multi_level_obj.1.conv2.bias"
+   ],
+   "outputs": [
+    "272"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "236",
+    "bbox_head.multi_level_obj.2.conv1.weight",
+    "bbox_head.multi_level_obj.2.conv1.bias"
+   ],
+   "outputs": [
+    "273"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "273",
+    "bbox_head.multi_level_obj.2.conv2.weight",
+    "bbox_head.multi_level_obj.2.conv2.bias"
+   ],
+   "outputs": [
+    "274"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "256",
+    "bbox_head.multi_level_kps.0.conv1.weight",
+    "bbox_head.multi_level_kps.0.conv1.bias"
+   ],
+   "outputs": [
+    "275"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "275",
+    "bbox_head.multi_level_kps.0.conv2.weight",
+    "bbox_head.multi_level_kps.0.conv2.bias"
+   ],
+   "outputs": [
+    "276"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 10,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "246",
+    "bbox_head.multi_level_kps.1.conv1.weight",
+    "bbox_head.multi_level_kps.1.conv1.bias"
+   ],
+   "outputs": [
+    "277"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "277",
+    "bbox_head.multi_level_kps.1.conv2.weight",
+    "bbox_head.multi_level_kps.1.conv2.bias"
+   ],
+   "outputs": [
+    "278"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 10,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "236",
+    "bbox_head.multi_level_kps.2.conv1.weight",
+    "bbox_head.multi_level_kps.2.conv1.bias"
+   ],
+   "outputs": [
+    "279"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     1
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Conv",
+   "inputs": [
+    "279",
+    "bbox_head.multi_level_kps.2.conv2.weight",
+    "bbox_head.multi_level_kps.2.conv2.bias"
+   ],
+   "outputs": [
+    "280"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 10,
+    "kernel_shape": [
+     3,
+     3
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Transpose",
+   "inputs": [
+    "258"
+   ],
+   "outputs": [
+    "281"
+   ],
+   "attrs": {
+    "perm": [
+     0,
+     2,
+     3,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Reshape",
+   "inputs": [
+    "281",
+    "290"
+   ],
+   "outputs": [
+    "291"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Sigmoid",
+   "inputs": [
+    "291"
+   ],
+   "outputs": [
+    "cls_8"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Transpose",
+   "inputs": [
+    "260"
+   ],
+   "outputs": [
+    "293"
+   ],
+   "attrs": {
+    "perm": [
+     0,
+     2,
+     3,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Reshape",
+   "inputs": [
+    "293",
+    "290"
+   ],
+   "outputs": [
+    "303"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Sigmoid",
+   "inputs": [
+    "303"
+   ],
+   "outputs": [
+    "cls_16"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Transpose",
+   "inputs": [
+    "262"
+   ],
+   "outputs": [
+    "305"
+   ],
+   "attrs": {
+    "perm": [
+     0,
+     2,
+     3,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Reshape",
+   "inputs": [
+    "305",
+    "290"
+   ],
+   "outputs": [
+    "315"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Sigmoid",
+   "inputs": [
+    "315"
+   ],
+   "outputs": [
+    "cls_32"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Transpose",
+   "inputs": [
+    "270"
+   ],
+   "outputs": [
+    "317"
+   ],
+   "attrs": {
+    "perm": [
+     0,
+     2,
+     3,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Reshape",
+   "inputs": [
+    "317",
+    "290"
+   ],
+   "outputs": [
+    "327"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Sigmoid",
+   "inputs": [
+    "327"
+   ],
+   "outputs": [
+    "obj_8"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Transpose",
+   "inputs": [
+    "272"
+   ],
+   "outputs": [
+    "329"
+   ],
+   "attrs": {
+    "perm": [
+     0,
+     2,
+     3,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Reshape",
+   "inputs": [
+    "329",
+    "290"
+   ],
+   "outputs": [
+    "339"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Sigmoid",
+   "inputs": [
+    "339"
+   ],
+   "outputs": [
+    "obj_16"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Transpose",
+   "inputs": [
+    "274"
+   ],
+   "outputs": [
+    "341"
+   ],
+   "attrs": {
+    "perm": [
+     0,
+     2,
+     3,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Reshape",
+   "inputs": [
+    "341",
+    "290"
+   ],
+   "outputs": [
+    "351"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Sigmoid",
+   "inputs": [
+    "351"
+   ],
+   "outputs": [
+    "obj_32"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Transpose",
+   "inputs": [
+    "264"
+   ],
+   "outputs": [
+    "353"
+   ],
+   "attrs": {
+    "perm": [
+     0,
+     2,
+     3,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Reshape",
+   "inputs": [
+    "353",
+    "362"
+   ],
+   "outputs": [
+    "bbox_8"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Transpose",
+   "inputs": [
+    "266"
+   ],
+   "outputs": [
+    "364"
+   ],
+   "attrs": {
+    "perm": [
+     0,
+     2,
+     3,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Reshape",
+   "inputs": [
+    "364",
+    "362"
+   ],
+   "outputs": [
+    "bbox_16"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Transpose",
+   "inputs": [
+    "268"
+   ],
+   "outputs": [
+    "375"
+   ],
+   "attrs": {
+    "perm": [
+     0,
+     2,
+     3,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Reshape",
+   "inputs": [
+    "375",
+    "362"
+   ],
+   "outputs": [
+    "bbox_32"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Transpose",
+   "inputs": [
+    "276"
+   ],
+   "outputs": [
+    "386"
+   ],
+   "attrs": {
+    "perm": [
+     0,
+     2,
+     3,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Reshape",
+   "inputs": [
+    "386",
+    "395"
+   ],
+   "outputs": [
+    "kps_8"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Transpose",
+   "inputs": [
+    "278"
+   ],
+   "outputs": [
+    "397"
+   ],
+   "attrs": {
+    "perm": [
+     0,
+     2,
+     3,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Reshape",
+   "inputs": [
+    "397",
+    "395"
+   ],
+   "outputs": [
+    "kps_16"
+   ],
+   "attrs": {}
+  },
+  {
+   "op": "Transpose",
+   "inputs": [
+    "280"
+   ],
+   "outputs": [
+    "408"
+   ],
+   "attrs": {
+    "perm": [
+     0,
+     2,
+     3,
+     1
+    ]
+   }
+  },
+  {
+   "op": "Reshape",
+   "inputs": [
+    "408",
+    "395"
+   ],
+   "outputs": [
+    "kps_32"
+   ],
+   "attrs": {}
+  }
+ ]
+}

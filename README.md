@@ -452,11 +452,19 @@ same models and the same results, faster.
 
 **The models**, all permissively licensed, which was a hard filter: YuNet
 (MIT) to find a face, SFace (Apache 2.0) to turn it into a vector, and
-MiniFASNet (Apache 2.0) to say whether it was alive. None is shipped in this
-repository. Each is converted ahead of time into a bundle, downloaded on
-first use into Home Assistant's own directory, and refused unless it matches
-a recorded SHA-256. The conversion tool lives in `tools/`, with the exact
-commands and the interpreter it needs.
+MiniFASNet (Apache 2.0) to say whether it was alive. Each is converted ahead
+of time into a bundle, downloaded on first use into Home Assistant's own
+directory, and refused unless it matches a recorded SHA-256. The conversion
+tool lives in `tools/`, with the exact commands and the interpreter it needs.
+
+The bundles themselves are in this repository under `models/`, each with the
+licence it is redistributed under, and are fetched over
+`raw.githubusercontent.com` **at a tag**, never at a branch, so that what an
+installation trusts cannot change under it. None of them is *shipped* with
+the integration: HACS installs `custom_components/imou_vd1_local/` alone, so
+80 MB of weights are downloaded once, by the households that enable
+recognition, and never as part of an update. `models/README.md` says where
+each came from.
 
 **What it can and cannot stop**, said plainly, because people will wire this
 to doors. A printed photograph: stopped. A face on a phone or tablet screen:
@@ -473,9 +481,10 @@ arrive: the temporal layer that reads the pulse and the micro-movements; the
 worker process that runs the models on demand and releases them after;
 enrolling known faces, with a quality gate that refuses a sample too poor to
 be worth keeping; and the entities and events that let an automation do
-anything with the result. The model bundles are not hosted yet either, so
-every download refuses today — by design, since a blank digest is better
-than an invented one.
+anything with the result. The model bundles themselves are published and
+every digest is recorded, so a machine with a line to the internet can now
+fetch and run them; a machine without one says the models are not installed
+and refuses the photograph, rather than keeping one it could not check.
 
 **On privacy, before anybody enrols anyone.** A door viewer watches a shared
 landing. Faces of neighbours are other people's biometric data, and the

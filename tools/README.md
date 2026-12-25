@@ -55,28 +55,51 @@ The run ends by printing the `_RECORDED` table of
 The same figures are in `<out>/manifest.json`. Never type a digest or a size by
 hand. It holds only the models in `<out>`: keep the entries of any it did not print.
 
-The same versions give the same bytes. Another torch may export the liveness
-models differently: that is not a fault, but the new digests must then be
-recorded and the new files published together.
+The same versions give the same bytes. Checked on 25 December 2026: a fresh
+environment built from the versions above reproduced all twelve files byte
+for byte, against digests recorded the day before. Another torch may export
+the liveness models differently: that is not a fault, but the new digests
+must then be recorded and the new files published together.
 
 ## Publishing
 
-`const.py` points at one GitHub release per model, tagged `model-<name>`, with
-the three files of `<out>/<name>/` as its assets. **Nothing is published yet,
-and where to publish is the repository owner's decision.**
+The bundles live in this repository, under `models/<name>/`, and `const.py`
+fetches them over `raw.githubusercontent.com`:
 
-The risk: HACS reads a repository's releases as versions of the integration.
-Releases tagged `model-*` here may therefore be **offered to users as versions
-they can install**. This has not been tried. The options:
+```
+https://raw.githubusercontent.com/codding-nepale/HA-Imou/<tag>/models/<name>/<file>
+```
 
-- publish them as **pre-releases**, which HACS hides unless the user asks for
-  betas (check it on a real HACS before relying on it);
-- host them in a **separate repository**, and change `_MODEL_RELEASES`;
-- host them **somewhere else** that serves plain HTTPS with a `Content-Length`.
+A GitHub release per model was the earlier plan and was dropped: HACS reads a
+repository's releases as versions of the integration, so releases tagged
+`model-*` risked being **offered to users as versions they can install**.
+Files under `models/` cannot be: HACS installs
+`custom_components/imou_vd1_local/` and nothing else.
+
+To publish a new set:
+
+1. Copy `<out>/<name>/{graph.json,weights.npz,model.onnx}` over
+   `models/<name>/`, keeping each `LICENSE` where it is.
+2. Paste the printed `_RECORDED` table into `const.py`.
+3. Commit, then **cut a new tag** — `models-2`, `models-3` — and point
+   `_MODEL_WEIGHTS` at it in the same commit.
+4. Push the commit and the tag together.
+
+**Never move an existing tag.** A URL on a branch, or a tag that moves, serves
+whatever it holds on the day, so the weights under an installation that
+already trusts them could change with nothing said. Moving one would not pass
+unnoticed — every digest would stop matching and every download would be
+refused by name — but that is the safety net, not the plan.
+
+`tests/vision/test_fetch.py` hashes everything under `models/` against the
+record and refuses a reference that is not pinned, so step 1 without step 2,
+or either without step 3, fails the test suite rather than the household.
 
 The weights are redistributed under their authors' licences, which ask to be
 passed on with them: YuNet is MIT, SFace and Silent-Face-Anti-Spoofing are
-Apache 2.0.
+Apache 2.0. Each `models/<name>/LICENSE` is a byte-for-byte copy of the
+upstream file, from the same pinned commit as the model; `models/README.md`
+records which file each came from and its SHA-256.
 
 ## Where the `meta` values come from
 

@@ -423,7 +423,7 @@ class ModelSource:
 # What the conversion tool wrote (tools/README.md): take these from its
 # output, never type one in. A file with nothing recorded is never
 # downloaded: a required one stops the fetch, an optional one is passed over.
-# Nothing has been published under the URLs below yet.
+# Every file below is published, under the tag named in _MODEL_WEIGHTS.
 _UNRECORDED = BundleFile(sha256="", size=0)
 
 _RECORDED: dict[str, dict[str, BundleFile]] = {
@@ -488,7 +488,22 @@ _RECORDED: dict[str, dict[str, BundleFile]] = {
     },
 }
 
-_MODEL_RELEASES = "https://github.com/codding-nepale/HA-Imou/releases/download"
+# The bundles are in this repository, under ``models/``, served as plain
+# files. HACS installs ``custom_components/imou_vd1_local/`` and nothing else,
+# so weights kept outside it are never offered to anybody as a version of the
+# integration -- which a GitHub release of them would have risked.
+#
+# The reference is a **tag**, never a branch. A URL on ``main`` serves
+# whatever ``main`` holds the day it is read, so the weights under an
+# installation that already trusts them could change with nothing said.
+# ``models-1`` is cut once, over the commit that added these files, and is
+# never moved. Moving it would not go unnoticed -- every digest above would
+# stop matching and every download would be refused by name -- but that is
+# the safety net, not the plan: newly converted weights get a new tag here,
+# new digests above, and the two are published together.
+_MODEL_WEIGHTS = (
+    "https://raw.githubusercontent.com/codding-nepale/HA-Imou/models-1/models"
+)
 
 
 def _model_source(name: str, recorded: dict[str, BundleFile]) -> ModelSource:
@@ -498,7 +513,7 @@ def _model_source(name: str, recorded: dict[str, BundleFile]) -> ModelSource:
     module is imported at startup, and the whole integration would go with it.
     """
     return ModelSource(
-        f"{_MODEL_RELEASES}/model-{name}",
+        f"{_MODEL_WEIGHTS}/{name}",
         {
             filename: recorded.get(filename, _UNRECORDED)
             for filename in ("graph.json", "weights.npz")
@@ -512,8 +527,12 @@ MODELS: dict[str, ModelSource] = {
     name: _model_source(name, recorded) for name, recorded in _RECORDED.items()
 }
 
-# Longest one file may take. The identity model is tens of megabytes and the
-# line may be slow; this only ends a transfer that is going nowhere.
+# Longest one file may take. The largest here is the identity model's 38.7 MB,
+# which this allows 64 kB/s to finish; a line slower than that would take an
+# hour over the four bundles and is better refused than waited on. It only
+# ends a transfer that is going nowhere.
 MODEL_DOWNLOAD_TIMEOUT = 600
-# A release download is redirected once to where the file really is.
+# raw.githubusercontent.com answered every file measured with a plain 200 and
+# no redirect at all (25 Dec 2026, from one line, through Fastly). The
+# headroom is for the day it does redirect, not for a hop known to be there.
 MODEL_MAX_REDIRECTS = 5
