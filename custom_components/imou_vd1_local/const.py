@@ -697,3 +697,18 @@ FACE_MAX_WAITING = 1
 # them, so both the whole and each sentence have a ceiling.
 FACE_MAX_REPLY_HEADER = 1 << 16
 FACE_MAX_TEXT = 500
+
+# -- The tap: frames for the face engine, decoded only while asked for --------
+
+# The width the frames are handed over at. **Chosen for bandwidth and memory,
+# not for speed**: detection takes 0.263 s on a picture this wide and 0.269 s
+# on the full 2880x1620, because YuNet runs at its own 640x640 input whatever it
+# is given (docs/superpowers/records/2026-12-25-face-cost.md). Narrowing it
+# would not make the engine any faster, only the faces smaller.
+FACE_TAP_WIDTH = 640
+# How long the tap waits for its first frame: a viewer's budget on a cold start
+# (FIRST_CHUNK_BUDGET), the wait for the next keyframe, one every 3.9 s, and
+# what ffmpeg's probe and decoder hold back.
+FACE_TAP_START_TIMEOUT = 35.0
+# And, past the seconds asked for, how much longer the rest may take.
+FACE_TAP_SLACK = 2.0
