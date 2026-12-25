@@ -86,14 +86,24 @@ What these do not carry, and what it costs
 * *The sensor's row pattern.* The real night frame carries a ripple every two
   and a third pixels, which is what ``screen.py``'s reading in counts was
   added to catch, and which made ninety-one crops of a dark corridor read as
-  a panel at 0.65. These night frames are smooth instead: their crops are
-  refused for carrying too little in the band, which is the same verdict from
-  the same guard, but they do not reproduce the pattern that made the guard
-  necessary. The one test that reads that pattern by name is left pointing at
-  the real frames.
+  a panel at 0.65 with nothing in front of the lens. This night frame is
+  smooth instead, and its crops are refused for carrying too little in the
+  band -- the same verdict from the same guard, on a frame that would not
+  have needed it. Read that test as proving the guard fires, not as proving
+  it was necessary; what proved that is on the owner's machine.
+* *The clock in the corner.* It is drawn here -- seven-segment figures on a
+  black band -- rather than burnt in by the camera. It reads as a grid, at
+  0.83 against the real frame's 0.73, which is the stated limit it exists
+  to keep asserted, but the strokes are a stand-in's.
 * *The three stills are not crops of the snapshot.* The owner's were; these
   are painted at the size his crops were, with the same corridor and a tile
   pitch chosen for that size.
+* *Three readings miss by enough to say out loud.* The settled snapshot is
+  55% flat where his is 85%, so it is refused for the same reason by a
+  narrower margin; it keeps 5.8% of its channel values at the top of the
+  scale where his keeps 2.9%; and the night frame's darkest hundredth sits
+  at 5 counts where his sits at 10. Each is recorded as what it is in
+  ``tests/vision/frames.py`` and asserted there, not rounded towards his.
 
 The constants below were fitted by measuring and adjusting, not derived.
 Change the painting and they want fitting again -- ``--check`` says by how
@@ -105,7 +115,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
