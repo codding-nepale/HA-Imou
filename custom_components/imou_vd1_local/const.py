@@ -518,7 +518,9 @@ def _model_source(name: str, recorded: dict[str, BundleFile]) -> ModelSource:
             filename: recorded.get(filename, _UNRECORDED)
             for filename in ("graph.json", "weights.npz")
         },
-        # What onnxruntime runs, where it can be imported.
+        # What onnxruntime runs. Recorded for every installation, so that one
+        # found on the disk is always checked; asked for only where
+        # onnxruntime can be imported, which is fetch.py's to decide.
         {"model.onnx": recorded.get("model.onnx", _UNRECORDED)},
     )
 

@@ -9,9 +9,20 @@ The four bundles the recognition engine runs. Each is a directory holding
 | `model.onnx` | the same model for onnxruntime, where it can be imported |
 | `LICENSE` | the model's own licence, verbatim from upstream |
 
-`model.onnx` is optional to an installation: the numpy path does not need it,
-and a fetch that cannot get it still produces a working bundle. The other two
-are not.
+`model.onnx` is the one file an installation may do without. Only onnxruntime
+opens it, and onnxruntime publishes no wheel for the musl that Home Assistant
+OS is built on — so a machine that cannot import it never asks for the file:
+
+| | files | downloaded once |
+|---|---|---|
+| where onnxruntime can be imported | 12 | 84,842,623 B — 80.91 MiB |
+| where it cannot (Home Assistant OS) | 8 | 42,427,523 B — 40.46 MiB |
+
+It stays recorded either way, so one that arrives wrong is refused and one
+already on the disk is read and checked like any other. A machine that gains
+onnxruntime later notices at the next set-up and fetches the bundle again;
+one that loses it keeps the file it already has rather than calling the
+bundle broken.
 
 ## Why they are here and not in `custom_components/`
 

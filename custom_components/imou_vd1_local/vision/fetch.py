@@ -1,6 +1,7 @@
 """Fetching a model's bundle, and refusing one that is not what was recorded.
 
-The weights are not in the repository: they are downloaded on first use into
+The bundles are published in this repository, under ``models/``, but they are
+not installed with the integration: they are downloaded on first use into
 Home Assistant's config directory. What arrives is handed to numpy and, where
 it can be, to onnxruntime, so nothing is trusted that does not match the size
 and SHA-256 recorded for it in ``MODELS``.
@@ -10,10 +11,12 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import re
 import shutil
 import tempfile
 from functools import partial
+from importlib.util import find_spec
 from pathlib import Path
 
 from aiohttp import ClientError, ClientTimeout
@@ -29,7 +32,12 @@ from ..const import (
     BundleFile,
     ModelSource,
 )
+# The one file an installation may decide against is the one the engine opens;
+# taking the name from there is what keeps the two from ever drifting apart.
+from .engine import ONNX_FILE
 from .errors import VisionDownloadError
+
+_LOGGER = logging.getLogger(__name__)
 
 _CHUNK = 64 * 1024
 _REDIRECTS = (301, 302, 303, 307, 308)
@@ -48,11 +56,16 @@ async def async_fetch_model(hass: HomeAssistant, name: str) -> Path:
 
     Every call reads and hashes the whole bundle, tens of megabytes for the
     largest: call it once when a model is set up, not for each frame.
+
+    Whether onnxruntime is installed is looked up afresh every call and never
+    remembered, so that a machine which gains it afterwards fetches the
+    ``model.onnx`` it skipped the next time a model is set up.
     """
     source = MODELS.get(name)
     if source is None:
         raise VisionDownloadError(f"unknown model: {name!r}")
     _check_source(name, source)
+    wanted = _wanted(source, runs_onnx=await hass.async_add_executor_job(_runs_onnx))
 
     root = Path(hass.config.path(DOMAIN, "models"))
     directory = root / name
@@ -60,10 +73,12 @@ async def async_fetch_model(hass: HomeAssistant, name: str) -> Path:
     # move their copy into place.
     locks: dict[str, asyncio.Lock] = hass.data.setdefault(_LOCKS, {})
     async with locks.setdefault(name, asyncio.Lock()):
-        if await hass.async_add_executor_job(_is_verified, directory, source):
+        if await hass.async_add_executor_job(
+            _is_verified, directory, source, wanted
+        ):
             return directory
         try:
-            await _async_replace(hass, directory, source)
+            await _async_replace(hass, directory, source, wanted)
         # A full disk and a dropped connection are alike to the caller. So is
         # a redirect to a host name that cannot be encoded, which aiohttp
         # raises as a UnicodeError of its own: the server chooses that name.
@@ -104,17 +119,65 @@ def _published(source: ModelSource) -> dict[str, BundleFile]:
     }
 
 
-def _is_verified(directory: Path, source: ModelSource) -> bool:
-    """Whether ``directory`` holds the required files, and no unrecorded one.
+def _runs_onnx() -> bool:
+    """Whether onnxruntime is installed here -- without importing it.
+
+    ``find_spec`` searches the filesystem, which may not be done on the event
+    loop: every caller hands this to an executor.
+
+    Anything it raises is a "no". A distribution half removed, a path hook of
+    its own, a namespace package where a module was expected: none of them is
+    an onnxruntime that could open a model, and the numpy engine runs every
+    model either way. The cost of answering "no" wrongly is bytes not
+    downloaded, never a model that will not run.
+    """
+    try:
+        return find_spec("onnxruntime") is not None
+    except Exception:
+        _LOGGER.debug("onnxruntime could not be looked for", exc_info=True)
+        return False
+
+
+def _wanted(source: ModelSource, *, runs_onnx: bool) -> dict[str, BundleFile]:
+    """Of everything recorded for ``source``, what this machine asks for.
+
+    ``model.onnx`` is the single file a machine may decide against: only
+    onnxruntime opens it, and where that cannot be imported nothing ever
+    would. Skipping it is about half a bundle's bytes left on the server.
+
+    It is a decision and not an omission, and the difference is kept sharp:
+    the file stays in the record, one that arrives wrong is still refused,
+    and one an earlier fetch left on the disk is still read and still
+    checked. The choosing is done among the optional files alone, so that a
+    required file can never be dropped by it, whatever it comes to be called.
+    """
+    optional = {
+        filename: expected
+        for filename, expected in _published(source).items()
+        if runs_onnx or filename != ONNX_FILE
+    }
+    return {**source.files, **optional}
+
+
+def _is_verified(
+    directory: Path, source: ModelSource, wanted: dict[str, BundleFile]
+) -> bool:
+    """Whether ``directory`` holds everything asked for, and no unrecorded file.
 
     Read again each time rather than taken on trust: the record changes with
     an update, a disk can damage a file, and the engine would open a
     ``model.onnx`` that had simply been left lying there.
+
+    Everything found is read, not only what was asked for. So a ``model.onnx``
+    fetched before onnxruntime was uninstalled is kept and checked rather than
+    counted against the bundle -- losing onnxruntime does not make a sound
+    bundle a broken one -- while asking for one that is not there does leave
+    the bundle incomplete, which is how gaining onnxruntime fetches it.
     """
     try:
         present = {path.name for path in directory.iterdir()}
         recorded = {**source.files, **_published(source)}
-        if not set(source.files) <= present <= set(recorded):
+        if not set(wanted) <= present <= set(recorded):
             return False
         for filename in present:
             expected = recorded[filename]
@@ -130,12 +193,20 @@ def _is_verified(directory: Path, source: ModelSource) -> bool:
 
 
 async def _async_replace(
-    hass: HomeAssistant, directory: Path, source: ModelSource
+    hass: HomeAssistant,
+    directory: Path,
+    source: ModelSource,
+    wanted: dict[str, BundleFile],
 ) -> None:
-    """Download the bundle beside ``directory``, then move it there."""
+    """Download the bundle beside ``directory``, then move it there.
+
+    The whole of ``wanted`` is fetched, never the one file that is missing:
+    a bundle is published in one step and never patched in place, so a
+    machine that has just gained onnxruntime downloads all of it again.
+    """
     staging = await hass.async_add_executor_job(_make_staging, directory)
     try:
-        for filename, expected in {**source.files, **_published(source)}.items():
+        for filename, expected in wanted.items():
             await _async_download(
                 hass,
                 URL(source.url) / filename,
@@ -215,6 +286,15 @@ async def _async_download(
                     raise VisionDownloadError(f"{label}: garbled redirect") from error
                 continue
             if optional and response.status in _NOT_PUBLISHED:
+                # Asked for only because something is recorded for it, so
+                # the server not having it is a fault in the publishing and
+                # not a state to pass over in silence: the bundle will come
+                # out short of it, and be fetched again at the next set-up.
+                _LOGGER.warning(
+                    "%s: recorded, but the server does not have it (HTTP %s)",
+                    label,
+                    response.status,
+                )
                 return
             if response.status != 200:
                 raise VisionDownloadError(f"{label}: HTTP status {response.status}")

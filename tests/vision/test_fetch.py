@@ -9,10 +9,16 @@ it names and no other.
 from __future__ import annotations
 
 import asyncio
+import builtins
 import hashlib
+import logging
 import re
 import shutil
+import sys
 import tempfile
+import threading
+import types
+from importlib.util import find_spec
 from pathlib import Path
 
 import pytest
@@ -20,7 +26,7 @@ from aiohttp import ClientError
 
 from custom_components.imou_vd1_local import const
 from custom_components.imou_vd1_local.const import MODELS, BundleFile, ModelSource
-from custom_components.imou_vd1_local.vision import fetch
+from custom_components.imou_vd1_local.vision import engine, fetch
 from custom_components.imou_vd1_local.vision.errors import (
     VisionDownloadError,
     VisionError,
@@ -85,6 +91,27 @@ def _one_byte_changed(body: bytes, where: int) -> bytes:
     """
     where %= len(body)
     return body[:where] + bytes([body[where] ^ 0xFF]) + body[where + 1 :]
+
+
+# Captured before any fixture puts something else there, so that the tests
+# about the look-up itself get the real one.
+REAL_RUNS_ONNX = fetch._runs_onnx
+
+
+@pytest.fixture(autouse=True)
+def with_onnxruntime(monkeypatch) -> None:
+    """Say onnxruntime is installed, which is what most of these assume.
+
+    It genuinely is not, where these tests run: it publishes no wheel for
+    this interpreter. Without this the optional file would be skipped and
+    every test about it would pass for the wrong reason.
+    """
+    monkeypatch.setattr(fetch, "_runs_onnx", lambda: True)
+
+
+def _without_onnxruntime(monkeypatch) -> None:
+    """A machine the optional file would never be opened on."""
+    monkeypatch.setattr(fetch, "_runs_onnx", lambda: False)
 
 
 @pytest.fixture(autouse=True)
@@ -192,8 +219,15 @@ async def test_an_onnx_model_altered_on_disk_is_not_trusted(
 
 @pytest.mark.parametrize("status", [404, 410])
 async def test_an_optional_file_that_is_not_published_is_done_without(
-    hass, aioclient_mock, root, monkeypatch, status
+    hass, aioclient_mock, root, monkeypatch, caplog, status
 ):
+    """The bundle is still built -- and the gap is said out loud.
+
+    Something is recorded for this file, so a server that does not have it
+    is a fault in the publishing. The bundle comes out short of it and is
+    asked for again at the next set-up, which is waste rather than damage;
+    the warning is what keeps it from being silent waste.
+    """
     monkeypatch.setitem(MODELS, "tiny", _with_onnx())
     _serve_all(aioclient_mock)
     _serve(aioclient_mock, "model.onnx", b"not found", status=status)
@@ -201,8 +235,52 @@ async def test_an_optional_file_that_is_not_published_is_done_without(
     await async_fetch_model(hass, "tiny")
 
     assert _on_disk(root) == ["tiny", "tiny/graph.json", "tiny/weights.npz"]
-    aioclient_mock.clear_requests()
+    # A warning, and not a debug line: the harness captures both, so saying
+    # only that the words appear somewhere would not notice it being
+    # quietened to where no owner ever reads it.
+    warned = [
+        record
+        for record in caplog.records
+        if record.levelno == logging.WARNING
+        and "recorded, but the server does not have it" in record.getMessage()
+    ]
+    assert len(warned) == 1
+    assert "tiny/model.onnx" in warned[0].getMessage()
+    assert str(status) in warned[0].getMessage()
+
+
+@pytest.mark.parametrize("status", [404, 410])
+async def test_an_unpublished_optional_file_is_asked_for_again_next_time(
+    hass, aioclient_mock, monkeypatch, status
+):
+    """Because onnxruntime is here, so that file is one this machine wants."""
+    monkeypatch.setitem(MODELS, "tiny", _with_onnx())
+    _serve_all(aioclient_mock)
+    _serve(aioclient_mock, "model.onnx", b"not found", status=status)
     await async_fetch_model(hass, "tiny")
+    aioclient_mock.clear_requests()
+    _serve_all(aioclient_mock)
+    _serve(aioclient_mock, "model.onnx", b"not found", status=status)
+
+    await async_fetch_model(hass, "tiny")
+
+    assert aioclient_mock.call_count == 3
+
+
+@pytest.mark.parametrize("status", [404, 410])
+async def test_without_onnxruntime_an_unpublished_file_settles_at_once(
+    hass, aioclient_mock, monkeypatch, status
+):
+    """Its twin: a file this machine never wanted leaves nothing outstanding."""
+    monkeypatch.setitem(MODELS, "tiny", _with_onnx())
+    _without_onnxruntime(monkeypatch)
+    _serve_all(aioclient_mock)
+    _serve(aioclient_mock, "model.onnx", b"not found", status=status)
+    await async_fetch_model(hass, "tiny")
+    aioclient_mock.clear_requests()
+
+    await async_fetch_model(hass, "tiny")
+
     assert aioclient_mock.call_count == 0
 
 
@@ -805,6 +883,252 @@ def test_every_published_bundle_carries_the_licence_it_is_redistributed_under():
         assert licence.is_file(), name
         assert licence.stat().st_size > 0, name
         assert "LICENSE" not in {*source.files, *source.optional}, name
+
+
+# -- whether this machine asks for the file onnxruntime would open ----------
+
+
+def test_the_file_an_installation_may_skip_is_the_one_the_engine_opens():
+    """One name, in one place: fetch skips exactly what engine opens."""
+    assert fetch.ONNX_FILE == engine.ONNX_FILE
+    for name, source in _listed().items():
+        assert set(source.optional) == {engine.ONNX_FILE}, name
+
+
+@pytest.mark.parametrize("runs_onnx", [True, False])
+def test_what_is_asked_for_is_the_record_less_at_most_the_onnx_model(runs_onnx):
+    """Skipped by policy, never by accident.
+
+    The one file a machine may decide against is ``model.onnx``, and only
+    when onnxruntime is not there to open it. Every other recorded file is
+    asked for whatever the policy says, and nothing is invented.
+    """
+    for name, source in _listed().items():
+        wanted = fetch._wanted(source, runs_onnx=runs_onnx)
+        recorded = {**source.files, **source.optional}
+        assert set(recorded) - set(wanted) == (
+            set() if runs_onnx else {engine.ONNX_FILE}
+        ), name
+        assert set(source.files) <= set(wanted), name
+        assert set(wanted) <= set(recorded), name
+        # The record travels with the name: a file is asked for at the size
+        # and digest recorded for it, never at another's.
+        for filename, expected in wanted.items():
+            assert expected == recorded[filename], (name, filename)
+
+
+def test_an_optional_file_with_nothing_recorded_is_skipped_either_way():
+    """A blank record is how a model says it publishes no onnx at all."""
+    source = ModelSource(
+        BASE,
+        {"graph.json": _recorded(GRAPH)},
+        {"model.onnx": BundleFile(sha256="", size=0)},
+    )
+    for runs_onnx in (True, False):
+        assert set(fetch._wanted(source, runs_onnx=runs_onnx)) == {"graph.json"}
+
+
+def test_onnxruntime_is_found_when_a_spec_comes_back(monkeypatch):
+    monkeypatch.setattr(
+        fetch, "find_spec", lambda name: types.SimpleNamespace(name=name)
+    )
+    assert REAL_RUNS_ONNX() is True
+
+
+def test_onnxruntime_is_not_found_when_no_spec_comes_back(monkeypatch):
+    monkeypatch.setattr(fetch, "find_spec", lambda name: None)
+    assert REAL_RUNS_ONNX() is False
+
+
+@pytest.mark.parametrize(
+    "blew_up",
+    [
+        ImportError("half removed"),
+        ModuleNotFoundError("no parent"),
+        ValueError("__spec__ is None"),
+        AttributeError("no loader"),
+        TypeError("a path entry of its own"),
+        RuntimeError("a finder that threw"),
+        OSError("the disk said no"),
+        RecursionError("a path hook that loops"),
+    ],
+)
+def test_a_look_up_that_cannot_answer_says_no_onnxruntime(monkeypatch, blew_up):
+    """Any failure is a "no", because numpy runs the model either way.
+
+    Being wrong here costs bytes that were not downloaded. Being wrong the
+    other way would hand the engine a file nothing had checked for it.
+    """
+
+    def raise_it(name: str):
+        raise blew_up
+
+    monkeypatch.setattr(fetch, "find_spec", raise_it)
+    assert REAL_RUNS_ONNX() is False
+
+
+def test_the_look_up_is_the_real_one_on_this_machine():
+    """No wheel exists for this interpreter, so it must answer no.
+
+    Without this every test above could be passing against a stub while the
+    real look-up was broken.
+    """
+    assert REAL_RUNS_ONNX() is False
+    assert find_spec("onnxruntime") is None
+
+
+async def test_looking_for_onnxruntime_does_not_import_it(
+    hass, aioclient_mock, monkeypatch
+):
+    """Importing it would load a native library on every fetch."""
+    monkeypatch.setattr(fetch, "_runs_onnx", REAL_RUNS_ONNX)
+    imported = builtins.__import__
+
+    def refuse(name, *arguments, **options):
+        if name == "onnxruntime" or name.startswith("onnxruntime."):
+            raise AssertionError("onnxruntime was imported")
+        return imported(name, *arguments, **options)
+
+    monkeypatch.setattr(builtins, "__import__", refuse)
+    _serve_all(aioclient_mock)
+
+    await async_fetch_model(hass, "tiny")
+
+    assert "onnxruntime" not in sys.modules
+
+
+async def test_the_look_up_is_not_made_on_the_event_loop(
+    hass, aioclient_mock, monkeypatch
+):
+    """``find_spec`` reads the filesystem, which the loop may not do."""
+    ran_on: list[int] = []
+
+    def note() -> bool:
+        ran_on.append(threading.get_ident())
+        return REAL_RUNS_ONNX()
+
+    monkeypatch.setattr(fetch, "_runs_onnx", note)
+    _serve_all(aioclient_mock)
+    loop = threading.get_ident()
+
+    await async_fetch_model(hass, "tiny")
+
+    assert ran_on
+    assert loop not in ran_on
+
+
+async def test_without_onnxruntime_the_onnx_model_is_never_asked_for(
+    hass, aioclient_mock, root, monkeypatch
+):
+    monkeypatch.setitem(MODELS, "tiny", _with_onnx())
+    _without_onnxruntime(monkeypatch)
+    # It would be served, and would match, were it asked for at all.
+    _serve_all(aioclient_mock)
+    _serve(aioclient_mock, "model.onnx", ONNX)
+
+    await async_fetch_model(hass, "tiny")
+
+    assert aioclient_mock.call_count == 2
+    assert _on_disk(root) == ["tiny", "tiny/graph.json", "tiny/weights.npz"]
+
+
+async def test_without_onnxruntime_the_bundle_is_not_fetched_again(
+    hass, aioclient_mock, monkeypatch
+):
+    monkeypatch.setitem(MODELS, "tiny", _with_onnx())
+    _without_onnxruntime(monkeypatch)
+    _serve_all(aioclient_mock)
+    await async_fetch_model(hass, "tiny")
+    aioclient_mock.clear_requests()
+
+    await async_fetch_model(hass, "tiny")
+
+    assert aioclient_mock.call_count == 0
+
+
+async def test_gaining_onnxruntime_brings_the_onnx_model_down(
+    hass, aioclient_mock, root, monkeypatch
+):
+    """The answer picked for the machine that installs onnxruntime later.
+
+    The look-up is made afresh on every call, so the next set-up sees the
+    file is wanted and missing, and fetches the whole bundle again -- never
+    patching one file into a directory that is already published.
+    """
+    monkeypatch.setitem(MODELS, "tiny", _with_onnx())
+    here = {"onnxruntime": False}
+    monkeypatch.setattr(fetch, "_runs_onnx", lambda: here["onnxruntime"])
+    _serve_all(aioclient_mock)
+    _serve(aioclient_mock, "model.onnx", ONNX)
+    directory = await async_fetch_model(hass, "tiny")
+    assert not (directory / "model.onnx").exists()
+    aioclient_mock.clear_requests()
+    _serve_all(aioclient_mock)
+    _serve(aioclient_mock, "model.onnx", ONNX)
+
+    here["onnxruntime"] = True
+    await async_fetch_model(hass, "tiny")
+
+    assert (directory / "model.onnx").read_bytes() == ONNX
+    assert aioclient_mock.call_count == 3
+    assert _on_disk(root) == [
+        "tiny",
+        "tiny/graph.json",
+        "tiny/model.onnx",
+        "tiny/weights.npz",
+    ]
+
+
+async def test_losing_onnxruntime_leaves_a_sound_bundle_alone(
+    hass, aioclient_mock, root, monkeypatch
+):
+    """Its twin: the file stays, is still checked, and nothing is fetched.
+
+    An onnx on the disk of a machine that can no longer open it is not a
+    corrupt bundle.
+    """
+    monkeypatch.setitem(MODELS, "tiny", _with_onnx())
+    _serve_all(aioclient_mock)
+    _serve(aioclient_mock, "model.onnx", ONNX)
+    directory = await async_fetch_model(hass, "tiny")
+    aioclient_mock.clear_requests()
+
+    _without_onnxruntime(monkeypatch)
+    await async_fetch_model(hass, "tiny")
+
+    assert aioclient_mock.call_count == 0
+    assert (directory / "model.onnx").read_bytes() == ONNX
+
+
+@pytest.mark.parametrize("runs_onnx", [True, False])
+@pytest.mark.parametrize("spoiled", ["graph.json", "weights.npz", "model.onnx"])
+async def test_a_file_on_disk_that_does_not_match_is_refetched_either_way(
+    hass, aioclient_mock, root, monkeypatch, spoiled, runs_onnx
+):
+    """What is on the disk is read whether this machine asked for it or not.
+
+    An onnx fetched before onnxruntime was removed is still hashed, so a
+    damaged one is still thrown out -- and thrown out, not kept, since the
+    machine no longer asks for it.
+    """
+    monkeypatch.setitem(MODELS, "tiny", _with_onnx())
+    _serve_all(aioclient_mock)
+    _serve(aioclient_mock, "model.onnx", ONNX)
+    directory = await async_fetch_model(hass, "tiny")
+    body = {**BODIES, "model.onnx": ONNX}[spoiled]
+    (directory / spoiled).write_bytes(_one_byte_changed(body, 0))
+    aioclient_mock.clear_requests()
+    _serve_all(aioclient_mock)
+    _serve(aioclient_mock, "model.onnx", ONNX)
+    monkeypatch.setattr(fetch, "_runs_onnx", lambda: runs_onnx)
+
+    await async_fetch_model(hass, "tiny")
+
+    assert aioclient_mock.call_count == (3 if runs_onnx else 2)
+    expected = ["tiny", "tiny/graph.json", "tiny/weights.npz"]
+    if runs_onnx:
+        expected.insert(2, "tiny/model.onnx")
+    assert _on_disk(root) == expected
 
 
 def test_a_download_error_is_a_vision_error():

@@ -462,9 +462,11 @@ licence it is redistributed under, and are fetched over
 `raw.githubusercontent.com` **at a tag**, never at a branch, so that what an
 installation trusts cannot change under it. None of them is *shipped* with
 the integration: HACS installs `custom_components/imou_vd1_local/` alone, so
-80 MB of weights are downloaded once, by the households that enable
-recognition, and never as part of an update. `models/README.md` says where
-each came from.
+the weights are downloaded once, by the households that enable recognition,
+and never as part of an update — **40.5 MiB** on Home Assistant OS, which
+cannot import `onnxruntime` and so is never sent the four `model.onnx` that
+only `onnxruntime` opens, and **80.9 MiB** where it can be imported and the
+faster path is worth having. `models/README.md` says where each came from.
 
 **What it can and cannot stop**, said plainly, because people will wire this
 to doors. A printed photograph: stopped. A face on a phone or tablet screen:
