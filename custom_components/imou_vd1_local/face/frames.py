@@ -178,6 +178,19 @@ class Tap:
             )
             await self._let_go(process, feeder, listener, over)
 
+    async def close(self) -> None:
+        """Ends the subscriptions still waiting to leave.
+
+        **Only for a stream about to be shut down.** A subscription cancelled
+        while the pipeline starts keeps its place (see ``_let_go``), and only
+        that shutdown takes it back.
+        """
+        leaving = list(self._leaving)
+        for task in leaving:
+            task.cancel()
+        if leaving:
+            await asyncio.wait(leaving, timeout=_PARTING)
+
     async def _collect(
         self,
         process: asyncio.subprocess.Process,

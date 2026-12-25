@@ -1,0 +1,440 @@
+"""``look``: only in always-on video, and nothing held once it has answered."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import functools
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+
+from custom_components.imou_vd1_local import face
+from custom_components.imou_vd1_local.const import (
+    DOMAIN,
+    FACE_BARS_FILE,
+    FACE_LOOK_SECONDS,
+    FACE_MAX_WAITING,
+    FACE_MODELS,
+    POWER_MODE_AOV,
+    POWER_MODE_DATA,
+    PROVISIONAL_FACE_BARS,
+    SIGNAL_POWER_MODE,
+)
+from custom_components.imou_vd1_local.face import client, frames
+from custom_components.imou_vd1_local.vision import fetch
+from custom_components.imou_vd1_local.vision.verdict import (
+    UNDETERMINED,
+    Verdict,
+)
+
+ROOT = Path(__file__).parents[2]
+DEVICE = "DEVICE"
+ANSWER = Verdict(UNDETERMINED, 0.0, "the engine's", {}, {}, {}, 1, 1.0)
+
+
+def pictures(count: int = 3, then: str = "") -> tuple[str, ...]:
+    """In ffmpeg's place: ``count`` pictures of 4 x 2, four seconds apart."""
+    script = f"""
+import sys, time
+for n in range({count}):
+    sys.stderr.write(
+        "[Parsed_showinfo_2 @ 0x1] n: %d pts: %d pts_time:0 fmt:bgr24 "
+        "s:4x2 i:P iskey:1\\n" % (n, n * 4_000_000)
+    )
+    sys.stderr.flush()
+    sys.stdout.buffer.write(bytes([n]) * 24)
+    sys.stdout.buffer.flush()
+{then}
+"""
+    return (sys.executable, "-c", script)
+
+
+STALLS = "time.sleep(600)"
+
+
+class Source:
+    """A live stream that says how many are on it."""
+
+    def __init__(self, *, silent: bool = False):
+        self.silent = silent
+        self.asked: list[bool] = []
+        self.open = 0
+
+    async def subscribe(self, keepalive: bool = True):
+        self.asked.append(keepalive)
+        self.open += 1
+        try:
+            while True:
+                # Silent, it is a stream already shut down: nothing comes.
+                await asyncio.sleep(600 if self.silent else 0.01)
+                yield b""
+        finally:
+            self.open -= 1
+
+
+class Asked:
+    """A worker that records what it is asked and answers when let."""
+
+    def __init__(self, hass=None):
+        self.questions = []
+        self.asking = asyncio.Event()
+        self.answer = asyncio.Event()
+        self.answer.set()
+        self.closed = False
+
+    async def ask(self, frames_, times, light, bars):
+        self.questions.append((frames_, times, light, bars))
+        self.asking.set()
+        await self.answer.wait()
+        return ANSWER
+
+    async def close(self):
+        self.closed = True
+
+
+@pytest.fixture
+def home(hass):
+    # Short on purpose: a Unix socket's path has about a hundred bytes.
+    made = Path(tempfile.mkdtemp(prefix="vd1-"))
+    hass.config.config_dir = str(made)
+    yield made
+    shutil.rmtree(made, ignore_errors=True)
+
+
+@pytest.fixture
+def source(hass, entry, home):
+    made = Source()
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = SimpleNamespace(
+        stream=made, coordinator=SimpleNamespace(device_id=DEVICE)
+    )
+    hass.data[POWER_MODE_DATA] = {entry.entry_id: POWER_MODE_AOV}
+    return made
+
+
+@pytest.fixture
+def fetched(monkeypatch):
+    names = []
+
+    async def fetch_model(hass, name):
+        names.append(name)
+
+    monkeypatch.setattr(fetch, "async_fetch_model", fetch_model)
+    return names
+
+
+@pytest.fixture
+def worker(monkeypatch, fetched):
+    made = Asked()
+    monkeypatch.setattr(client, "Worker", lambda hass: made)
+    return made
+
+
+@pytest.fixture
+def decoder(monkeypatch):
+    """Chooses what stands where ffmpeg would."""
+    real = frames.Tap
+
+    def use(command):
+        monkeypatch.setattr(
+            frames, "Tap", functools.partial(real, command=command)
+        )
+
+    use(pictures())
+    return use
+
+
+def switch_to(hass, entry, mode):
+    """What the power switch does when it learns the mode."""
+    hass.data[POWER_MODE_DATA][entry.entry_id] = mode
+    async_dispatcher_send(hass, f"{SIGNAL_POWER_MODE}_{DEVICE}")
+
+
+async def until(true):
+    async with asyncio.timeout(5):
+        while not true():
+            await asyncio.sleep(0.01)
+
+
+def refused(verdict, *words):
+    assert isinstance(verdict, Verdict)
+    assert verdict.name == UNDETERMINED
+    assert verdict.conditions["refused"] is True
+    for word in words:
+        assert word in verdict.why
+
+
+async def test_outside_always_on_video_it_refuses_and_says_so(
+    hass, entry, source, worker, decoder, fetched
+):
+    hass.data[POWER_MODE_DATA][entry.entry_id] = 3
+
+    refused(await face.look(hass, entry), "always-on video")
+
+    # Refused without troubling the peephole, the network or the worker.
+    assert not source.asked and not worker.questions and not fetched
+
+
+@pytest.mark.parametrize("shelf", [None, {}, "none"])
+async def test_an_unknown_mode_is_treated_as_not_aov(
+    hass, entry, source, worker, decoder, shelf
+):
+    if shelf == "none":
+        hass.data[POWER_MODE_DATA] = {entry.entry_id: None}
+    elif shelf is None:
+        del hass.data[POWER_MODE_DATA]
+    else:
+        hass.data[POWER_MODE_DATA] = shelf
+
+    refused(await face.look(hass, entry), "always-on video")
+    assert not source.asked and not worker.questions
+
+
+async def test_an_entry_that_is_not_set_up_is_refused(hass, entry, home):
+    refused(await face.look(hass, entry), "not set up")
+
+
+async def test_in_aov_the_worker_is_asked_with_frames_times_and_light(
+    hass, entry, source, worker, decoder, fetched
+):
+    assert await face.look(hass, entry) is ANSWER
+
+    [(got, times, light, bars)] = worker.questions
+    # Four seconds apart: the take stops once it spans what was asked for.
+    assert times == [0.0, 4.0, 8.0] and FACE_LOOK_SECONDS <= times[-1]
+    assert [int(one[0, 0, 0]) for one in got] == [0, 1, 2]
+    assert light == "infrared" and not bars.measured
+    assert tuple(fetched) == FACE_MODELS
+    assert source.asked == [True] and source.open == 0
+
+
+async def test_the_bars_written_at_this_door_are_the_ones_sent(
+    hass, entry, source, worker, decoder, home
+):
+    (home / DOMAIN).mkdir()
+    (home / DOMAIN / FACE_BARS_FILE).write_text(
+        json.dumps(PROVISIONAL_FACE_BARS)
+    )
+
+    await face.look(hass, entry)
+
+    assert worker.questions[0][3].measured is True
+
+
+async def test_the_verdict_carries_that_its_bars_are_provisional(
+    hass, entry, source, decoder, home
+):
+    # End to end: the real worker and models, verified where they would be.
+    for name in FACE_MODELS:
+        shutil.copytree(
+            ROOT / "models" / name,
+            home / DOMAIN / "models" / name,
+            # A bundle holds nothing that is not recorded, or it is fetched.
+            ignore=shutil.ignore_patterns("LICENSE"),
+        )
+
+    decoder(pictures(30))
+    try:
+        verdict = await face.look(hass, entry)
+    finally:
+        hass.data[DOMAIN].clear()
+        await face.async_release(hass, entry)
+
+    assert "refused" not in verdict.conditions, verdict.why
+    assert verdict.conditions["measured"] is False
+    assert source.open == 0
+
+
+async def test_a_model_that_cannot_be_had_stops_the_run_before_the_wake(
+    hass, entry, source, worker, decoder, monkeypatch
+):
+    async def fetch_model(hass, name):
+        raise OSError(f"no {name}")
+
+    monkeypatch.setattr(fetch, "async_fetch_model", fetch_model)
+
+    refused(await face.look(hass, entry), "no yunet")
+    assert not source.asked and not worker.questions
+
+
+async def test_a_mode_change_during_the_take_abandons_the_run(
+    hass, entry, source, worker, decoder
+):
+    # Review Focus 4
+    decoder(pictures(1, STALLS))
+    looking = asyncio.create_task(face.look(hass, entry))
+    await until(lambda: source.open)
+
+    switch_to(hass, entry, 3)
+    async with asyncio.timeout(5):
+        verdict = await looking
+
+    refused(verdict, "left always-on video")
+    assert not worker.questions
+    await until(lambda: not source.open)
+
+
+async def test_a_mode_change_while_the_engine_judges_abandons_the_run(
+    hass, entry, source, worker, decoder
+):
+    worker.answer.clear()
+    looking = asyncio.create_task(face.look(hass, entry))
+    await worker.asking.wait()
+
+    switch_to(hass, entry, 3)
+    # Back again before the answer: the run stays lost.
+    switch_to(hass, entry, POWER_MODE_AOV)
+    worker.answer.set()
+
+    refused(await looking, "left always-on video")
+
+
+async def test_a_signal_that_leaves_the_mode_at_aov_changes_nothing(
+    hass, entry, source, worker, decoder
+):
+    worker.answer.clear()
+    looking = asyncio.create_task(face.look(hass, entry))
+    await worker.asking.wait()
+
+    switch_to(hass, entry, POWER_MODE_AOV)
+    worker.answer.set()
+
+    assert await looking is ANSWER
+
+
+@pytest.mark.parametrize(
+    "command", [pictures(0), ("/nowhere/ffmpeg",)], ids=["empty", "absent"]
+)
+async def test_it_releases_the_hold_on_the_peephole_even_when_it_refuses(
+    hass, entry, source, worker, decoder, command
+):
+    decoder(command)
+
+    refused(await face.look(hass, entry))
+
+    await until(lambda: not source.open)
+    assert not worker.questions
+
+
+async def test_the_callers_cancellation_passes_through_and_leaves_nothing(
+    hass, entry, source, worker, decoder
+):
+    decoder(pictures(1, STALLS))
+    looking = asyncio.create_task(face.look(hass, entry))
+    await until(lambda: source.open)
+
+    looking.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await looking
+
+    await until(lambda: not source.open)
+
+
+async def test_unload_ends_a_take_on_a_stream_that_says_nothing_more(
+    hass, entry, source, worker, decoder
+):
+    source.silent = True
+    decoder(pictures(1, STALLS))
+    looking = asyncio.create_task(face.look(hass, entry))
+    await until(lambda: source.open)
+
+    del hass.data[DOMAIN][entry.entry_id]
+    async with asyncio.timeout(5):
+        await face.async_release(hass, entry)
+
+    assert source.open == 0
+    refused(await looking, "unloaded")
+
+
+async def test_one_worker_is_kept_and_closed_with_the_last_entry(
+    hass, entry, source, decoder, fetched, monkeypatch
+):
+    made = []
+    monkeypatch.setattr(
+        client, "Worker", lambda hass: made.append(Asked()) or made[-1]
+    )
+    await face.look(hass, entry)
+    await face.look(hass, entry)
+    assert len(made) == 1
+
+    hass.data[DOMAIN]["another"] = object()
+    runtime = hass.data[DOMAIN].pop(entry.entry_id)
+    await face.async_release(hass, entry)
+    assert not made[0].closed
+
+    hass.data[DOMAIN] = {entry.entry_id: runtime}
+    hass.data[DOMAIN].clear()
+    await face.async_release(hass, entry)
+    assert made[0].closed
+
+    # Closed for good, so the next setup gets a new one.
+    hass.data[DOMAIN] = {entry.entry_id: runtime}
+    await face.look(hass, entry)
+    assert len(made) == 2
+
+
+async def test_no_more_runs_are_taken_than_the_worker_would_answer(
+    hass, entry, source, worker, decoder
+):
+    worker.answer.clear()
+    running = [
+        asyncio.create_task(face.look(hass, entry))
+        for _ in range(FACE_MAX_WAITING + 1)
+    ]
+    await until(lambda: len(worker.questions) == len(running))
+
+    refused(await face.look(hass, entry), "already in hand")
+
+    worker.answer.set()
+    assert await asyncio.gather(*running) == [ANSWER] * len(running)
+
+
+def test_importing_the_entry_brings_no_engine():
+    script = (
+        "import sys, custom_components.imou_vd1_local.face.asking\n"
+        "package = 'custom_components.imou_vd1_local.'\n"
+        "print([n for n in ('face.client', 'face.frames', 'vision') "
+        "if package + n in sys.modules])"
+    )
+    said = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=ROOT, capture_output=True, text=True, check=True,
+    )
+    assert said.stdout.strip() == "[]"
+
+
+async def test_unload_lets_the_faces_go_before_the_stream(
+    hass, entry, monkeypatch
+):
+    import custom_components.imou_vd1_local as component
+
+    order = []
+
+    def step(name):
+        async def done(*args):
+            order.append(name)
+            return True
+
+        return done
+
+    monkeypatch.setattr(
+        hass.config_entries, "async_unload_platforms", step("platforms")
+    )
+    monkeypatch.setattr(component, "async_release_recorder", step("recorder"))
+    monkeypatch.setattr(component, "async_release_faces", step("faces"))
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = SimpleNamespace(
+        hls=SimpleNamespace(async_shutdown=step("hls")),
+        stream=SimpleNamespace(async_shutdown=step("stream")),
+        cloud=SimpleNamespace(async_close=step("cloud")),
+    )
+
+    assert await component.async_unload_entry(hass, entry)
+
+    assert order.index("faces") < order.index("stream")

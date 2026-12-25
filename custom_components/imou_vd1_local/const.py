@@ -712,3 +712,31 @@ FACE_TAP_WIDTH = 640
 FACE_TAP_START_TIMEOUT = 35.0
 # And, past the seconds asked for, how much longer the rest may take.
 FACE_TAP_SLACK = 2.0
+
+# -- Looking: what one run of face recognition asks of the peephole -----------
+
+# Where the feature keeps its worker, its taps and its runs in ``hass.data``.
+FACE_DATA = f"{DOMAIN}_face"
+# The bundles a run needs, all of them the worker's: ``face/worker.py``.
+FACE_MODELS = ("yunet", "liveness_v2", "liveness_v1se")
+
+# The frame budget, as seconds of the stream. **It keeps the pulse and gives up
+# the visitor's patience**, since without the pulse no verdict is ever ``live``.
+#
+# 4.53 s is the shortest run the pulse reads at 15 frames a second
+# (``vision/take.py``), and about 2 s more is for the corridor's light, which
+# comes on with the visitor: those frames are trimmed before anything is read.
+# 15 a second is one capture of the owner's peephole, 676 frames over 45.85 s,
+# not taken as proof of what it sends in always-on video.
+#
+# So about 96 frames. At 0.268 s a frame for detection alone
+# (docs/superpowers/records/2026-12-25-face-cost.md) the answer takes some 26 s
+# on a developer machine, after the wake-up and the take; the owner's machine
+# is likely much slower, and a minute or more would not be a surprise. Thinning
+# the frames would not buy it back: every other one is 7.5 a second, under the
+# 8 where the pulse refuses.
+#
+# Given up too: under about 12 frames a second (5.67 s needed there) the run is
+# too short for the pulse once the light has taken its share. Past 23 a second
+# ``FACE_MAX_FRAMES`` ends the take first.
+FACE_LOOK_SECONDS = 6.5

@@ -35,6 +35,7 @@ from .const import (
     RESOLUTIONS,
 )
 from .coordinator import VD1Coordinator
+from .face import async_release as async_release_faces
 from .hls import VD1HlsManager, VD1HlsView
 from .local_stream import VD1Stream
 from .panel import async_register_panel, async_track_motion, async_track_sweep
@@ -223,6 +224,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if unloaded:
         runtime: VD1Runtime = hass.data[DOMAIN].pop(entry.entry_id)
         await async_release_recorder(hass, entry.entry_id)
+        # Before the stream goes: see the function's own words.
+        await async_release_faces(hass, entry)
         await runtime.hls.async_shutdown()
         await runtime.stream.async_shutdown()
         await runtime.cloud.async_close()
