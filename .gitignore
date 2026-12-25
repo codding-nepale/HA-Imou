@@ -18,6 +18,7 @@ __pycache__/
 *_report.json
 *_report.txt
 .superpowers/
+.claude/
 
 # Frames from the owner's own camera. They are pictures of where he lives;
 # they stay on his machine and out of a public repository. Point the tests
