@@ -119,9 +119,11 @@ constraint, beside the bar it constrains.
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
@@ -227,6 +229,16 @@ class Thresholds:
     moire_spoof: float
     single_frame_live: float
     single_frame_spoof: float
+    #: Whether these came from a file somebody measured at a real door.
+    #:
+    #: The one field carrying a default, and the default is the honest one:
+    #: writing thirteen numbers out by hand does not make them a
+    #: calibration, so a set built anywhere but :meth:`load` says so. It
+    #: travels in every verdict's conditions, because a panel reporting a
+    #: verdict judged by this repository's fixtures has to be able to say
+    #: "provisional" without guessing. No *bar* has a default; this is not
+    #: a bar.
+    measured: bool = False
 
     def __post_init__(self) -> None:
         for named in (
@@ -287,6 +299,69 @@ class Thresholds:
                 f"{self.widest_step}, so no run that got this far could ever "
                 "fail it: a bar that cannot bite"
             )
+        if type(self.measured) is not bool:
+            raise ValueError(
+                "measured says whether a person recorded these at a door, "
+                f"which is yes or no, not {self.measured!r}"
+            )
+
+    @classmethod
+    def load(cls, path: Path | None) -> Thresholds:
+        """The set written at ``path``, or the provisional one where none is.
+
+        ``path`` is where a calibration recorded at this door would live.
+        **A path with nothing at it is not an error**: until somebody
+        measures this door there is no such file, and that is this feature's
+        ordinary state. Both that case and ``None`` give the provisional set
+        from ``const.PROVISIONAL_FACE_BARS``, marked ``measured=False``.
+
+        A file that *is* there is held to more, not less. It must name every
+        one of the thirteen bars and no others, and the bars it names go
+        through the same ``__post_init__`` as any set built in code:
+
+        * **A missing bar is refused, by name.** Half a calibration is worse
+          than none -- the bars left out would quietly stay at this
+          repository's fixture numbers while the rest did not, and the
+          verdict would still call itself measured. The error names every
+          bar that was left out, so that fixing it takes one pass.
+        * **A bar nobody knows is refused, by name.** A misspelt key is a
+          bar nobody set; accepting it silently would leave that bar
+          provisional with nothing to say so.
+        * **A file is not a way around the checks.** Bars crossed in a file
+          raise exactly what bars crossed in code raise.
+
+        Raises ``ValueError`` for anything unreadable, anything that is not
+        a table of bars, and all of the above.
+        """
+        from ..const import PROVISIONAL_FACE_BARS
+
+        if path is None or not path.is_file():
+            return cls(**PROVISIONAL_FACE_BARS, measured=False)
+        try:
+            written = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as err:
+            raise ValueError(f"{path} could not be read as bars: {err}") from err
+        if not isinstance(written, dict):
+            raise ValueError(
+                f"{path} holds {type(written).__name__}, not a table of the "
+                "thirteen bars this layer judges by"
+            )
+        wanted = set(PROVISIONAL_FACE_BARS)
+        missing = sorted(wanted - set(written))
+        if missing:
+            raise ValueError(
+                f"{path} leaves {', '.join(missing)} unset. A calibration "
+                "has to say every bar: the ones left out would stay at this "
+                "repository's fixture numbers while the rest did not, and "
+                "nothing would say which was which"
+            )
+        unknown = sorted(set(written) - wanted)
+        if unknown:
+            raise ValueError(
+                f"{path} names {', '.join(unknown)}, which this layer does "
+                "not judge by. A misspelt bar is a bar nobody set"
+            )
+        return cls(**{name: written[name] for name in wanted}, measured=True)
 
 
 @dataclass(frozen=True)
@@ -387,7 +462,7 @@ def weigh(
     said = {
         "signals": scores,
         "words": words,
-        "conditions": _conditions(take, light, given, repeats),
+        "conditions": _conditions(take, light, given, repeats, bars.measured),
         "frames": take.count,
         "seconds": take.seconds,
         "score": _score(scores),
@@ -775,9 +850,9 @@ def _toward_the_case(score: float | None) -> float:
 
 
 def _conditions(
-    take: Take, light: str, given: str | None, repeats: int
+    take: Take, light: str, given: str | None, repeats: int, measured: bool
 ) -> dict[str, object]:
-    """The light and the clock this verdict was reached under.
+    """The light, the clock and the bars this verdict was reached under.
 
     They travel with it because a verdict without them claims a certainty
     this system has not got: the same three words mean different things at
@@ -788,11 +863,18 @@ def _conditions(
     owner reading this afterwards can see that the light was read again and
     what it was called before, and that the stream was sending each picture
     more than once.
+
+    ``measured`` is whether the bars this was judged by came from a file
+    somebody recorded at this door. It is false until one exists, and it is
+    reported rather than used: a verdict reached on this repository's
+    fixture numbers is still a verdict, but a panel showing it must be able
+    to call it provisional without guessing.
     """
     return {
         "light": light,
         "light_given": light if given is None else given,
         "repeats": repeats,
+        "measured": measured,
         "steady": take.steady,
         "settled": take.settled,
         "rate": None if take.step is None else 1 / take.step,

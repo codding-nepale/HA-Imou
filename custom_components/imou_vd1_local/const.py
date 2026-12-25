@@ -585,3 +585,70 @@ MODEL_DOWNLOAD_TIMEOUT = 600
 # no redirect at all (25 Dec 2026, from one line, through Fastly). The
 # headroom is for the day it does redirect, not for a hop known to be there.
 MODEL_MAX_REDIRECTS = 5
+
+# -- Face liveness: every bar, and the fact that nobody has measured them ----
+
+# Where a set measured at this door would live, under Home Assistant's own
+# config directory. There is no file there until somebody records one, and
+# that is the ordinary state of this feature rather than a fault.
+FACE_BARS_FILE = "imou_vd1_local_face_bars.json"
+
+# The provisional set. **Not a calibration**: every number here is read off
+# a measurement this repository made with its own fixtures or its own night
+# frames, and a fixture's blood is five to thirty times louder than a face
+# at a doorstep gives. They are written here, apart from the module that
+# weighs them, precisely so that the module decides nothing and so that the
+# place declaring them provisional is the place holding them.
+#
+# `Thresholds.load` marks a set built from these `measured=False`, and the
+# verdict carries that word through to the panel.
+PROVISIONAL_FACE_BARS: dict[str, float | int] = {
+    # The light. `conditions` measured the gap on the owner's own frames:
+    # real infrared carries at most 0.013, the dimmest real daylight 0.022,
+    # and that module names 0.025 as where the bar sits.
+    "daylight": 0.025,
+    # The three floors on a run, and one on the clock.
+    #
+    # Frames: a 2.0 s run at this camera's slowest honest clock holds
+    # fourteen. Twenty is set above what the span and the step imply so that
+    # a burst of frames with two stragglers after it cannot pass a median
+    # step and a span while carrying no evidence.
+    "fewest_frames": 20,
+    "shortest_run": 2.0,
+    # 0.2 s is five frames a second: under that the camera is not delivering
+    # a run, it is delivering stills.
+    "widest_step": 0.2,
+    # Past half a second the frames are two visits with a wait between them,
+    # and every measure reads straight across the hole without seeing it.
+    "widest_gap": 0.5,
+    # The stirring compares frames a fifth of a second apart. At seven
+    # frames a second its pairs fall 0.143 s apart -- more than a quarter of
+    # the only reach it has, gone. The bar must exclude that clock rather
+    # than sit on it, so it is set at eight frames a second.
+    "stir_step": 0.125,
+    # What speaks for a living face.
+    #
+    # The pulse's own ledger puts its artefacts at 0.19 and the separation
+    # between a living face and a fake at 0.34 to 0.44 on the hardest
+    # clocks, with fixtures far louder than a doorstep. Half is clear of the
+    # artefacts without being calibrated optimistically against separations
+    # that will shrink at a real door.
+    "pulse_live": 0.50,
+    # Swept over a replay the stirring reaches 0.581 while the depth is
+    # still silent and 0.618 once it has answered. **Under about 0.59 there
+    # is a band where a recording reaches `live` with no screen-specific
+    # measure having spoken at all.** This is the one bar whose floor is a
+    # safety property rather than a preference.
+    "stir_live": 0.60,
+    "parallax_live": 0.40,
+    # What speaks against one. A flat thing's depth answers 0.00; the bar is
+    # held off the floor so that measurement noise is not an accusation.
+    "parallax_flat": 0.10,
+    # This camera's own night frames read as a panel at 0.65. A bar at or
+    # under that would call every infrared visit a screen.
+    "moire_spoof": 0.70,
+    # The single-frame model's confidence and its veto. They may not cross,
+    # and the gap between them is the band where it says nothing either way.
+    "single_frame_live": 0.70,
+    "single_frame_spoof": 0.30,
+}

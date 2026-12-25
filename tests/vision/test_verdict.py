@@ -28,11 +28,13 @@ exactly that reason.
 from __future__ import annotations
 
 import itertools
+import json
 from dataclasses import replace
 
 import numpy as np
 import pytest
 
+from custom_components.imou_vd1_local.const import PROVISIONAL_FACE_BARS
 from custom_components.imou_vd1_local.vision.conditions import (
     DAYLIGHT,
     INFRARED,
@@ -1340,3 +1342,135 @@ def test_a_verdict_says_which_measures_spoke_and_which_could_not():
     night = judge(LIVING, 0.95, INFRARED, BARS)
     assert "infrared" in night.why
     assert "colour" in night.words["pulse"]
+
+
+# -- the bars as data, and as provisional ------------------------------------
+#
+# Where the bars come from is as much of the safety as how they are weighed:
+# a set nobody measured must be able to say so, and a half-written file must
+# not be able to leave one bar provisional and the rest not.
+
+
+def test_a_set_built_by_hand_is_provisional_until_something_says_otherwise():
+    """Nothing in this file was measured at a door, and it must not claim to.
+
+    ``measured`` is the one field with a default, and the default is the
+    honest one: writing the thirteen numbers out does not make them a
+    calibration.
+    """
+    assert BARS.measured is False
+
+
+def test_without_a_calibration_file_the_defaults_are_used_and_marked_unmeasured():
+    bars = Thresholds.load(None)
+    assert bars.measured is False
+    for name, value in PROVISIONAL_FACE_BARS.items():
+        assert getattr(bars, name) == value
+
+
+def test_a_path_that_is_not_there_says_the_same_as_no_path_at_all(tmp_path):
+    """The integration passes the place a calibration would live, every time.
+
+    Before anybody has measured one there is no file there, and that is the
+    ordinary state of this feature rather than an error.
+    """
+    bars = Thresholds.load(tmp_path / "nobody-has-measured-this-door.json")
+    assert bars.measured is False
+    assert bars == Thresholds.load(None)
+
+
+def test_a_calibration_file_replaces_them_and_says_so(tmp_path):
+    written = dict(PROVISIONAL_FACE_BARS)
+    written["pulse_live"] = 0.42
+    written["moire_spoof"] = 0.81
+    path = tmp_path / "face_bars.json"
+    path.write_text(json.dumps(written), encoding="utf-8")
+    bars = Thresholds.load(path)
+    assert bars.measured is True
+    assert bars.pulse_live == 0.42
+    assert bars.moire_spoof == 0.81
+    assert bars.daylight == PROVISIONAL_FACE_BARS["daylight"]
+
+
+def test_a_calibration_file_missing_a_bar_is_refused_by_name(tmp_path):
+    """Half a calibration is worse than none: the bars left out would stay
+    provisional while the rest were not, and nothing would say so."""
+    written = dict(PROVISIONAL_FACE_BARS)
+    del written["stir_live"]
+    del written["widest_gap"]
+    path = tmp_path / "face_bars.json"
+    path.write_text(json.dumps(written), encoding="utf-8")
+    with pytest.raises(ValueError) as refused:
+        Thresholds.load(path)
+    assert "stir_live" in str(refused.value)
+    assert "widest_gap" in str(refused.value)
+
+
+def test_a_calibration_file_naming_a_bar_nobody_knows_is_refused_by_name(tmp_path):
+    """A misspelt bar is a bar nobody set, and it would pass unnoticed."""
+    written = dict(PROVISIONAL_FACE_BARS)
+    written["puls_live"] = 0.4
+    path = tmp_path / "face_bars.json"
+    path.write_text(json.dumps(written), encoding="utf-8")
+    with pytest.raises(ValueError) as refused:
+        Thresholds.load(path)
+    assert "puls_live" in str(refused.value)
+
+
+def test_a_calibration_file_that_is_not_a_table_of_bars_is_refused(tmp_path):
+    for content in ("[]", "0.5", "not json at all", '"pulse_live"'):
+        path = tmp_path / "face_bars.json"
+        path.write_text(content, encoding="utf-8")
+        with pytest.raises(ValueError):
+            Thresholds.load(path)
+
+
+def test_a_calibration_file_is_held_to_every_rule_the_code_is(tmp_path):
+    """A file is not a way around the checks: crossed bars are crossed bars."""
+    written = dict(PROVISIONAL_FACE_BARS)
+    written["single_frame_spoof"] = written["single_frame_live"] + 0.1
+    path = tmp_path / "face_bars.json"
+    path.write_text(json.dumps(written), encoding="utf-8")
+    with pytest.raises(ValueError, match="single_frame_spoof"):
+        Thresholds.load(path)
+
+
+def test_a_verdict_carries_whether_its_bars_were_measured():
+    """So the panel can say "provisional" without guessing."""
+    provisional = judge(LIVING, 0.95, DAYLIGHT, BARS)
+    assert provisional.conditions["measured"] is False
+    calibrated = judge(LIVING, 0.95, DAYLIGHT, replace(BARS, measured=True))
+    assert calibrated.conditions["measured"] is True
+    assert calibrated.name == provisional.name
+
+
+def test_the_provisional_set_is_one_this_layer_will_accept():
+    """It goes through the same ``__post_init__`` as any other, and the
+    defaults shipped broken would be found only at a real door."""
+    assert isinstance(Thresholds.load(None), Thresholds)
+
+
+def test_the_provisional_stirring_bar_closes_the_band_the_module_measured():
+    """Swept over a replay the module reads the stirring at 0.581 while the
+    depth is still silent. A ``stir_live`` under about 0.59 opens a band
+    where a recording reaches ``live`` with no screen-specific measure
+    having spoken at all -- the one hole the module's own preamble names."""
+    assert PROVISIONAL_FACE_BARS["stir_live"] >= 0.59
+
+
+def test_the_provisional_moire_bar_is_above_this_camera_s_own_night_frames():
+    """They read as a panel at 0.65. A bar at or under that would call every
+    infrared visit a screen."""
+    assert PROVISIONAL_FACE_BARS["moire_spoof"] > 0.65
+
+
+def test_the_provisional_light_bar_sits_in_the_gap_that_was_measured():
+    """0.013 to 0.047 on the owner's own frames, per ``conditions``."""
+    assert 0.013 < PROVISIONAL_FACE_BARS["daylight"] < 0.047
+
+
+def test_the_provisional_stirring_clock_is_tighter_than_this_camera_s_slowest():
+    """The stirring compares frames a fifth of a second apart; at seven
+    frames a second its pairs fall 0.143 s apart, a quarter of its reach
+    gone. The bar has to exclude that clock rather than sit on it."""
+    assert PROVISIONAL_FACE_BARS["stir_step"] < 0.143
