@@ -434,3 +434,55 @@ async def test_the_wall_time_a_take_cost_is_logged(caplog):
     first = float(re.search(r"first frame after ([\d.]+) s", said)[1])
     total = float(re.search(r"2 frames in ([\d.]+) s", said)[1])
     assert 0.3 <= first <= total
+
+
+class Uncomplaining:
+    """An ffmpeg's stdin that takes everything, its ffmpeg dead or alive.
+
+    A write to a pipe whose reader has gone raises in the end, and the feeder
+    leaves on that too. This takes that way out from it, so that only what it
+    was told can end it.
+    """
+
+    def __init__(self, pipe: asyncio.StreamWriter) -> None:
+        self.pipe = pipe
+        self.written = 0
+
+    def write(self, data: bytes) -> None:
+        self.written += 1
+
+    async def drain(self) -> None:
+        await asyncio.sleep(0)
+
+    def close(self) -> None:
+        self.pipe.close()
+
+
+async def test_a_take_that_ends_tells_its_feeder_to_leave_a_live_stream(
+    monkeypatch,
+):
+    real = asyncio.create_subprocess_exec
+    pipes: list[Uncomplaining] = []
+
+    async def spawn(*args, **kwargs):
+        process = await real(*args, **kwargs)
+        process.stdin = Uncomplaining(process.stdin)
+        pipes.append(process.stdin)
+        return process
+
+    monkeypatch.setattr(frames.asyncio, "create_subprocess_exec", spawn)
+    # It never ends and never stops sending.
+    source = Source()
+    command = fake("time.sleep(0.2); frame(1, 0); time.sleep(60)")
+    got, _ = await frames.Tap(source, command=command).take(0.0)
+
+    assert len(got) == 1
+    # It was being fed, so there was a feeder to tell.
+    assert pipes[0].written > 0
+    async with asyncio.timeout(2):
+        while source.open:
+            await asyncio.sleep(0.01)
+    # And nothing more goes to a take that is over.
+    written = pipes[0].written
+    await asyncio.sleep(0.05)
+    assert pipes[0].written == written
