@@ -18,3 +18,8 @@ __pycache__/
 *_report.json
 *_report.txt
 .superpowers/
+
+# Frames from the owner's own camera. They are pictures of where he lives;
+# they stay on his machine and out of a public repository. Point the tests
+# at them with VD1_CORRIDOR_FRAMES when they are present.
+tests/vision/fixtures/corridor/
