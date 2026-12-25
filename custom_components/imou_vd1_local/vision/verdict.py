@@ -123,7 +123,9 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from .conditions import DAYLIGHT, INFRARED
+import numpy as np
+
+from .conditions import DAYLIGHT, INFRARED, light_of
 from .motion import micro_motion, parallax
 from .pulse import pulse
 from .screen import moire
@@ -138,6 +140,13 @@ UNDETERMINED = "undetermined"
 # single-frame model is not one of them: it judges one picture, it is always
 # there, and it is the only one this layer is handed rather than taking.
 MEASURES = ("pulse", "micro_motion", "parallax", "moire")
+
+# How many frames of a run the light is read from when it has to be read
+# again here. A median over this many says the same thing as a median over
+# hundreds, and the reading costs about twenty milliseconds a frame at this
+# camera's full size. Not a bar on anything measured: it is how much work to
+# do, and it is the one number in this file that is not calibration's.
+_ENOUGH_TO_TELL_THE_LIGHT = 15
 
 
 @dataclass(frozen=True)
@@ -342,6 +351,9 @@ def weigh(
     light: str,
     bars: Thresholds,
     signals: Mapping[str, Signal],
+    *,
+    given: str | None = None,
+    repeats: int = 0,
 ) -> Verdict:
     """Weigh readings already taken into one of three words.
 
@@ -349,11 +361,20 @@ def weigh(
     to 1, and ``signals`` holds one ``Signal`` under each name in
     ``MEASURES``.
 
+    ``given`` is the light the caller had read of the whole run where that
+    differs from ``light``, which is the light of the frames here, and
+    ``repeats`` how many pictures delivered twice were set aside before this
+    run was measured. Both are reported rather than used: a verdict that was
+    reached on a relabelled or shortened run should say so, since a stream
+    repeating its frames is a stream whose rate is not what it claimed.
+
     Raises ``ValueError`` for a caller's mistake -- an unknown light, a model
     score off the scale, a measure missing or named wrongly. Nothing about
     the scene raises.
     """
     _check_light(light)
+    if given is not None:
+        _check_light(given)
     single_frame = _check_single_frame(single_frame)
     _check_signals(signals)
 
@@ -366,7 +387,7 @@ def weigh(
     said = {
         "signals": scores,
         "words": words,
-        "conditions": _conditions(take, light),
+        "conditions": _conditions(take, light, given, repeats),
         "frames": take.count,
         "seconds": take.seconds,
         "score": _score(scores),
@@ -437,12 +458,45 @@ def judge(
     ``conditions.light_of`` said of the run, and ``bars`` every number this
     layer judges by.
 
-    What is judged is the stretch from the instant the light settled, where
-    the run holds one: this corridor's timed light comes on with the visitor
-    and the camera blows out for a second or two catching up, and every
-    measure here reads small changes of colour or position that an exposure
-    walking back through the picture fabricates wholesale. The verdict says
-    how many frames that stretch really held.
+    Three things happen to the run before anything is measured, and all
+    three are the same rule: **what is judged, what the clock says and what
+    the light is called must be the same frames.**
+
+    *The stretch.* What is judged is the part from the instant the light
+    settled, where the run holds one: this corridor's timed light comes on
+    with the visitor and the camera blows out for a second or two catching
+    up, and every measure here reads small changes of colour or position
+    that an exposure walking back through the picture fabricates wholesale.
+
+    *The clock.* A picture delivered twice is one picture, and the stream
+    sends them: all three of this integration's ffmpeg pipelines run with
+    ``-fflags +genpts+igndts``, which lays an even clock over whatever
+    content arrives, so a device sending every frame twice reads as a camera
+    running twice as fast as it is. Measured on a run whose content comes at
+    seven frames a second: the take says fourteen, and the stirring, which
+    drops the repeats itself, reads its pairs 0.143 s apart. A gate on the
+    take's rate therefore passed a run the measure could not safely read.
+    The repeats are set aside here, once, so that the count, the span, the
+    rate, every floor and every measure describe one clock.
+
+    *The light.* The caller's label was read over the whole run, and the
+    stretch kept above is exactly the part whose light was different -- that
+    is what made the trim necessary. So where a run was trimmed the light is
+    read again, with ``bars.daylight``, on the frames that will be judged,
+    and that is the label used. Not the stricter of the two: the commonest
+    arrival at this door is a dark corridor whose light snaps on with the
+    visitor, where the whole run's median is the dark part and the judged
+    part is lit, and taking the stricter would refuse every such visit. Both
+    labels travel in the verdict's conditions.
+
+    What that mislabelling would cost, since the pulse is not the only thing
+    it touches: the rule that an infrared run never reaches ``live``, and the
+    rule that the stirring may not excuse a grid at night, are both written
+    on the label. Measured as it stood, a daylight-labelled infrared tail was
+    still refused by the pulse's own witness -- an infrared frame has no
+    colour for the rim to witness with, per-channel cast or not -- so the
+    hole was latent rather than open. It is not left resting on another
+    module's guard.
 
     Nothing is measured over a run too thin to carry a measurement, so a
     refused run comes back with every signal absent and the refusal as its
@@ -450,18 +504,81 @@ def judge(
     """
     _check_light(light)
     single_frame = _check_single_frame(single_frame)
-    stretch = (
-        take.after(take.settled)
-        if take.settled is not None and not take.steady
-        else take
-    )
+    given = light
+    trimmed = take.settled is not None and not take.steady
+    stretch = take.after(take.settled) if trimmed else take
+    stretch, repeats = _distinct(stretch)
+    if trimmed and not stretch.empty:
+        light = light_of(_sampled(stretch.frames), bars.daylight)
     thin = _thin(stretch, bars)
     signals = (
         {name: Signal(None, thin) for name in MEASURES}
         if thin is not None
         else read(stretch, light)
     )
-    return weigh(stretch, single_frame, light, bars, signals)
+    return weigh(
+        stretch,
+        single_frame,
+        light,
+        bars,
+        signals,
+        given=given,
+        repeats=repeats,
+    )
+
+
+def _distinct(take: Take) -> tuple[Take, int]:
+    """The run with each picture delivered twice counted once, and how many.
+
+    A frame identical to the one before it is the same frame, whatever the
+    clock says, and this stream's clock is manufactured over whatever content
+    arrives. Set aside here rather than inside each measure, because the
+    floors, the rate reported in the conditions and the measures must all
+    describe the same pictures: the stirring already drops them and reads its
+    own clock, which is how the two came to disagree.
+
+    Compared on a sparse sample of the pixels first, which costs a
+    sixty-fourth of the comparison and settles all but the identical ones;
+    only those are then compared in full, since "nearly the same" is an
+    ordinary still scene and must be kept.
+    """
+    keep = [0] + [
+        at
+        for at in range(1, take.count)
+        if not _same_picture(take.frames[at - 1], take.frames[at])
+    ]
+    if take.empty or len(keep) == take.count:
+        return take, 0
+    return (
+        Take(
+            frames=tuple(take.frames[at] for at in keep),
+            faces=tuple(take.faces[at] for at in keep),
+            times=tuple(take.times[at] for at in keep),
+            missed=take.missed,
+            settled=take.settled,
+        ),
+        take.count - len(keep),
+    )
+
+
+def _same_picture(before: np.ndarray, now: np.ndarray) -> bool:
+    """Whether these two frames are the same picture, pixel for pixel."""
+    if before.shape != now.shape:
+        return False
+    rough = np.array_equal(before[::8, ::8], now[::8, ::8])
+    return bool(rough and np.array_equal(before, now))
+
+
+def _sampled(frames: tuple[np.ndarray, ...]) -> list[np.ndarray]:
+    """A handful of frames spread over the run, for reading the light from.
+
+    The light is a median over frames and a median does not need all of them;
+    reading every frame of a long run costs about twenty milliseconds each at
+    this camera's full size, which is seconds of work to answer a question
+    that a dozen frames answer.
+    """
+    step = max(1, len(frames) // _ENOUGH_TO_TELL_THE_LIGHT)
+    return list(frames[::step])
 
 
 def _thin(take: Take, bars: Thresholds) -> str | None:
@@ -657,15 +774,25 @@ def _toward_the_case(score: float | None) -> float:
     return 0.0 if score is None else float(score)
 
 
-def _conditions(take: Take, light: str) -> dict[str, object]:
+def _conditions(
+    take: Take, light: str, given: str | None, repeats: int
+) -> dict[str, object]:
     """The light and the clock this verdict was reached under.
 
     They travel with it because a verdict without them claims a certainty
     this system has not got: the same three words mean different things at
     nine frames a second in the dark and at thirty in a lit corridor.
+
+    ``light_given`` and ``repeats`` are how the run here differs from the run
+    the caller handed over, and they are reported for the same reason: an
+    owner reading this afterwards can see that the light was read again and
+    what it was called before, and that the stream was sending each picture
+    more than once.
     """
     return {
         "light": light,
+        "light_given": light if given is None else given,
+        "repeats": repeats,
         "steady": take.steady,
         "settled": take.settled,
         "rate": None if take.step is None else 1 / take.step,

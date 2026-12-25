@@ -36,6 +36,7 @@ import pytest
 from custom_components.imou_vd1_local.vision.conditions import (
     DAYLIGHT,
     INFRARED,
+    light_of,
 )
 from custom_components.imou_vd1_local.vision.detect import Face
 from custom_components.imou_vd1_local.vision.signal import Signal
@@ -1168,6 +1169,138 @@ def test_the_judge_reads_the_part_of_the_run_after_the_light_settled():
     assert got.frames == sum(1 for at in late.times if at >= 1.0)
     assert got.conditions["steady"] is True
     assert got.seconds == pytest.approx(late.times[-1] - 1.0, abs=0.05)
+
+
+SMALL = {"shape": (120, 140), "box": (35, 25, 70, 70)}
+
+
+def grey(count: int, seed: int = 5) -> list[np.ndarray]:
+    """Infrared: one picture copied into three channels, with its own grain.
+
+    What a camera with an illuminator sends at night, and what this one's
+    corridor looks like once its timed light has gone out again.
+    """
+    scatter = np.random.default_rng(seed)
+    rows, cols = np.indices(SMALL["shape"])
+    texture = 90.0 + 25 * np.sin(cols / 7.0) * np.cos(rows / 9.0)
+    return [
+        np.clip(
+            np.repeat(
+                (texture + scatter.normal(0, 2.0, SMALL["shape"]))[:, :, None],
+                3,
+                axis=2,
+            ),
+            0,
+            255,
+        ).astype(np.uint8)
+        for _ in range(count)
+    ]
+
+
+def switching(first: Take, then: list[np.ndarray]) -> Take:
+    """``first``, and then frames of another light, settled at the change."""
+    step = first.times[1] - first.times[0]
+    times = list(first.times) + [
+        first.times[-1] + (at + 1) * step for at in range(len(then))
+    ]
+    return Take(
+        frames=(*first.frames, *then),
+        faces=(*first.faces, *first.faces[-1:] * len(then)),
+        times=tuple(times),
+        settled=times[first.count],
+    )
+
+
+def test_a_run_delivered_twice_is_judged_on_the_clock_its_pictures_make():
+    """The stream's clock is manufactured over whatever content arrives.
+
+    Every frame sent twice makes a run of seven frames a second look like
+    fourteen, and the stirring -- which drops the repeats itself and reads
+    its pairs 0.143 s apart -- was then gated on a rate no measure used.
+    Measured: the take says 14.0 a second, the stirring says 0.143 s pairs.
+    """
+    plain = visit(**SMALL, count=60, fps=7.0, beat=1.2, stir=0.03, turn=25.0)
+    twice = Take(
+        frames=tuple(
+            frame for frame in plain.frames for _ in range(2)
+        ),
+        faces=tuple(face for face in plain.faces for _ in range(2)),
+        times=tuple(
+            when + half / 7.0
+            for when in plain.times
+            for half in (0.0, 0.5)
+        ),
+        settled=0.0,
+    )
+    assert twice.step == pytest.approx(1 / 14, abs=1e-3)  # what it claims
+    got = judge(twice, 0.95, DAYLIGHT, BARS)
+    assert got.frames == plain.count
+    assert got.conditions["repeats"] == plain.count
+    assert got.conditions["rate"] == pytest.approx(7.0, abs=0.05)
+    same = judge(plain, 0.95, DAYLIGHT, BARS)
+    assert got.name == same.name
+    assert got.signals == same.signals
+    # And the gate it was fooling: at seven frames a second the stirring may
+    # not speak for a living face, whatever the clock claimed.
+    assert "corroborate" in got.why or got.name == SPOOF
+
+
+def test_the_light_is_read_again_on_the_part_of_the_run_that_is_judged():
+    """A run labelled over the whole of it, judged on part of it.
+
+    The corridor's light goes out again with the visitor still there. The
+    median colour of the whole run is the lit part, which is most of it; the
+    part judged is the dark tail, where there is no colour for a pulse and
+    the stirring is worth no more than the sensor's noise. Both rules are
+    written on the label, so the label is re-read on the frames judged.
+    """
+    lit = visit(**SMALL, count=70, fps=30.0, beat=1.2, stir=0.03, turn=0.0)
+    went_out = switching(lit, grey(70))
+    assert light_of(went_out.frames, BARS.daylight) == DAYLIGHT
+    got = judge(went_out, 0.95, DAYLIGHT, BARS)
+    assert got.conditions["light"] == INFRARED
+    assert got.conditions["light_given"] == DAYLIGHT
+    assert got.name != LIVE
+    assert "infrared" in got.why
+    assert got.frames == 70
+
+
+def test_the_light_coming_on_with_the_visitor_is_not_read_as_the_dark():
+    """The commonest arrival here, and why the stricter label is not taken.
+
+    This corridor is dark until it sees somebody. Over the whole run the
+    median is the dark half; the part judged is the lit one. Taking the
+    stricter of the two labels would call every such visit infrared, which
+    is to refuse the one arrival this door was built for.
+    """
+    # More of the run is dark than lit, which is what a doorstep that waits
+    # for somebody looks like, and what makes the whole run's median dark.
+    dark = Take(
+        frames=tuple(grey(110)),
+        faces=tuple(visit(**SMALL, count=110, fps=30.0).faces),
+        times=tuple(at / 30 for at in range(110)),
+    )
+    came_on = switching(
+        dark,
+        list(
+            visit(**SMALL, count=70, fps=30.0, beat=1.2, stir=0.03).frames
+        ),
+    )
+    assert light_of(came_on.frames, BARS.daylight) == INFRARED
+    got = judge(came_on, 0.95, INFRARED, BARS)
+    assert got.conditions["light"] == DAYLIGHT
+    assert got.conditions["light_given"] == INFRARED
+    assert "infrared" not in got.why
+
+
+def test_an_untrimmed_run_keeps_the_light_the_caller_read_it_by():
+    """Nothing is re-read where the caller's label is of these very frames."""
+    got = judge(LIVING, 0.95, DAYLIGHT, BARS)
+    assert got.conditions["light"] == DAYLIGHT
+    assert got.conditions["light_given"] == DAYLIGHT
+    assert got.conditions["repeats"] == 0
+    night = judge(LIVING, 0.95, INFRARED, BARS)
+    assert night.conditions["light"] == INFRARED
 
 
 def test_the_measures_are_each_handed_the_run_they_read():
