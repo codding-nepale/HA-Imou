@@ -121,34 +121,3 @@ subtract 127.5 and divide by 128, but inside its own graph.
 To move to a newer model or source, change its URL and SHA-256 in `SOURCES`,
 run the tool, and compare its answers with the reference implementation's on
 real pictures: a wrong `meta` raises nothing.
-
-# Painting the corridor the vision tests measure
-
-`make_scenes.py` writes the five frames in `tests/vision/fixtures/scenes/`.
-They stand in for five frames of the owner's own door viewer, which found
-three defects that seven hundred made-up tests had passed, and which are
-pictures of the inside of the building he lives in. Those are not in this
-repository and will not be.
-
-```sh
-.venv/bin/python tools/make_scenes.py            # write the five scenes
-.venv/bin/python tools/make_scenes.py --check    # and say what they measure
-```
-
-`--check` prints each scene's mean, black point, blown share, contrast,
-colour of its own, grain and flat share against the owner's, and writes the
-same record into `made-here.json` beside them. The constants it paints with
-were fitted against that table by hand; change the painting and they want
-fitting again.
-
-The tests prefer the real frames wherever they are present:
-
-```sh
-VD1_CORRIDOR_FRAMES=/path/to/the/real/frames .venv/bin/python -m pytest
-```
-
-Both ways have to pass. What each set of frames measures is kept in
-`tests/vision/frames.py`, one record per set, chosen by whether the directory
-carries a `made-here.json`; no number taken off one set is ever asserted
-about another. The generator's own docstring says which properties of the
-real frames it could not reproduce and what that costs.
