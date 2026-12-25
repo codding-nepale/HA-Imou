@@ -1,0 +1,113 @@
+"""One mutation at a time for the face worker: apply, run, restore, prove.
+
+Kept out of the integration; delete after use. Each round reads the file,
+checks the mutation really changed it and changed it once, runs the tests
+named for it, puts the original back, and compares its digest with the one
+taken before. A restore that does not match stops everything.
+
+Why this exists: the Task 4 review could not run mutations, so it listed,
+by reading, which safeguards had a test that would fail without them. That
+is a claim about absence and presence that nobody has watched happen. This
+table makes each one happen.
+
+Separate from ``_mutate.py`` and ``_mutate_gate.py`` on purpose: those
+tables belong to other work in this same checkout.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import subprocess
+import sys
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parents[1]
+PY = str(BASE / ".venv/bin/python")
+
+CLIENT = "custom_components/imou_vd1_local/face/client.py"
+WORKER = "custom_components/imou_vd1_local/face/worker.py"
+
+T_FACE = "tests/face"
+
+# (name, file, before, after, tests, the review's claim)
+MUTATIONS = [
+    ("frame count cap", CLIENT,
+     "if len(frames) > FACE_MAX_FRAMES:", "if False:", T_FACE, "covered"),
+    ("frame byte cap", CLIENT,
+     "if sum(frame.nbytes for frame in frames) > FACE_MAX_BYTES:",
+     "if False:", T_FACE, "covered"),
+    ("frames and times must agree", CLIENT,
+     "if len(frames) != len(times):", "if False:", T_FACE, "covered"),
+    ("busy refusal", CLIENT,
+     "if self._pending > FACE_MAX_WAITING:", "if False:", T_FACE, "covered"),
+    ("directory is 0700", CLIENT,
+     "directory.chmod(0o700)", "directory.chmod(0o755)", T_FACE, "covered"),
+    ("socket is 0600", CLIENT,
+     "self._path.chmod(0o600)", "self._path.chmod(0o666)", T_FACE, "covered"),
+    ("only the worker's own connection", CLIENT,
+     "if _peer(link) in (None, pid):", "if True:", T_FACE, "none found"),
+    ("stale socket removed before bind", CLIENT,
+     "directory.chmod(0o700)\n        self._path.unlink(missing_ok=True)",
+     "directory.chmod(0o700)", T_FACE, "none found"),
+    ("core dumps refused", WORKER,
+     "resource.setrlimit(resource.RLIMIT_CORE, (0, 0))",
+     "pass", WORKER and T_FACE, "new"),
+    ("alarm disarmed after answering", WORKER,
+     "signal.alarm(0)", "pass", T_FACE, "none found"),
+    ("frames released after answering", WORKER,
+     "del frames", "pass", T_FACE, "none found"),
+    ("budget clamped to LONGEST_BUDGET", WORKER,
+     "signal.alarm(max(1, min(budget, LONGEST_BUDGET)))",
+     "signal.alarm(max(1, budget))", T_FACE, "none found"),
+    ("only the settled stretch is scored", WORKER,
+     "stretch = take.settled_part", "stretch = take", T_FACE, "covered"),
+]
+
+
+def digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def run(tests: str) -> tuple[bool, str]:
+    got = subprocess.run(
+        [PY, "-m", "pytest", tests, "-q", "-x", "--no-header", "-p",
+         "no:cacheprovider"],
+        cwd=BASE, capture_output=True, text=True,
+    )
+    return got.returncode == 0, (got.stdout or got.stderr).strip().splitlines()[-1]
+
+
+def main() -> int:
+    rows = []
+    for name, where, before, after, tests, claim in MUTATIONS:
+        path = BASE / where
+        original = path.read_text(encoding="utf-8")
+        was = digest(path)
+        count = original.count(before)
+        if count != 1:
+            rows.append((name, claim, "SKIPPED", f"{count} matches, not 1"))
+            print(f"!! {name}: {count} matches", flush=True)
+            continue
+        path.write_text(original.replace(before, after), encoding="utf-8")
+        try:
+            passed, last = run(tests)
+        finally:
+            path.write_text(original, encoding="utf-8")
+            if digest(path) != was:
+                raise SystemExit(f"RESTORE FAILED for {where} after {name}")
+        verdict = "GAP: tests still pass" if passed else "caught"
+        rows.append((name, claim, verdict, last))
+        print(f"{'  ' if not passed else '!!'} {name}: {verdict} -- {last}",
+              flush=True)
+
+    print("\n| safeguard | review said | mutation says |")
+    print("|---|---|---|")
+    for name, claim, verdict, _ in rows:
+        print(f"| {name} | {claim} | {verdict} |")
+    gaps = [r for r in rows if r[2].startswith("GAP")]
+    print(f"\n{len(rows) - len(gaps)} of {len(rows)} caught; {len(gaps)} gaps.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
