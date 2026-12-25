@@ -64,6 +64,28 @@ MUTATIONS = [
 ]
 
 
+FRAMES = "custom_components/imou_vd1_local/face/frames.py"
+
+# Task 5's own safeguards, added after its review.
+MUTATIONS += [
+    ("ffmpeg killed first in finally", FRAMES,
+     "process.kill()", "pass", T_FACE, "claimed"),
+    ("a frame without a timestamp is dropped", FRAMES,
+     'None if pts == b"NOPTS" else int(pts),', "int(pts),", T_FACE,
+     "claimed"),
+    ("the timestamp pattern accepts NOPTS", FRAMES,
+     rb'pts: *(-?\d+|NOPTS) .* s:(\d+)x(\d+) '.decode(),
+     r'pts: *(-?\d+) .* s:(\d+)x(\d+) ', T_FACE, "claimed"),
+    ("the feeder is released rather than cancelled", FRAMES,
+     "over.set()", "pass", T_FACE, "claimed"),
+    # Deliberately absent: a mutation of `said.put_nowait` proves nothing.
+    # `said` is an unbounded Queue, so awaiting a put behaves identically.
+    # The guarantee that the live stream never waits on a reader lives in
+    # `local_stream.py:685` (`put_nowait` with drop-oldest), which this
+    # task does not own. Mutating it belongs with that file.
+]
+
+
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -78,8 +100,11 @@ def run(tests: str) -> tuple[bool, str]:
 
 
 def main() -> int:
+    only = sys.argv[1] if len(sys.argv) > 1 else ""
     rows = []
     for name, where, before, after, tests, claim in MUTATIONS:
+        if only and only not in name:
+            continue
         path = BASE / where
         original = path.read_text(encoding="utf-8")
         was = digest(path)
