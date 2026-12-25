@@ -69,18 +69,22 @@ def pack(header: dict, frames: Sequence[np.ndarray]) -> bytes:
 
 
 async def unpack(
-    reader: asyncio.StreamReader, *, timeout: float = FRAME_TIMEOUT
+    reader: asyncio.StreamReader,
+    *,
+    timeout: float = FRAME_TIMEOUT,
+    max_payload: int = MAX_PAYLOAD,
 ) -> tuple[dict, list[np.ndarray]]:
     """The next message of ``reader``. The arrays are read-only.
 
     Waiting for a message to begin has no limit here, since an idle
     connection is not a fault: whoever expects an answer bounds that wait.
     Once it has begun, all of it must arrive within ``timeout`` seconds.
+    Arrays of more than ``max_payload`` bytes in all are refused unread.
     """
     try:
         first = await reader.readexactly(1)
         async with asyncio.timeout(timeout):
-            return await _rest(reader, first)
+            return await _rest(reader, first, max_payload)
     except TimeoutError as error:
         raise ProtocolError(f"a message stalled for {timeout} s") from error
     except asyncio.IncompleteReadError as error:
@@ -90,7 +94,7 @@ async def unpack(
 
 
 async def _rest(
-    reader: asyncio.StreamReader, first: bytes
+    reader: asyncio.StreamReader, first: bytes, max_payload: int
 ) -> tuple[dict, list[np.ndarray]]:
     (length,) = _LENGTH.unpack(first + await reader.readexactly(_LENGTH.size - 1))
     if length > MAX_HEADER:
@@ -105,7 +109,7 @@ async def _rest(
     if not isinstance(header, dict):
         raise ProtocolError("the header is not a table")
     specs = header.pop(_ARRAYS, None)
-    _check_specs(specs)
+    _check_specs(specs, max_payload)
     frames = []
     for spec in specs:
         body = await reader.readexactly(spec["nbytes"])
@@ -115,7 +119,7 @@ async def _rest(
     return header, frames
 
 
-def _check_specs(specs: Any) -> None:
+def _check_specs(specs: Any, max_payload: int = MAX_PAYLOAD) -> None:
     """Every array is checked before the first byte of any of them is read."""
     if not isinstance(specs, list):
         raise ProtocolError("the header does not list its arrays")
@@ -144,8 +148,8 @@ def _check_specs(specs: Any) -> None:
                 f"shape {shape} of {dtype} is {size} bytes, not {nbytes!r:.80}"
             )
         total += size
-        if total > MAX_PAYLOAD:
-            raise ProtocolError(f"arrays of more than {MAX_PAYLOAD} bytes")
+        if total > max_payload:
+            raise ProtocolError(f"arrays of more than {max_payload} bytes")
 
 
 def _plain(value: Any) -> Any:
@@ -189,7 +193,8 @@ def verdict_from_header(data: Any, kind: type) -> Any:
     try:
         verdict = kind(**data)
     except TypeError as error:
-        raise ProtocolError(f"not a verdict: {error}") from error
+        # The error names an unknown key in full, however long it was sent.
+        raise ProtocolError(f"not a verdict: {error!s:.200}") from error
     signals, words = verdict.signals, verdict.words
     if not (
         verdict.name in _NAMES
@@ -243,6 +248,9 @@ class Connection:
     ) -> tuple[dict, list[np.ndarray]]:
         """Sends a request and gives back its answer.
 
+        An answer carries no arrays, and one that announces any is refused:
+        the other side does not get to fill this one's memory.
+
         ``timeout`` bounds this exchange, not the wait for a turn.
         """
         message = pack(header, frames)
@@ -253,7 +261,7 @@ class Connection:
                 async with asyncio.timeout(timeout):
                     self._writer.write(message)
                     await self._writer.drain()
-                    return await unpack(self._reader)
+                    return await unpack(self._reader, max_payload=0)
             except BaseException as error:
                 self._spoiled = True
                 self._writer.close()

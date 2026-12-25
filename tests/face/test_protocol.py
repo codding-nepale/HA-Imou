@@ -214,6 +214,7 @@ async def test_a_verdict_crosses_with_its_absent_readings():
         {"frames": 1.5},
         {"seconds": "3"},
         {"extra": 1},
+        {"k" * 1_000_000: 1},
         {"score": 10**400},
         {"seconds": 10**400},
         {"signals": {"pulse": 10**400}},
@@ -224,8 +225,10 @@ async def test_a_verdict_crosses_with_its_absent_readings():
 def test_a_verdict_that_is_not_one_is_refused(change):
     data = {**protocol.verdict_to_header(_verdict()), **change}
 
-    with pytest.raises(protocol.ProtocolError):
+    with pytest.raises(protocol.ProtocolError) as refused:
         protocol.verdict_from_header(data, Verdict)
+
+    assert len(str(refused.value)) < 300
 
 
 def test_a_verdict_short_of_a_field_is_refused():
@@ -322,6 +325,21 @@ async def test_a_failed_request_spoils_the_connection(how):
     worker_writer.write(protocol.pack({"to": 1}, []))
     with pytest.raises(protocol.ProtocolError, match="spoiled"):
         await connection.ask({"at": 2}, timeout=5)
+    worker_writer.close()
+
+
+async def test_an_answer_carrying_arrays_is_refused_before_they_are_read():
+    """A verdict needs none, and the other side must not fill this one's memory."""
+    (reader, writer), (worker_reader, worker_writer) = await _pair()
+    connection = protocol.Connection(reader, writer)
+    asked = asyncio.create_task(connection.ask({"at": 1}, timeout=30))
+    await protocol.unpack(worker_reader)
+    # The header alone: a reader that accepted it would wait for the bytes.
+    worker_writer.write(_raw(_spec([1], 1)))
+
+    with pytest.raises(protocol.ProtocolError, match="more than 0 bytes"):
+        await asyncio.wait_for(asked, 2)
+    assert writer.is_closing()
     worker_writer.close()
 
 
