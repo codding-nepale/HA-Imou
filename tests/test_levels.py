@@ -17,6 +17,7 @@ import subprocess
 import sys
 import time
 import types
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -27,7 +28,13 @@ import pytest
 from custom_components.imou_vd1_local.hls import VD1HlsSession, _hls_args
 from custom_components.imou_vd1_local.levels import levels_filter, track
 from custom_components.imou_vd1_local.local_stream import VD1Stream
-from custom_components.imou_vd1_local.vision.exposure import NOTHING, Stretch, correct
+from custom_components.imou_vd1_local.vision.exposure import (
+    NOTHING,
+    Stretch,
+    correct,
+    follow,
+    look,
+)
 
 FFMPEG = shutil.which("ffmpeg")
 # The owner's own corridor when it is on this machine. Those frames are
@@ -39,9 +46,20 @@ CORRIDOR = os.environ.get(
 )
 
 
-def stretch(floor=(90.0, 110.0, 126.0), ceiling=(255.0, 255.0, 255.0), strength=1.0):
+def stretch(
+    floor=(90.0, 110.0, 126.0),
+    ceiling=(255.0, 255.0, 255.0),
+    strength=1.0,
+    gamma=1.0,
+):
     """A decision in the exposure layer's own order: blue first, in counts."""
-    return Stretch(floor=floor, ceiling=ceiling, strength=strength, why="under test")
+    return Stretch(
+        floor=floor,
+        ceiling=ceiling,
+        strength=strength,
+        gamma=gamma,
+        why="under test",
+    )
 
 
 def vf_of(args):
@@ -135,6 +153,29 @@ def test_what_ffmpeg_is_told_and_what_the_vision_layer_does_agree(tmp_path):
     rng = np.random.default_rng(3)
     frame = rng.integers(60, 250, (64, 96, 3), dtype=np.uint8)
     decision = stretch(floor=(90.0, 110.0, 126.0))
+    here = correct(frame, decision)
+    there = through_ffmpeg(frame, levels_filter(decision), tmp_path)
+    assert np.abs(here.astype(int) - there.astype(int)).max() <= 1
+
+
+@pytest.mark.skipif(FFMPEG is None, reason="ffmpeg is not on this machine")
+@pytest.mark.parametrize("gamma", [0.55, 0.72, 0.9, 1.0])
+def test_the_curve_that_puts_the_light_back_reaches_ffmpeg_too(gamma, tmp_path):
+    """The decision is a stretch **and** a curve, and the live view needs both.
+
+    Taking a veil off is subtraction, so the stretch alone leaves the picture
+    darker than it found it -- on the owner's own frames the shadows fell
+    from 96 counts to 32, which is what he saw and said was wrong. The curve
+    is what puts them back without moving either end of the scale. A filter
+    that carries the stretch and drops the curve hands the live view exactly
+    the picture that was rejected, while the stills get the corrected one.
+
+    Only a test that puts both through the same pixels can notice that: the
+    filter string looks perfectly reasonable without the curve in it.
+    """
+    rng = np.random.default_rng(11)
+    frame = rng.integers(20, 250, (64, 96, 3), dtype=np.uint8)
+    decision = stretch(floor=(90.0, 110.0, 126.0), gamma=gamma)
     here = correct(frame, decision)
     there = through_ffmpeg(frame, levels_filter(decision), tmp_path)
     assert np.abs(here.astype(int) - there.astype(int)).max() <= 1
@@ -368,6 +409,16 @@ def measured(frame):
     }
 
 
+def shadows_of(frame):
+    """How bright the dark tenth of a picture is, in counts.
+
+    The one reading that tells a veil being lifted from a picture being
+    dimmed. Contrast rises either way, which is how the second got as far
+    as the owner's screen before anybody noticed.
+    """
+    return float(np.percentile(frame.mean(axis=2), 10))
+
+
 @pytest.mark.skipif(not FFMPEG, reason="ffmpeg is not installed")
 @pytest.mark.skipif(not corridor_frames(), reason="the corridor bench is not here")
 def test_the_veil_comes_off_the_corridor_without_losing_more_to_white(tmp_path):
@@ -380,18 +431,38 @@ def test_the_veil_comes_off_the_corridor_without_losing_more_to_white(tmp_path):
         _held, chain = track(frame, None, 0.0)
         if chain is None:
             continue  # a frame that needs nothing: the dead zone, not a pass
-        before = measured(frame)
-        after = measured(through_ffmpeg(frame, chain, tmp_path))
+        lifted = through_ffmpeg(frame, chain, tmp_path)
+        before, after = measured(frame), measured(lifted)
         assert after["black"] < before["black"]
         assert after["spread"] > before["spread"]
         # The far door is already gone; the point is not to lose any more.
         assert after["lost"] <= before["lost"] + 0.005
+        # And the shadows must not fall as far as the stretch alone takes
+        # them. A correction judged on contrast is satisfied by crushing
+        # them -- which is what the stretch without its curve did, taking
+        # the walls of the veiled frame from 96 counts to 32. The owner saw
+        # that and called it wrong while two numbers of three improved, so
+        # the curve is checked here through ffmpeg rather than trusted.
+        decision = follow(None, look(frame), 0.0)[1]
+        if decision.gamma == 1.0:
+            continue  # nothing to put back on this frame
+        flat = through_ffmpeg(
+            frame, levels_filter(replace(decision, gamma=1.0)), tmp_path
+        )
+        assert shadows_of(lifted) > shadows_of(flat) + 5.0, (
+            "the curve that puts the mid-tones back did not reach ffmpeg: "
+            f"{shadows_of(lifted):.1f} against {shadows_of(flat):.1f}"
+        )
         gains.append((before["black"], after["spread"] / before["spread"]))
     assert gains, "no frame on the bench carried a veil to lift"
     # The worst-veiled frame is the one this exists for, and a correction
-    # that merely nudged it would pass every assertion above.
+    # that merely nudged it would pass every assertion above. Measured on
+    # the owner's three: 1.08, 1.19 and 1.29 times the contrast it found.
+    # The bar was 1.4 when the filter was a stretch and nothing else; the
+    # curve gives some of that spread back as brightness on purpose, and a
+    # bar left where it was would have been met only by dropping the curve.
     worst = max(gains)[1]
-    assert worst > 1.4, f"the most veiled frame gained only {worst:.2f} in contrast"
+    assert worst > 1.25, f"the most veiled frame gained only {worst:.2f} in contrast"
 
 
 @pytest.mark.skipif(not FFMPEG, reason="ffmpeg is not installed")

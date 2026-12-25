@@ -78,6 +78,18 @@ def levels_filter(stretch: Any | None) -> str | None:
         # with it.
         return None
 
+    # The curve is half of the decision and the live view needs both halves.
+    # Taking a veil off is subtraction, so the stretch on its own leaves the
+    # picture darker than it found it: on the owner's own frames the shadows
+    # fell from 96 counts to 32, which is what he saw and called wrong. The
+    # curve puts them back without moving either end of the scale. Carrying
+    # the stretch here and leaving the curve behind would hand the live view
+    # exactly the picture that was rejected while the stills got the mended
+    # one -- and the filter string would look perfectly reasonable.
+    gamma = float(getattr(stretch, "gamma", 1.0) or 1.0)
+    if not math.isfinite(gamma) or gamma <= 0.0:
+        return None
+
     parts = []
     for name, index in _CHANNELS:
         low, top = float(floor[index]), float(ceiling[index])
@@ -86,8 +98,18 @@ def levels_filter(stretch: Any | None) -> str | None:
             # passes this channel through untouched; so does this.
             parts.append(f"{name}='val'")
             continue
-        gain = 255.0 / (top - low)
-        parts.append(f"{name}='clip((val-{low:.3f})*{gain:.6f},0,255)'")
+        if gamma == 1.0:
+            # Kept as its own form rather than the general one with a power
+            # of one in it: this is the common case, and a `pow` ffmpeg has
+            # to evaluate for every one of 256 entries buys nothing here.
+            gain = 255.0 / (top - low)
+            parts.append(f"{name}='clip((val-{low:.3f})*{gain:.6f},0,255)'")
+            continue
+        unit = 1.0 / (top - low)
+        parts.append(
+            f"{name}='clip(pow(clip((val-{low:.3f})*{unit:.9f},0,1),"
+            f"{gamma:.6f})*255,0,255)'"
+        )
     return "lutrgb=" + ":".join(parts)
 
 

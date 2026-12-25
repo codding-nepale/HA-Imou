@@ -552,6 +552,26 @@ def _gradient(low: float, high: float, tint=(0, 0, 0)) -> np.ndarray:
     ).astype(np.uint8)
 
 
+def _painted(low: float, high: float) -> np.ndarray:
+    """The same scene with differently coloured things standing in it.
+
+    Not a tint over a gradient: a tint is a cast, the same everywhere, and
+    the light test divides exactly that out before it looks -- which is the
+    whole reason it can tell an infrared illuminator from a white wall. A
+    scene is called coloured by what its *objects* are, so the objects have
+    to differ from one another or the frame is honestly colourless.
+    """
+    frame = _gradient(low, high).astype(np.float64)
+    bands = (
+        (0, 16, (70, -20, -30)),
+        (16, 32, (-30, 60, -25)),
+        (32, 48, (-25, -30, 80)),
+    )
+    for start, stop, colour in bands:
+        frame[:, start:stop] += np.array(colour)[None, None, :]
+    return np.clip(frame, 0, 255).astype(np.uint8)
+
+
 def test_an_illuminator_going_off_is_a_step_though_the_floor_cannot_fall():
     # Made up, and for a case the corridor's own frames cannot show: at night
     # the picture already sits on the bottom of the scale, so when the lamp
@@ -573,7 +593,12 @@ def test_a_colour_dropping_away_at_dusk_is_a_step_however_still_the_level():
     # where it was. Here the six anchors move by 7 counts, well inside the
     # bar, and the light goes from daylight to infrared. Nothing read from
     # colour means the same thing on either side of it, so it is a step.
-    lit = [_gradient(40, 180, (-7, 0, 7))] * 15
+    #
+    # The lit half is painted rather than tinted: a tint is a cast and the
+    # light test divides a cast out, so a tinted gradient is colourless and
+    # both halves of this run would be night. The fixture has to carry the
+    # thing it is named for, or the test passes on the wrong reason.
+    lit = [_painted(40, 180)] * 15
     grey = [_gradient(40, 180)] * 15
     times = _even(30, 15.0)
 
