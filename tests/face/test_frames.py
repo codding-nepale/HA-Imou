@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -31,7 +32,7 @@ def fake(body: str) -> tuple[str, ...]:
 import sys, time
 def frame(n, pts, size={SMALL}):
     sys.stderr.write(
-        "[Parsed_showinfo_2 @ 0x1] n: %d pts: %d pts_time:0 fmt:bgr24 "
+        "[Parsed_showinfo_2 @ 0x1] n: %d pts: %s pts_time:0 fmt:bgr24 "
         "s:4x2 i:P iskey:1\\n" % (n, pts)
     )
     sys.stderr.flush()
@@ -43,7 +44,7 @@ def frame(n, pts, size={SMALL}):
 
 
 class Source:
-    """A stream that hands out ``chunks``, then ends or says no more."""
+    """A stream that hands out ``chunks``, then ends or carries on, as live."""
 
     def __init__(self, chunks=(), *, ends=False, refuses=None, slow=0.0):
         self.chunks, self.ends, self.refuses = list(chunks), ends, refuses
@@ -60,8 +61,9 @@ class Source:
             for chunk in self.chunks:
                 await asyncio.sleep(self.slow)
                 yield chunk
-            if not self.ends:
-                await asyncio.Event().wait()
+            while not self.ends:
+                await asyncio.sleep(0.01)
+                yield b""
         finally:
             self.open -= 1
 
@@ -348,3 +350,87 @@ async def test_giving_up_during_the_wake_up_leaves_no_viewer_behind(
             await asyncio.sleep(0.01)
     assert not stream._viewers
     await stream.async_shutdown()
+
+
+@pytest.mark.parametrize(
+    "body, end",
+    [
+        # The stream ends: ``subscribe`` gives its place back from inside.
+        ("time.sleep(60)", True),
+        # ffmpeg dies: the tap closes the subscription itself.
+        ("sys.exit(3)", False),
+    ],
+    ids=["the stream ends", "ffmpeg dies"],
+)
+async def test_a_take_ending_while_the_viewer_is_leaving_lets_it_leave(
+    body, end, spawned
+):
+    loop = asyncio.get_running_loop()
+    stream = VD1Stream(loop, None, None, None, 0.01, lambda: True)
+    stream._ffmpeg = SimpleNamespace()
+    command = fake(f"sys.stdin.buffer.read(2); {body}")
+    tap = frames.Tap(stream, command=command, start_timeout=0.5)
+    taking = loop.create_task(tap.take(1.0))
+    while not stream._viewers:
+        await asyncio.sleep(0.01)
+    queue = next(iter(stream._viewers))
+    # As while a pipeline is being stopped, which can last five seconds.
+    async with stream._lock:
+        queue.put_nowait(b"ts")
+        if end:
+            queue.put_nowait(None)
+        async with asyncio.timeout(5):
+            await taking
+        if not end:
+            # The live stream's next chunk, at which the tap leaves.
+            queue.put_nowait(b"ts")
+            await asyncio.sleep(0.05)
+
+    async with asyncio.timeout(2):
+        while stream._subscribers:
+            await asyncio.sleep(0.01)
+    assert not stream._viewers
+    assert gone(spawned[0])
+    stream._ffmpeg = None
+    await stream.async_shutdown()
+
+
+async def test_a_frame_without_a_time_is_dropped_and_shifts_no_other(caplog):
+    command = fake(
+        "frame(1, 0); frame(2, 'NOPTS'); frame(3, 200000); frame(4, 300000); "
+        "sys.stdin.buffer.read()"
+    )
+    with caplog.at_level(logging.WARNING):
+        got, times = await frames.Tap(
+            Source([b"ts"], ends=True), command=command
+        ).take(5.0)
+
+    assert [one[0, 0, 0] for one in got] == [1, 3, 4]
+    assert times == pytest.approx([0.0, 0.2, 0.3])
+    assert "1 without a time" in caplog.text
+
+
+async def test_a_frame_line_that_cannot_be_read_ends_the_take(caplog):
+    """Its bytes are in the pipe, so every later time would be one out."""
+    command = fake(
+        "frame(1, 0); "
+        "sys.stderr.write('[Parsed_showinfo_2 @ 0x1] n: 1 pts: ? s:4x2\\n'); "
+        f"sys.stdout.buffer.write(bytes({SMALL})); "
+        "frame(3, 200000); time.sleep(60)"
+    )
+    async with asyncio.timeout(5):
+        got, times = await frames.Tap(Source([b"ts"]), command=command).take(5.0)
+
+    assert len(got) == 1 and times == [0.0]
+    assert "could not be read" in caplog.text
+
+
+async def test_the_wall_time_a_take_cost_is_logged(caplog):
+    command = fake("time.sleep(0.3); frame(1, 0); frame(2, 2000000)")
+    with caplog.at_level(logging.DEBUG, logger=frames.__name__):
+        await frames.Tap(Source([b"ts"]), command=command).take(2.0)
+
+    said = caplog.text
+    first = float(re.search(r"first frame after ([\d.]+) s", said)[1])
+    total = float(re.search(r"2 frames in ([\d.]+) s", said)[1])
+    assert 0.3 <= first <= total

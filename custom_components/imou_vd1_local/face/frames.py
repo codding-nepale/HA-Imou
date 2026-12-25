@@ -60,15 +60,19 @@ _COMMAND = (
 )
 # From the start of the line: ffmpeg also prints what a stream says of itself,
 # indented, and that must not be able to pass for a frame.
-_FRAME = re.compile(
-    rb"^\[Parsed_showinfo_\d+ @ [^\]]+\] n: *\d+ pts: *(-?\d+) .* s:(\d+)x(\d+) "
-)
+_NUMBERED = re.compile(rb"^\[Parsed_showinfo_\d+ @ [^\]]+\] n: *\d+ ")
+# What follows that, for a line that describes a frame.
+_FRAME = re.compile(rb"pts: *(-?\d+|NOPTS) .* s:(\d+)x(\d+) ")
 # The time base ``settb=AVTB`` gives, in ticks a second.
 _TICKS = 1_000_000
 _LOG_TAIL = 5  # lines of ffmpeg's own, shown only when a take falls short
 _LOG_LINE = 200  # characters of each
 # How long an ffmpeg that closed its output is given to say how it ended.
 _LAST_WORDS = 1.0
+# How long a take waits for its subscription to give its place back.
+_PARTING = 1.0
+# What ``_listen`` says of a frame line it cannot read.
+_UNREADABLE = ()
 
 
 class Tap:
@@ -86,11 +90,16 @@ class Tap:
         self._command = tuple(command)
         self._start_timeout = start_timeout
         self._slack = slack
-        # Subscriptions given up on before their first byte, still running.
+        # Subscriptions still running: see ``_let_go``.
         self._leaving: set[asyncio.Task] = set()
 
     async def take(self, seconds: float) -> tuple[list[np.ndarray], list[float]]:
         """``seconds`` of pictures, and when each one was taken.
+
+        **The call can last far longer than ``seconds``**, which is a span of
+        the stream's time: the wake-up, the wait for a keyframe and ffmpeg's
+        own delay come on top, and the times returned show none of it. The
+        debug log says what each take really cost.
 
         The frames are ``(height, FACE_TAP_WIDTH, 3)`` ``uint8`` arrays, blue
         first. Each owns bytes nothing else will ever write to, and is
@@ -107,6 +116,8 @@ class Tap:
         that got nothing because the stream would not open raises what the
         stream raised.
         """
+        loop = asyncio.get_running_loop()
+        began = loop.time()
         process = await asyncio.create_subprocess_exec(
             *self._command,
             stdin=asyncio.subprocess.PIPE,
@@ -116,8 +127,7 @@ class Tap:
         frames: list[np.ndarray] = []
         times: list[float] = []
         tail: deque[str] = deque(maxlen=_LOG_TAIL)
-        said: asyncio.Queue[tuple[int, int, int] | None] = asyncio.Queue()
-        flowing = asyncio.Event()
+        said: asyncio.Queue[tuple | None] = asyncio.Queue()
         over = asyncio.Event()
         feeder = listener = None
         short = None
@@ -127,12 +137,11 @@ class Tap:
                 self._feed(
                     self._stream.subscribe(keepalive=True),
                     process.stdin,
-                    flowing,
                     over,
                 )
             )
             short = await self._collect(
-                process, said, seconds, frames, times
+                process, said, seconds, began, frames, times
             )
             if short is None:
                 return frames, times
@@ -162,13 +171,19 @@ class Tap:
             if process.returncode is None:
                 with contextlib.suppress(ProcessLookupError):
                     process.kill()
-            await self._let_go(process, feeder, listener, flowing, over)
+            _LOGGER.debug(
+                "VD1: the tap took %d frames in %.1f s",
+                len(frames),
+                loop.time() - began,
+            )
+            await self._let_go(process, feeder, listener, over)
 
     async def _collect(
         self,
         process: asyncio.subprocess.Process,
         said: asyncio.Queue,
         seconds: float,
+        began: float,
         frames: list[np.ndarray],
         times: list[float],
     ) -> str | None:
@@ -178,10 +193,14 @@ class Tap:
         and the caller has to find out why.
         """
         loop = asyncio.get_running_loop()
-        first = total = 0
+        first = total = untimed = 0
         try:
             async with asyncio.timeout(self._start_timeout) as limit:
                 while (info := await said.get()) is not None:
+                    if info == _UNREADABLE:
+                        # Its bytes are in the pipe: read on, and each frame
+                        # after it would be given the time of the next.
+                        return "a frame's description could not be read"
                     pts, width, height = info
                     size = width * height * 3
                     if total + size > FACE_MAX_BYTES:
@@ -190,7 +209,19 @@ class Tap:
                         data = await process.stdout.readexactly(size)
                     except asyncio.IncompleteReadError:
                         return ""  # half a frame is no frame
+                    if pts is None:
+                        # Read, so that the next line meets its own bytes,
+                        # and left out: a frame here has a time or is none.
+                        untimed += 1
+                        _LOGGER.warning(
+                            "VD1: the tap dropped %d without a time", untimed
+                        )
+                        continue
                     if not frames:
+                        _LOGGER.debug(
+                            "VD1: the tap's first frame after %.1f s",
+                            loop.time() - began,
+                        )
                         first = pts
                         limit.reschedule(loop.time() + seconds + self._slack)
                     total += size
@@ -216,8 +247,16 @@ class Tap:
         """Reads ffmpeg's stderr to its end, so that it is never held up."""
         try:
             async for line in process.stderr:
-                if found := _FRAME.match(line):
-                    said.put_nowait(tuple(int(one) for one in found.groups()))
+                if numbered := _NUMBERED.match(line):
+                    if found := _FRAME.match(line, numbered.end()):
+                        pts, width, height = found.groups()
+                        said.put_nowait((
+                            None if pts == b"NOPTS" else int(pts),
+                            int(width),
+                            int(height),
+                        ))
+                    else:
+                        said.put_nowait(_UNREADABLE)
                 elif b"Parsed_showinfo" not in line:
                     text = line[:_LOG_LINE].decode("utf-8", "replace")
                     tail.append(text.rstrip())
@@ -228,7 +267,6 @@ class Tap:
     async def _feed(
         chunks: AsyncGenerator[bytes, None],
         stdin: asyncio.StreamWriter,
-        flowing: asyncio.Event,
         over: asyncio.Event,
     ) -> bool:
         """The stream into ffmpeg, at ffmpeg's pace. True if the stream ended.
@@ -241,7 +279,6 @@ class Tap:
                 return False  # given up on before it began: wake nothing
             async with contextlib.aclosing(chunks):
                 async for chunk in chunks:
-                    flowing.set()
                     if over.is_set():
                         return False
                     try:
@@ -258,36 +295,34 @@ class Tap:
         process: asyncio.subprocess.Process,
         feeder: asyncio.Task | None,
         listener: asyncio.Task | None,
-        flowing: asyncio.Event,
         over: asyncio.Event,
     ) -> None:
-        """Gives back the subscription and reaps the decoder."""
+        """Gives back the subscription and reaps the decoder.
+
+        **The feeder is never cancelled.** ``subscribe`` gives up its place
+        only if it is left to: cancelled while it starts the pipeline, or
+        while it waits for the stream's lock on its way out, it stays on the
+        list of viewers for good, and the peephole awake with it. So it is
+        told the take is over and leaves at its next chunk, or when the
+        stream ends; with a live stream that is at once.
+        """
         over.set()
-        ending = [task for task in (listener,) if task is not None]
+        if feeder is not None:
+            self._leaving.add(feeder)
+            feeder.add_done_callback(self._left)
         if listener is not None:
             listener.cancel()
-        if feeder is not None:
-            if flowing.is_set() or feeder.done():
-                feeder.cancel()
-                ending.append(feeder)
-            else:
-                # Not cancelled. ``subscribe`` may be starting the pipeline,
-                # and cancelled there it keeps this reader on its list of
-                # viewers for good, and the peephole awake with it. It leaves
-                # by itself at the first byte, or when the start fails.
-                self._leaving.add(feeder)
-                feeder.add_done_callback(self._left)
-        if ending:
-            # ``wait`` and not ``gather``: cancelled a second time, this must
-            # not cancel the feeder again while it is giving its place back.
-            await asyncio.wait(ending)
-            for task in ending:
-                if not task.cancelled():
-                    task.exception()  # seen, whether or not it mattered
+            await asyncio.wait([listener])
+            if not listener.cancelled():
+                listener.exception()  # seen, whether or not it mattered
         process.stdin.close()
         # Read to the end: a process is not reaped while a pipe holds unread
         # output.
         await process.communicate()
+        if feeder is not None:
+            # So that a take usually returns with its place given back.
+            # ``wait`` does not cancel what it stops waiting for.
+            await asyncio.wait([feeder], timeout=_PARTING)
 
     def _left(self, task: asyncio.Task) -> None:
         self._leaving.discard(task)
