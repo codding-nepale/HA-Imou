@@ -1,12 +1,17 @@
 """Telling daylight from a night lit by an infrared illuminator.
 
-Five frames from the owner's own door viewer are the evidence for daylight,
-kept in ``fixtures/corridor``, and every number this file asserts about them
-was measured on them: the corridor under its own timed light at the size the
-camera really sends, the same corridor at night with nothing lit but the
-backlight of a door keypad, a corridor with dark walls and a doorway blown
-out at the end of it, the same corridor under a veil with somebody standing
-in it, and the same under a heavier veil still.
+Five frames of a corridor are the evidence for daylight, and every number
+this file asserts about them was measured on them: the corridor under its own
+timed light at the size the camera really sends, the same corridor at night
+with nothing lit but the backlight of a door keypad, a corridor with dark
+walls and a doorway blown out at the end of it, the same corridor under a
+veil with somebody standing in it, and the same under a heavier veil still.
+
+They were the owner's own frames, they are pictures of where he lives, and
+they are not in a public repository. What is committed is five stand-ins
+painted to carry the same measured properties; ``VD1_CORRIDOR_FRAMES``
+points this at the real ones, and ``tests/vision/frames.py`` holds what each
+set measures. Both have to pass.
 
 The infrared side has no real frame behind it and cannot have one. This
 peephole has no illuminator at all -- the blue in the corner of the night
@@ -24,7 +29,6 @@ the pulse refuses outright on infrared and would then never vote at this door.
 from __future__ import annotations
 
 import io
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -36,43 +40,29 @@ from custom_components.imou_vd1_local.vision.conditions import (
     light_of,
     own_colour,
 )
+from tests.vision.frames import BENCH, MEASURED, NAMES, load
 
-CORRIDOR = Path(__file__).parent / "fixtures" / "corridor"
-
-
-def _load(name: str) -> np.ndarray:
-    """One of the owner's frames, in the channel order the rest of vision
-    uses."""
-    from PIL import Image
-
-    rgb = np.asarray(Image.open(CORRIDOR / name).convert("RGB"))
-    return np.ascontiguousarray(rgb[:, :, ::-1])
-
-
-# The owner's reference: a face is readable in this one. 2880 by 1620, the
-# size the camera really sends.
-LIT = _load("lit-by-the-timed-light.jpg")
+# The reference: a face is readable in this one. 2880 by 1620, the size the
+# camera really sends.
+LIT = load("lit-by-the-timed-light")
 # The same door with the corridor light off: 24.5 counts of brightness out of
 # 255, one blue keypad glowing in the corner.
-NIGHT = _load("night-blue-light.jpg")
-DARK_WALLS = _load("dark-walls-blown-end.png")
-VEILED = _load("veiled-with-figure.png")
-HEAVY_VEIL = _load("heavy-veil.png")
-REAL = {
-    "lit-by-the-timed-light": LIT,
-    "night-blue-light": NIGHT,
-    "dark-walls-blown-end": DARK_WALLS,
-    "veiled-with-figure": VEILED,
-    "heavy-veil": HEAVY_VEIL,
-}
+NIGHT = load("night-blue-light")
+DARK_WALLS = load("dark-walls-blown-end")
+VEILED = load("veiled-with-figure")
+HEAVY_VEIL = load("heavy-veil")
+REAL = {name: load(name) for name in NAMES}
 
-# A piece of the lit corridor that is painted wall and nothing else: a real
-# frame of a scene with no colour of its own, which is the hard case this
-# measure cannot win -- see the test that names what it costs.
+# A piece of the lit corridor that is painted wall and nothing else: a frame
+# of a scene with no colour of its own, which is the hard case this measure
+# cannot win -- see the test that names what it costs. The stand-in is
+# painted so that this window of it is wall, for the same reason the owner's
+# frame happened to be.
 WALL = np.ascontiguousarray(LIT[400:900, 300:1000])
 
-# Measured here: the owner's five frames carry 0.047 to 0.132 of colour and
-# the thirty-odd made infrared frames below at most 0.013, so a bar belongs
+# Measured here: the five frames carry 0.047 to 0.132 of colour on the
+# owner's bench and 0.054 to 0.129 on the stand-ins, while the thirty-odd
+# made infrared frames below carry at most 0.013 on either, so a bar belongs
 # between them. 0.025 is the middle of that gap in proportion, 1.9 times
 # either way. Task 7 calibrates the bar the integration will use; this file
 # only needs one inside the gap, and sweeps the rest of it.
@@ -212,11 +202,12 @@ def test_the_weakest_real_frame_carries_more_colour_than_any_made_night():
 
 
 def test_the_average_colour_of_a_frame_runs_backwards_to_the_light():
-    # Why the verdict is not read from chroma, measured on the owner's own
-    # frames: the lit corridor is white walls and averages almost no colour,
-    # 0.031, while the near-black night frame is all blue cast and averages
-    # 0.111. Against any bar between them the two come out the wrong way
-    # round, and the one a face can be read in is the one called infrared.
+    # Why the verdict is not read from chroma, and the whole of the first
+    # defect: the lit corridor is pale walls and averages almost no colour,
+    # 0.031 on the owner's frame, while the near-black night frame is all
+    # blue cast and averages 0.111. Against any bar between them the two come
+    # out the wrong way round, and the one a face can be read in is the one
+    # called infrared.
     assert chroma(LIT) < chroma(NIGHT)
     assert chroma(LIT) < 0.04 < chroma(NIGHT)
     # Once the cast is divided out they are both what they are: daylight.
@@ -224,19 +215,14 @@ def test_the_average_colour_of_a_frame_runs_backwards_to_the_light():
     assert own_colour(NIGHT) > BAR
 
 
-@pytest.mark.parametrize(
-    ("name", "colour"),
-    [
-        ("lit-by-the-timed-light", 0.0733),
-        ("night-blue-light", 0.0692),
-        ("dark-walls-blown-end", 0.0750),
-        ("veiled-with-figure", 0.1319),
-        ("heavy-veil", 0.0472),
-    ],
-)
-def test_what_each_of_the_owners_frames_measures(name, colour):
-    # Measured, not chosen. If one of these moves, the bar below moves too.
-    assert own_colour(REAL[name]) == pytest.approx(colour, abs=0.002)
+@pytest.mark.parametrize("name", NAMES)
+def test_what_each_frame_on_the_bench_measures(name):
+    # Measured, not chosen, and measured on whichever set of frames is on the
+    # bench: ``frames.py`` keeps one record per set. If one of these moves,
+    # the bar below moves too.
+    assert own_colour(REAL[name]) == pytest.approx(
+        MEASURED[name]["own_colour"], abs=0.002
+    )
 
 
 def test_the_blown_doorway_does_not_decide_the_colour_of_the_frame():
@@ -344,9 +330,10 @@ def test_two_colours_in_the_same_frame_are_a_scene_and_not_a_cast():
 
 
 def test_a_wall_with_no_colour_of_its_own_is_called_infrared():
-    # A real crop of the owner's own corridor, painted wall and nothing else.
-    # It measures 0.022, under the bar, so a scene that is genuinely without
-    # colour -- a grey wall filling the frame, fog, snow -- is read as
+    # A crop of the corridor that is painted wall and nothing else. It
+    # measures 0.022 on both benches, under the bar, so a scene that is
+    # genuinely without colour -- a grey wall filling the frame, fog, snow --
+    # is read as
     # infrared and the pulse abstains. That is the safe direction and it is
     # paid for in availability: at this door it would cost any run where the
     # camera sees nothing but wall. It still stands well clear of made
@@ -363,21 +350,23 @@ def test_a_wall_with_no_colour_of_its_own_is_called_infrared():
     [
         (0.025, INFRARED),
         (0.05, INFRARED),
-        (0.075, INFRARED),
-        (0.1, DAYLIGHT),
-        (0.2, DAYLIGHT),
+        (BENCH["drift_holds"], INFRARED),
+        (BENCH["drift_breaks"], DAYLIGHT),
+        (2.0 * BENCH["drift_breaks"], DAYLIGHT),
     ],
 )
 def test_a_cast_that_drifts_across_the_frame_divides_out_only_so_far(
     drift, verdict
 ):
     # The limit of the method, pinned where it really falls rather than left
-    # to be found later. One cast for the whole frame divides out exactly; a
-    # cast that drifts -- a lens whose shading correction does not match
-    # between channels, an illuminator hotter in the middle -- does not. The
-    # crossing is measured here between a thirteenth of drift and a tenth,
-    # from the middle of the frame to its corners: past that, an infrared
-    # frame reads as daylight and the pulse would run on it. Nothing in this
+    # to be found later, and measured on whichever frames are on the bench
+    # rather than remembered off one set of them. One cast for the whole
+    # frame divides out exactly; a cast that drifts -- a lens whose shading
+    # correction does not match between channels, an illuminator hotter in
+    # the middle -- does not. The crossing sits at a tenth on the owner's own
+    # frames and a ninth on the stand-ins, measured from the middle of the
+    # frame to its corners: past it an infrared frame reads as daylight and
+    # the pulse would run on it. Nothing in this
     # module can see that happen, and no camera to hand has an illuminator to
     # find out how much drift a real one has. Fitting a smooth field instead
     # of one cast was measured and pushed the crossing out to about a half,

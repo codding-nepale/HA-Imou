@@ -1,12 +1,17 @@
 """Reading what state a picture is in, and putting a veiled one back on scale.
 
-Four frames from the owner's own door viewer are the evidence here, kept in
-``fixtures/corridor``: a corridor with dark walls and a doorway blown out at
-the end of it, the same corridor under a veil with somebody standing in it,
-the same corridor under a heavier veil still, and the same corridor at night
-with the timed light off and one blue lamp burning in a corner. They are the
-reason the module exists and every number this file asserts about them was
-measured on them, not chosen.
+Four frames of a corridor are the evidence here: a corridor with dark walls
+and a doorway blown out at the end of it, the same corridor under a veil with
+somebody standing in it, the same corridor under a heavier veil still, and
+the same corridor at night with the timed light off and one blue lamp burning
+in a corner. They are the reason the module exists and every number this file
+asserts about them was measured on them, not chosen.
+
+They were the owner's own frames and they are not in a public repository.
+What is committed is stand-ins carrying the same measured properties;
+``VD1_CORRIDOR_FRAMES`` points this at the real ones, and
+``tests/vision/frames.py`` keeps one record of measurements per set of
+frames, so that no number taken off one set is ever asserted about another.
 
 The night one is the case the owner lives with every evening and it is the
 one the first round of this module got wrong twice: it darkened an already
@@ -28,7 +33,7 @@ from __future__ import annotations
 import functools
 import io
 import math
-from pathlib import Path
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -58,33 +63,18 @@ from custom_components.imou_vd1_local.vision.exposure import (
     follow,
     look,
 )
+from tests.vision import frames
 
-CORRIDOR = Path(__file__).parent / "fixtures" / "corridor"
-
-
-def _load(name: str) -> np.ndarray:
-    """One of the owner's frames, in the channel order the rest of vision uses."""
-    from PIL import Image
-
-    rgb = np.asarray(Image.open(CORRIDOR / name).convert("RGB"))
-    return np.ascontiguousarray(rgb[:, :, ::-1])
-
-
-DARK_WALLS = _load("dark-walls-blown-end.png")
-VEILED = _load("veiled-with-figure.png")
-HEAVY_VEIL = _load("heavy-veil.png")
-# The two the camera really sent, at the size it really sends: 2880 by 1620.
-NIGHT = _load("night-blue-light.jpg")
-TIMED_LIGHT = _load("lit-by-the-timed-light.jpg")
-LIT = {
-    "dark-walls-blown-end": DARK_WALLS,
-    "veiled-with-figure": VEILED,
-    "heavy-veil": HEAVY_VEIL,
-}
-REAL = dict(
-    LIT,
-    **{"night-blue-light": NIGHT, "lit-by-the-timed-light": TIMED_LIGHT},
-)
+DARK_WALLS = frames.load("dark-walls-blown-end")
+VEILED = frames.load("veiled-with-figure")
+HEAVY_VEIL = frames.load("heavy-veil")
+# The two kept as the camera sends them, at the size it really sends them:
+# 2880 by 1620, through the encoder, which is half of what they are for.
+NIGHT = frames.load("night-blue-light")
+TIMED_LIGHT = frames.load("lit-by-the-timed-light")
+LIT = {name: frames.load(name) for name in frames.STILLS}
+REAL = {name: frames.load(name) for name in frames.NAMES}
+MEASURED = frames.MEASURED
 
 
 # -- how a picture is scored here, so the before and after are comparable ----
@@ -314,39 +304,34 @@ def _held(
 # ===========================================================================
 
 
-@pytest.mark.parametrize(
-    ("name", "mean", "black", "blown", "contrast"),
-    [
-        ("dark-walls-blown-end", 99.9, 30.0, 0.059, 64.9),
-        ("veiled-with-figure", 154.2, 78.0, 0.130, 56.0),
-        ("heavy-veil", 190.1, 113.0, 0.150, 42.7),
-    ],
-)
-def test_the_owners_own_frames_are_the_ones_measured_here(
-    name, mean, black, blown, contrast
-):
+@pytest.mark.parametrize("name", list(LIT))
+def test_the_frames_on_the_bench_are_the_ones_measured_here(name):
     # Guarding the evidence rather than the module: if these ever stop
-    # matching, the fixtures have been replaced and every number below is
-    # about some other camera.
+    # matching, the frames have been replaced and every number below is about
+    # some other camera. What they are matched against is the record for the
+    # set of frames in use, which is why pointing ``VD1_CORRIDOR_FRAMES`` at
+    # the owner's own does not quietly assert the stand-ins' numbers of them.
     frame = REAL[name]
     grey = _grey(frame)
+    reading = MEASURED[name]
 
-    assert grey.mean() == pytest.approx(mean, abs=0.1)
-    assert _black_point(frame) == pytest.approx(black, abs=1.0)
-    assert (grey >= 254).mean() == pytest.approx(blown, abs=0.002)
-    assert grey.std() == pytest.approx(contrast, abs=0.1)
+    assert grey.mean() == pytest.approx(reading["mean"], abs=0.1)
+    assert _black_point(frame) == pytest.approx(reading["black"], abs=1.0)
+    assert (grey >= 254).mean() == pytest.approx(reading["grey_blown"], abs=0.002)
+    assert grey.std() == pytest.approx(reading["contrast"], abs=0.1)
 
 
 def test_the_night_frame_the_camera_really_sends_is_the_one_measured_here():
     # The same guard over the evidence, for the one frame that is kept as the
     # JPEG the device sent rather than as a lossless copy.
     grey = _grey(NIGHT)
+    reading = MEASURED["night-blue-light"]
 
     assert NIGHT.shape == (1620, 2880, 3)
-    assert grey.mean() == pytest.approx(24.5, abs=0.1)
-    assert _black_point(NIGHT) == pytest.approx(10.3, abs=0.5)
-    assert grey.std() == pytest.approx(25.4, abs=0.2)
-    assert chroma(NIGHT) == pytest.approx(0.111, abs=0.002)
+    assert grey.mean() == pytest.approx(reading["mean"], abs=0.1)
+    assert _black_point(NIGHT) == pytest.approx(reading["black"], abs=0.5)
+    assert grey.std() == pytest.approx(reading["contrast"], abs=0.2)
+    assert chroma(NIGHT) == pytest.approx(reading["chroma"], abs=0.002)
 
 
 def test_the_night_frames_blue_lamp_is_read_as_colour_and_not_as_infrared():
@@ -356,20 +341,16 @@ def test_the_night_frames_blue_lamp_is_read_as_colour_and_not_as_infrared():
 
 
 @pytest.mark.parametrize(
-    ("name", "floor"),
-    [
-        ("dark-walls-blown-end", (30.0, 23.0, 29.0)),
-        ("veiled-with-figure", (68.0, 74.0, 79.0)),
-        ("heavy-veil", (89.0, 109.0, 125.0)),
-        # Almost none: this frame has no veil on it to take off.
-        ("night-blue-light", (13.0, 2.0, 9.0)),
-    ],
+    "name", [*LIT, "night-blue-light"],
 )
-def test_the_veil_is_read_as_the_level_nothing_in_the_picture_falls_below(name, floor):
+def test_the_veil_is_read_as_the_level_nothing_in_the_picture_falls_below(name):
     # The veil is coloured, and it has to be read per channel or half of it
     # stays behind: on the heaviest frame the three floors stand 36 counts
-    # apart.
-    assert look(REAL[name]).floor == pytest.approx(floor, abs=1.0)
+    # apart. The night frame has almost none of it: nothing was added to a
+    # picture that was never bright enough to scatter.
+    assert look(REAL[name]).floor == pytest.approx(
+        MEASURED[name]["floor"], abs=1.0
+    )
 
 
 def test_a_frame_that_already_uses_the_whole_scale_measures_almost_no_veil():
@@ -407,15 +388,8 @@ def test_the_grain_is_measured_in_counts_and_follows_what_the_sensor_put_there(g
     assert measured == pytest.approx(max(grain, 0.0), abs=1.2)
 
 
-@pytest.mark.parametrize(
-    ("name", "grain"),
-    [
-        ("dark-walls-blown-end", 0.49),
-        ("veiled-with-figure", 0.49),
-        ("heavy-veil", 0.74),
-    ],
-)
-def test_the_owners_frames_carry_well_under_a_count_of_grain(name, grain):
+@pytest.mark.parametrize("name", list(LIT))
+def test_the_frames_on_the_bench_carry_well_under_a_count_of_grain(name):
     # Which is the whole reason a stretch is allowed on them at all: the
     # heaviest of them is multiplied by two and comes out at a count and a
     # half, under what this layer is willing to show. The estimate can only
@@ -423,7 +397,9 @@ def test_the_owners_frames_carry_well_under_a_count_of_grain(name, grain):
     # numbers, and the darkest frame sits on the boundary between two of
     # them; both are far under the count the gain cap is reckoned from, so
     # which one it lands on changes nothing.
-    assert look(REAL[name]).grain == pytest.approx(grain, abs=0.25)
+    assert look(REAL[name]).grain == pytest.approx(
+        MEASURED[name]["grain"], abs=0.25
+    )
     assert look(REAL[name]).grain < QUIET
 
 
@@ -448,22 +424,13 @@ def test_every_frame_the_owners_camera_sent_is_read_as_carrying_colour(name):
     assert look(REAL[name]).light == DAYLIGHT
 
 
-@pytest.mark.parametrize(
-    ("name", "reading"),
-    [
-        ("dark-walls-blown-end", 0.0750),
-        ("veiled-with-figure", 0.1319),
-        ("heavy-veil", 0.0472),
-        ("night-blue-light", 0.0692),
-        ("lit-by-the-timed-light", 0.0733),
-    ],
-)
-def test_how_much_colour_of_its_own_each_of_the_owners_frames_carries(
-    name, reading
-):
+@pytest.mark.parametrize("name", list(REAL))
+def test_how_much_colour_of_its_own_each_frame_carries(name):
     # The evidence the bar is set on, guarded so that a change to the measure
     # under it cannot pass silently.
-    assert own_colour(REAL[name]) == pytest.approx(reading, abs=0.002)
+    assert own_colour(REAL[name]) == pytest.approx(
+        MEASURED[name]["own_colour"], abs=0.002
+    )
 
 
 def _made_colourless(frame, tint, seed, grain=1.5, quality=85):
@@ -530,11 +497,11 @@ def test_a_frame_with_its_colour_taken_out_is_read_as_having_none(name, tint_at)
     "bar", [0.013, 0.018, 0.022, 0.025, 0.030, 0.035, 0.040, 0.047]
 )
 def test_the_bar_is_swept_across_the_gap_and_not_asserted_at_one_point(bar):
-    # Everything from 0.013 to 0.047 tells the owner's five frames from a
-    # hundred and twenty made colourless out of them. The bar shipped sits in
-    # the middle of that, which is the only part of the range with room on
-    # both sides: the faintest real frame reads 0.047 and the loudest made
-    # one 0.0105.
+    # Everything from 0.013 to 0.047 tells the five frames of either bench
+    # from a hundred and twenty made colourless out of them. The bar shipped
+    # sits in the middle of that, which is the only part of the range with
+    # room on both sides: the faintest frame reads 0.047 on the owner's own
+    # and 0.054 on the stand-ins, the loudest made one 0.0105 and 0.0083.
     faintest, loudest = _the_gap()
 
     assert loudest < bar < faintest
@@ -547,7 +514,9 @@ def test_the_bar_sits_in_the_middle_of_the_gap_and_not_at_its_edge():
     # frame called colourless gets one curve that multiplies what the cast
     # left behind -- 0.047 of its own colour to 0.302 on the owner's warmest
     # frame. The old bar of 0.04 left 15% of headroom under that frame and
-    # was what let the misreading through.
+    # was what let the misreading through. 0.0105 is the loudest frame made
+    # colourless out of his own five; the stand-ins' loudest is quieter
+    # still, so the headroom asked for here is his and not theirs.
     faintest, _ = _the_gap()
 
     assert COLOURLESS < 0.6 * faintest
@@ -869,24 +838,22 @@ def test_a_quiet_veiled_frame_is_corrected_at_full_strength(grain):
 # ===========================================================================
 
 
-@pytest.mark.parametrize(
-    ("name", "contrast_at_least", "black_at_most"),
-    [
-        # Measured, after the curve that puts the light back: contrast 64.9
-        # to 70.0 and a black point of 30 down to 6; 56.0 to 66.4 and 78 down
-        # to 25; 42.7 to 54.9 and 113 down to 42.
-        ("dark-walls-blown-end", 69.0, 7.0),
-        ("veiled-with-figure", 65.0, 26.0),
-        ("heavy-veil", 54.0, 43.0),
-    ],
-)
-def test_the_veil_comes_off_the_owners_frames(name, contrast_at_least, black_at_most):
+@pytest.mark.parametrize("name", list(LIT))
+def test_the_veil_comes_off_the_frames_on_the_bench(name):
+    # Measured on the owner's own, after the curve that puts the light back:
+    # contrast 64.9 to 70.0 and a black point of 30 down to 6; 56.0 to 66.4
+    # and 78 down to 25; 42.7 to 54.9 and 113 down to 42. Asserted a count
+    # either side of whatever the frames on the bench came to, so that a
+    # correction that quietly stopped lifting fails here.
     frame = REAL[name]
+    reading = MEASURED[name]
     _, stretch = follow(None, look(frame), 0.0)
     after = correct(frame, stretch)
 
-    assert _contrast(after) >= contrast_at_least
-    assert _black_point(after) <= black_at_most
+    assert _contrast(after) >= reading["contrast_after"] - 1.0
+    assert _contrast(after) > _contrast(frame)
+    assert _black_point(after) <= reading["black_after"] + 1.0
+    assert _black_point(after) < _black_point(frame)
     assert _detail(after) > _detail(frame)
 
 
@@ -905,30 +872,30 @@ def test_the_correction_leaves_the_picture_no_dimmer_than_it_found_it(name):
     assert _grey(after).mean() >= 0.9 * _grey(frame).mean()
 
 
-@pytest.mark.parametrize(
-    ("name", "shadows_before", "straight_line", "with_the_curve"),
-    [
-        ("dark-walls-blown-end", 41.7, 16.0, 26.7),
-        ("veiled-with-figure", 95.7, 32.0, 69.3),
-        ("heavy-veil", 136.7, 51.3, 110.7),
-    ],
-)
-def test_the_curve_lifts_the_shadows_the_straight_line_crushed(
-    name, shadows_before, straight_line, with_the_curve
-):
-    # The statistic that showed the fault is the shadow end, not the mean.
-    # The curve does not put the wall tones all the way back -- matching them
-    # exactly overshoots the average and costs two thirds of the contrast
-    # gained -- but it recovers most of the way, measured on all three.
+@pytest.mark.parametrize("name", list(LIT))
+def test_the_curve_lifts_the_shadows_the_straight_line_crushed(name):
+    # The statistic that showed the fault is the shadow end, not the mean: on
+    # the owner's veiled frame the tenth percentile fell from 95.7 to 32.0
+    # while the contrast rose, so two numbers of three improved and the
+    # picture got worse. The curve does not put the wall tones all the way
+    # back -- matching them exactly overshoots the average and costs two
+    # thirds of the contrast gained -- but it recovers most of the way, and
+    # the straight line it is measured against is worked out here rather
+    # than remembered.
     frame = REAL[name]
+    reading = MEASURED[name]
     _, stretch = follow(None, look(frame), 0.0)
     shadows = float(np.percentile(_grey(correct(frame, stretch)), 10))
+    flat = float(
+        np.percentile(_grey(correct(frame, replace(stretch, gamma=1.0))), 10)
+    )
 
     assert float(np.percentile(_grey(frame), 10)) == pytest.approx(
-        shadows_before, abs=0.5
+        reading["shadows"], abs=0.5
     )
-    assert shadows == pytest.approx(with_the_curve, abs=1.0)
-    assert shadows > 1.5 * straight_line
+    assert flat == pytest.approx(reading["shadows_straight"], abs=1.0)
+    assert shadows == pytest.approx(reading["shadows_after"], abs=1.0)
+    assert shadows > 1.5 * flat
 
 
 @pytest.mark.parametrize("name", list(LIT))
@@ -1032,7 +999,10 @@ def test_the_night_frame_says_that_its_grain_could_not_be_read():
     _, stretch = follow(None, exposure, 0.0)
 
     assert exposure.grain == 0.0
-    assert exposure.flat == pytest.approx(0.956, abs=0.01)
+    assert exposure.flat == pytest.approx(
+        MEASURED["night-blue-light"]["flat"], abs=0.01
+    )
+    assert exposure.flat > BLANK
     assert "could not be read" in stretch.why
 
 
@@ -1113,17 +1083,26 @@ def test_a_frame_that_has_been_enlarged_is_refused_and_says_why(times):
 def test_a_veiled_frame_with_no_blown_doorway_keeps_its_highlights():
     # The left wall of the heaviest frame, which is veiled and has no doorway
     # in it. Anchoring the top end on a fixed high percentile -- the obvious
-    # thing, and the baseline this was measured against -- throws 3.3% of this
-    # over the top of the scale, where 0.02% was there before. Reading where
-    # the picture really ends instead costs 0.17%, and still doubles what the
-    # eye has to go on: 24.9 of contrast to 47.3 and 3.2 of local detail to 6.0.
+    # thing, and the baseline this was measured against -- throws 3.3% of
+    # this over the top of the scale, where 0.02% was there before. Reading
+    # where the picture really ends instead costs 0.17% and buys 1.72 times
+    # the contrast and 1.90 times the local detail on the owner's own frame,
+    # 1.36 and 1.32 on the stand-ins, whose wall is less deeply veiled. Both
+    # are asserted as the measurement they are, and both clear a third again
+    # of what they started with.
     wall = np.ascontiguousarray(HEAVY_VEIL[:, :150])
     _, stretch = follow(None, look(wall), 0.0)
     after = correct(wall, stretch)
 
     assert _off_the_top(after) <= SPILL + _off_the_top(wall)
-    assert _contrast(after) > 1.7 * _contrast(wall)
-    assert _detail(after) > 1.8 * _detail(wall)
+    assert _contrast(after) / _contrast(wall) == pytest.approx(
+        frames.BENCH["wall_contrast_gain"], rel=0.05
+    )
+    assert _detail(after) / _detail(wall) == pytest.approx(
+        frames.BENCH["wall_detail_gain"], rel=0.05
+    )
+    assert _contrast(after) > 1.3 * _contrast(wall)
+    assert _detail(after) > 1.3 * _detail(wall)
 
 
 # ===========================================================================

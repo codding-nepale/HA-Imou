@@ -9,8 +9,9 @@ The corridor is the reason the light is watched here at all, and it is not an
 edge case: the owner's corridor lights itself when it sees somebody, so the
 light comes on with the visitor, the camera blows out for a second or two
 while its exposure catches up, and the frames a face could be read from begin
-only after that. The owner's own three frames of exactly that moment are in
-``fixtures/corridor``, and the arrivals below are built from them.
+only after that. Three frames of exactly that moment are on the bench
+``tests/vision/frames.py`` resolves, and the arrivals below are built from
+them.
 
 The frames are otherwise made up, and every number asserted about a made-up
 one was measured with this file's own fixtures. Where a made-up case stands
@@ -21,8 +22,6 @@ passed on a lucky point.
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import numpy as np
 import pytest
 
@@ -31,8 +30,7 @@ from custom_components.imou_vd1_local.vision.detect import Face
 from custom_components.imou_vd1_local.vision.exposure import STEP, look
 from custom_components.imou_vd1_local.vision.pulse import pulse
 from custom_components.imou_vd1_local.vision.take import Take
-
-CORRIDOR = Path(__file__).parent / "fixtures" / "corridor"
+from tests.vision import frames
 
 # motion.py's floors, by the names it gives them: ``_SHORTEST_RUN`` is 2.0 s
 # and ``_WIDEST_STEP`` is ``_GRAIN_LAG``, a fifth of a second. They are
@@ -45,23 +43,18 @@ STIR_STEP = 0.2
 # -- the frames ------------------------------------------------------------
 
 
-def _load(name: str) -> np.ndarray:
-    """One of the owner's frames, in the channel order vision uses."""
-    from PIL import Image
-
-    rgb = np.asarray(Image.open(CORRIDOR / f"{name}.png").convert("RGB"))
-    return np.ascontiguousarray(rgb[:, :, ::-1])
-
-
-# The three the owner sent, in the order his exposure walked back through
-# them: just after the light came on (black point 113, 15% of the picture
+# The three, in the order the exposure walked back through them: just after
+# the light came on (black point 113 on the owner's own, 15% of the picture
 # already pinned at white), catching up, and settled.
-BLOWN = _load("heavy-veil")
-CATCHING_UP = _load("veiled-with-figure")
-GOOD = _load("dark-walls-blown-end")
+BLOWN = frames.load("heavy-veil")
+CATCHING_UP = frames.load("veiled-with-figure")
+GOOD = frames.load("dark-walls-blown-end")
 # Before any of it: the live snapshot of that corridor unlit measures 24.5 of
 # 255 mean, which is the settled picture taken down to that level.
-UNLIT = (GOOD.astype(np.float64) * (24.5 / GOOD.mean())).astype(np.uint8)
+UNLIT = (
+    GOOD.astype(np.float64)
+    * (frames.MEASURED["night-blue-light"]["mean"] / GOOD.mean())
+).astype(np.uint8)
 
 # The runs below are built from the same four at half the sampling, since a
 # take reads a hundred and fifty frames at a time and the whole file would

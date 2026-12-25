@@ -1,12 +1,15 @@
 """Lifting the shadows a single curve cannot reach.
 
-The evidence is the same four frames from the owner's door viewer that
-``test_exposure`` uses, and every number asserted about them was measured on
-them. The made-up frames are made up on purpose and say what they stand for:
-what this layer exists for is a scene lit unevenly -- a doorway burning white
-at the end of a corridor whose walls are in shadow -- and the owner's three
-lit frames are only moderately that, so the case it was built for is swept
-rather than assumed.
+The evidence is the same four corridor frames ``test_exposure`` uses, and
+every number asserted about them was measured on them. They were the owner's
+own and are not in a public repository; what is committed is stand-ins, and
+``tests/vision/frames.py`` keeps what each set measures.
+
+The made-up frames are made up on purpose and say what they stand for: what
+this layer exists for is a scene lit unevenly -- a doorway burning white at
+the end of a corridor whose walls are in shadow -- and the three lit frames
+are only moderately that, so the case it was built for is swept rather than
+assumed.
 
 The question this file answers first is whether it is worth doing at all.
 The layer before it already takes the veil off and puts the brightness back,
@@ -18,7 +21,6 @@ of the scale, and the grain.
 from __future__ import annotations
 
 import math
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -42,26 +44,14 @@ from custom_components.imou_vd1_local.vision.shadows import (
     lighten,
     weigh,
 )
+from tests.vision import frames
 
-CORRIDOR = Path(__file__).parent / "fixtures" / "corridor"
-
-
-def _load(name: str) -> np.ndarray:
-    from PIL import Image
-
-    rgb = np.asarray(Image.open(CORRIDOR / name).convert("RGB"))
-    return np.ascontiguousarray(rgb[:, :, ::-1])
-
-
-DARK_WALLS = _load("dark-walls-blown-end.png")
-VEILED = _load("veiled-with-figure.png")
-HEAVY_VEIL = _load("heavy-veil.png")
-NIGHT = _load("night-blue-light.jpg")
-LIT = {
-    "dark-walls-blown-end": DARK_WALLS,
-    "veiled-with-figure": VEILED,
-    "heavy-veil": HEAVY_VEIL,
-}
+DARK_WALLS = frames.load("dark-walls-blown-end")
+VEILED = frames.load("veiled-with-figure")
+HEAVY_VEIL = frames.load("heavy-veil")
+NIGHT = frames.load("night-blue-light")
+LIT = {name: frames.load(name) for name in frames.STILLS}
+MEASURED = frames.MEASURED
 
 
 # -- what a picture is scored on --------------------------------------------
@@ -191,33 +181,32 @@ def _measured(
 # ===========================================================================
 
 
-@pytest.mark.parametrize(
-    ("name", "was", "global_only", "with_the_lift"),
-    [
-        # Measured. The first number is the darkest third as the camera sent
-        # it, the second after the veil came off, the third after this layer.
-        ("dark-walls-blown-end", 47.6, 34.3, 38.9),
-        ("veiled-with-figure", 101.1, 77.0, 88.9),
-        ("heavy-veil", 144.2, 120.4, 133.2),
-    ],
-)
-def test_the_shadows_of_the_owners_frames_come_up(
-    name, was, global_only, with_the_lift
-):
+@pytest.mark.parametrize("name", list(LIT))
+def test_the_shadows_of_the_frames_on_the_bench_come_up(name):
+    # Measured. The first number is the darkest third as the camera sent it,
+    # the second after the veil came off, the third after this layer -- and
+    # the order of the three is what this layer exists for: the stretch
+    # alone leaves the shadows below where they started.
     frame = LIT[name]
+    reading = MEASURED[name]
     stretched, sent, held = _corrected(frame)
     lifted = lighten(stretched, weigh(sent, held))
     where = _shadows(frame)
 
-    assert _level(frame, where) == pytest.approx(was, abs=0.5)
-    assert _level(stretched, where) == pytest.approx(global_only, abs=0.5)
-    assert _level(lifted, where) == pytest.approx(with_the_lift, abs=0.5)
+    assert _level(frame, where) == pytest.approx(reading["dark_third"], abs=0.5)
+    assert _level(stretched, where) == pytest.approx(
+        reading["dark_third_stretched"], abs=0.5
+    )
+    assert _level(lifted, where) == pytest.approx(
+        reading["dark_third_lifted"], abs=0.5
+    )
+    assert reading["dark_third_stretched"] < reading["dark_third_lifted"]
 
 
 @pytest.mark.parametrize("name", list(LIT))
 def test_it_beats_the_single_curve_on_contrast_in_the_shadows(name):
     # The bar this layer had to clear to be worth shipping. On the owner's
-    # own frames it is a small win -- 14.5 to 16.0, 22.7 to 24.1, 33.2 to
+    # own frames it was a small win -- 14.5 to 16.0, 22.7 to 24.1, 33.2 to
     # 33.3 -- because those three are only moderately uneven. The case it was
     # built for is the test below.
     frame = LIT[name]
@@ -579,13 +568,23 @@ def test_the_same_scene_at_different_sizes_is_lifted_the_same_way(enlarged):
     assert _grey(other).mean() == pytest.approx(_grey(one).mean(), abs=1.0)
 
 
-@pytest.mark.parametrize("coarse", [100, 150, 200, 300, 450])
+# Swept from the coarsest base at which this bench's answer has stopped
+# moving up to a base two and a half times the one shipped. Where it stops
+# moving is a property of the scene and not of the module: the owner's own
+# frames settle by a longest side of 100, the stand-ins -- which carry more
+# fine structure, a figure with hard edges and a tiled floor -- by 150. The
+# module ships 200, past both, which is the thing worth knowing.
+SETTLED = tuple(
+    coarse
+    for coarse in (100, 150, 200, 300, 450)
+    if coarse >= frames.BENCH["base_settles_at"]
+)
+
+
+@pytest.mark.parametrize("coarse", SETTLED)
 def test_the_base_is_worked_out_finely_enough_that_the_answer_has_settled(
     coarse, monkeypatch
 ):
-    # Swept from 50 to 512 while this was built: the brightness it reaches
-    # stops moving by a longest side of 100 and never moves again. The value
-    # shipped is twice that.
     import custom_components.imou_vd1_local.vision.shadows as module
 
     stretched, sent, held = _corrected(VEILED)

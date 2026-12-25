@@ -28,14 +28,13 @@ a real door to say.
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import numpy as np
 import pytest
 
 from custom_components.imou_vd1_local.vision.detect import Face
 from custom_components.imou_vd1_local.vision.screen import moire
 from custom_components.imou_vd1_local.vision.signal import Signal
+from tests.vision import frames
 
 # The working frame, and a face in the middle of it. The device sends
 # 2880x1620; what reaches this layer is whatever the caller hands over, and
@@ -459,8 +458,8 @@ def test_one_frame_that_could_be_read_does_not_carry_a_run_that_could_not():
     # but this sensor's grain, and one frame of a lit wall. The run is a run
     # of frames nobody could read a grid in, and one readable frame among
     # them does not make it readable -- the middling frame decides that too.
-    night = _real("night-blue-light.jpg")
-    day = _real("lit-by-the-timed-light.jpg")
+    night = _real("night-blue-light")
+    day = _real("lit-by-the-timed-light")
     frames = [night, night, day, night, night]
     faces = [_somewhere(840, 460) for _ in frames]
 
@@ -532,13 +531,19 @@ def test_what_comes_back_is_a_signal():
 
 
 # ---------------------------------------------------------------------------
-# The owner's own camera. Everything above this line is painted, and a scene
-# invented to carry texture always carries some; a real white corridor does
-# not. These are the frames the device really sends, at the size it really
-# sends them, and they were asked the same questions.
+# The camera's own frames. Everything above this line is painted inside this
+# file, and a scene invented to carry texture always carries some where a
+# pale corridor wall does not. These two are the whole frames at the size the
+# device really sends them, and they were asked the same questions.
+#
+# They were the owner's own and are not in a public repository. What is
+# committed is stand-ins at the same size, painted by ``tools/make_scenes.py``
+# to carry what these tests read: a wall with fine texture and nothing
+# regular in it, a floor laid in tiles that does read as a grid, a night
+# frame with too little in the band to be read at all, and the clock the
+# camera burns into its own corner. ``VD1_CORRIDOR_FRAMES`` points this at
+# the real ones.
 
-
-CORRIDOR = Path(__file__).parent / "fixtures" / "corridor"
 
 # Where the camera burns its own clock into the picture: white figures on
 # black, in the top right corner, about a hundred and twenty rows deep.
@@ -546,11 +551,8 @@ CLOCK_ROWS = 160
 
 
 def _real(name: str) -> np.ndarray:
-    """One of the owner's frames, in the channel order the rest of vision uses."""
-    from PIL import Image
-
-    rgb = np.asarray(Image.open(CORRIDOR / name).convert("RGB"))
-    return np.ascontiguousarray(rgb[:, :, ::-1])
+    """One frame of the bench, in the channel order the rest of vision uses."""
+    return frames.load(name)
 
 
 def _somewhere(x: int, y: int, across: int = 240) -> Face:
@@ -586,7 +588,7 @@ def test_the_night_this_camera_sends_is_refused_rather_than_read(where):
     # panel's beat lives -- and at a tenth of a count of scene texture there
     # is nothing to drown it. The honest answer is that nothing could be seen
     # here, and the guard is a reading of the crop's own detail in counts.
-    frame = _real("night-blue-light.jpg")
+    frame = _real("night-blue-light")
     face = _somewhere(*where)
 
     assert moire([frame], [face]).score is None
@@ -597,7 +599,7 @@ def test_the_night_says_how_many_counts_it_had_to_read():
     # carries 0.38 counts of detail in the band where the corridor's lit
     # walls carry 0.82 to 6, and its strongest line stands 214 times out of
     # its neighbourhood, which would have read 0.64 as a panel.
-    frame = _real("night-blue-light.jpg")
+    frame = _real("night-blue-light")
 
     signal = moire([frame], [_somewhere(840, 1060)])
 
@@ -610,7 +612,7 @@ def test_the_lit_corridor_this_camera_sends_carries_no_screen(where):
     # test above and be worthless. Under its own timed light the walls of this
     # corridor are read -- they carry 0.8 to 6 counts of detail in the band --
     # and what they read is no screen.
-    frame = _real("lit-by-the-timed-light.jpg")
+    frame = _real("lit-by-the-timed-light")
     face = _somewhere(*where)
 
     signal = moire([frame], [face])
@@ -626,7 +628,7 @@ def test_the_tiled_floor_of_this_corridor_reads_as_a_grid(x):
     # It reads 0.53 to 0.94. Nothing here can tell a panel from any other
     # regular thing; what keeps that from making a spoof of every visitor is
     # that the reading is taken inside the face and nowhere else.
-    frame = _real("lit-by-the-timed-light.jpg")
+    frame = _real("lit-by-the-timed-light")
 
     signal = moire([frame], [_somewhere(x, 1060)])
 
@@ -640,7 +642,7 @@ def test_a_panel_laid_over_the_owner_s_own_wall_is_still_found():
     # through the real libx264 at CRF 23, the real libx265 at CRF 28 and a
     # real MJPEG still, the same beat on this same frame reads 0.93 to 1.00 on
     # crops of 144 and 224 pixels.
-    frame = _real("lit-by-the-timed-light.jpg")
+    frame = _real("lit-by-the-timed-light")
     face = _somewhere(120, 300)
     down, across = np.mgrid[0:1620, 0:2880]
     ripple = 1.0 + 0.07 * np.sin(
@@ -668,7 +670,7 @@ def _through_this_camera(frame: np.ndarray) -> np.ndarray:
 
     from PIL import Image
 
-    tables = Image.open(CORRIDOR / "lit-by-the-timed-light.jpg").quantization
+    tables = Image.open(frames.path("lit-by-the-timed-light")).quantization
     held = io.BytesIO()
     Image.fromarray(frame[:, :, ::-1]).save(
         held, format="JPEG", qtables=tables, subsampling=2
@@ -694,7 +696,7 @@ def test_what_of_a_beat_survives_this_camera_s_own_still_encoder(
     # reads 0.12. Through libx264 at CRF 23 that same faint beat reads 0.68
     # to 0.97, so what this measure can catch depends on where its frames
     # were taken from, and that is a limit to state rather than to tune away.
-    frame = _real("lit-by-the-timed-light.jpg")
+    frame = _real("lit-by-the-timed-light")
     face = _somewhere(120, 300)
     down, across = np.mgrid[0:1620, 0:2880]
     ripple = 1.0 + depth * np.sin(
@@ -715,7 +717,7 @@ def test_this_camera_s_own_encoder_leaves_the_wall_readable_and_clean():
     # front of it is read -- it carries 1.7 counts in the band, where the bar
     # is 0.75 -- and reads no screen. Without this the test above could be
     # passed by a measure that refused everything.
-    frame = _real("lit-by-the-timed-light.jpg")
+    frame = _real("lit-by-the-timed-light")
 
     signal = moire([_through_this_camera(frame)], [_somewhere(120, 300)])
 
@@ -731,7 +733,7 @@ def test_the_camera_s_own_clock_burnt_into_the_corner_reads_as_a_grid():
     # there -- it is the corner of the picture -- but a measure that reads a
     # regular pattern reads every regular pattern, and the tiles of this
     # corridor's floor read 0.97 for the same reason.
-    frame = _real("night-blue-light.jpg")
+    frame = _real("night-blue-light")
 
     signal = moire([frame], [_somewhere(2000, 0)])
 

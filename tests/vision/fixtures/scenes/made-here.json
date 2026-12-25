@@ -1,0 +1,146 @@
+{
+ "made by": "tools/make_scenes.py",
+ "why": "Stand-ins for frames of the owner's own corridor, which are not in this repository. Point VD1_CORRIDOR_FRAMES at the real ones to use those instead.",
+ "light": {
+  "floor_light": 0.05,
+  "reach": 1.7975,
+  "power": 0.7951,
+  "halo": 0.8451,
+  "blaze": 0.1
+ },
+ "texture": 0.09,
+ "mottle": 0.082,
+ "quality": 72,
+ "measured": {
+  "dark-walls-blown-end": {
+   "shape": [
+    512,
+    523,
+    3
+   ],
+   "mean": 99.453,
+   "black": 31.0,
+   "blown": 0.0521,
+   "contrast": 62.055,
+   "own_colour": 0.10277,
+   "chroma": 0.05715,
+   "grain": 0.4942,
+   "flat": 0.1282,
+   "floor": [
+    32.0,
+    22.0,
+    31.0
+   ],
+   "ceiling": [
+    255.0,
+    255.0,
+    255.0
+   ],
+   "light": "daylight"
+  },
+  "veiled-with-figure": {
+   "shape": [
+    512,
+    523,
+    3
+   ],
+   "mean": 155.591,
+   "black": 77.0,
+   "blown": 0.12442,
+   "contrast": 54.564,
+   "own_colour": 0.12888,
+   "chroma": 0.09293,
+   "grain": 0.4942,
+   "flat": 0.1227,
+   "floor": [
+    62.0,
+    75.0,
+    80.0
+   ],
+   "ceiling": [
+    255.0,
+    255.0,
+    255.0
+   ],
+   "light": "daylight"
+  },
+  "heavy-veil": {
+   "shape": [
+    512,
+    523,
+    3
+   ],
+   "mean": 190.173,
+   "black": 113.0,
+   "blown": 0.17341,
+   "contrast": 41.843,
+   "own_colour": 0.05434,
+   "chroma": 0.13406,
+   "grain": 0.7413,
+   "flat": 0.095,
+   "floor": [
+    80.0,
+    107.0,
+    131.0
+   ],
+   "ceiling": [
+    255.0,
+    255.0,
+    255.0
+   ],
+   "light": "daylight"
+  },
+  "lit-by-the-timed-light": {
+   "shape": [
+    1620,
+    2880,
+    3
+   ],
+   "mean": 106.334,
+   "black": 16.0,
+   "blown": 0.0575,
+   "contrast": 67.544,
+   "own_colour": 0.08086,
+   "chroma": 0.03455,
+   "grain": 0.0,
+   "flat": 0.5492,
+   "floor": [
+    11.0,
+    11.0,
+    11.0
+   ],
+   "ceiling": [
+    255.0,
+    255.0,
+    255.0
+   ],
+   "light": "daylight"
+  },
+  "night-blue-light": {
+   "shape": [
+    1620,
+    2880,
+    3
+   ],
+   "mean": 27.659,
+   "black": 5.333,
+   "blown": 0.00273,
+   "contrast": 26.761,
+   "own_colour": 0.06039,
+   "chroma": 0.10193,
+   "grain": 0.0,
+   "flat": 0.9083,
+   "floor": [
+    7.0,
+    0.0,
+    4.0
+   ],
+   "ceiling": [
+    255.0,
+    113.0,
+    204.0
+   ],
+   "light": "daylight"
+  }
+ }
+}

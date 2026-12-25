@@ -35,15 +35,14 @@ from custom_components.imou_vd1_local.vision.exposure import (
     follow,
     look,
 )
+from tests.vision import frames
 
 FFMPEG = shutil.which("ffmpeg")
 # The owner's own corridor when it is on this machine. Those frames are
 # pictures of where he lives and are not in the repository, so the bench
 # falls back to one made to carry the same measured statistics.
-CORRIDOR = os.environ.get(
-    "VD1_CORRIDOR_FRAMES",
-    str(Path(__file__).parent / "vision" / "fixtures" / "corridor"),
-)
+# ``tests/vision/frames.py`` is where that choice is made, once.
+CORRIDOR = str(frames.CORRIDOR)
 
 
 def stretch(
@@ -78,15 +77,21 @@ def expression(chain, channel):
 
 
 def corridor_frames():
-    """The owner's own frames, blue first as the vision layer keeps them."""
-    return sorted(Path(CORRIDOR).glob("*.png")) if Path(CORRIDOR).is_dir() else []
+    """The veiled stills of the bench, blue first as the vision layer keeps them.
+
+    The three stills and not the two snapshots: a snapshot is a JPEG the
+    camera denoised and this file pushes real pixels through ffmpeg, where
+    what is being read back is what the filter did to them.
+    """
+    return [
+        frames.path(name)
+        for name in frames.STILLS
+        if frames.path(name).is_file()
+    ]
 
 
 def corridor(name):
-    from PIL import Image
-
-    path = Path(CORRIDOR) / f"{name}.png"
-    return np.asarray(Image.open(path).convert("RGB"))[:, :, ::-1].copy()
+    return frames.load(name).copy()
 
 
 def through_ffmpeg(frame, chain, tmp_path):
@@ -457,7 +462,7 @@ def test_the_veil_comes_off_the_corridor_without_losing_more_to_white(tmp_path):
     assert gains, "no frame on the bench carried a veil to lift"
     # The worst-veiled frame is the one this exists for, and a correction
     # that merely nudged it would pass every assertion above. Measured on
-    # the owner's three: 1.08, 1.19 and 1.29 times the contrast it found.
+    # the owner's own three: 1.08, 1.19 and 1.29 times the contrast it found.
     # The bar was 1.4 when the filter was a stretch and nothing else; the
     # curve gives some of that spread back as brightness on purpose, and a
     # bar left where it was would have been met only by dropping the curve.
