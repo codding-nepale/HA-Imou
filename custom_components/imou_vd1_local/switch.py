@@ -138,6 +138,8 @@ class VD1AovSwitch(VD1Entity, SwitchEntity):
     # moves because this switch or the Imou app moved it. It is read
     # when the entity arrives and after every write of our own.
     _attr_should_poll = False
+    # Set once the entity is on its way out: see ``_publish``.
+    _gone = False
 
     def __init__(
         self,
@@ -161,6 +163,13 @@ class VD1AovSwitch(VD1Entity, SwitchEntity):
         if self._confirming:
             self._confirming()
             self._confirming = None
+        # Nobody will read the mode from here on, so the last one read must
+        # not go on being believed: face recognition runs on its word.
+        self._gone = True
+        self.hass.data.get(POWER_MODE_DATA, {}).pop(self._entry_id, None)
+        async_dispatcher_send(
+            self.hass, _signal(SIGNAL_POWER_MODE, self.coordinator.device_id)
+        )
         await super().async_will_remove_from_hass()
 
     @property
@@ -231,6 +240,8 @@ class VD1AovSwitch(VD1Entity, SwitchEntity):
         not "clear" -- it is unmeasured, and the sensor says so rather than
         reporting a quiet doorway it never looked at.
         """
+        if self._gone:
+            return  # a read that was in flight when the entity was removed
         self.hass.data.setdefault(POWER_MODE_DATA, {})[self._entry_id] = self._mode
         async_dispatcher_send(
             self.hass, _signal(SIGNAL_POWER_MODE, self.coordinator.device_id)

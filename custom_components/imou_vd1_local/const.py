@@ -723,20 +723,26 @@ FACE_MODELS = ("yunet", "liveness_v2", "liveness_v1se")
 # The frame budget, as seconds of the stream. **It keeps the pulse and gives up
 # the visitor's patience**, since without the pulse no verdict is ever ``live``.
 #
-# 4.53 s is the shortest run the pulse reads at 15 frames a second
-# (``vision/take.py``), and about 2 s more is for the corridor's light, which
-# comes on with the visitor: those frames are trimmed before anything is read.
-# 15 a second is one capture of the owner's peephole, 676 frames over 45.85 s,
-# not taken as proof of what it sends in always-on video.
+# The pulse refuses a run too short for its frame rate (``vision/pulse.py``),
+# and the first second or two here is often lost: the corridor's light comes on
+# with the visitor, and those frames are trimmed before anything is read. 7.7 s
+# leaves the pulse its run from 12 to 25 frames a second after a 2 s trim.
+# ``tests/face/test_look.py`` asks ``pulse`` itself, so that this cannot drift.
 #
-# So about 96 frames. At 0.268 s a frame for detection alone
-# (docs/superpowers/records/2026-12-25-face-cost.md) the answer takes some 26 s
-# on a developer machine, after the wake-up and the take; the owner's machine
-# is likely much slower, and a minute or more would not be a surprise. Thinning
-# the frames would not buy it back: every other one is 7.5 a second, under the
+# The rate it was chosen for is one capture of the owner's peephole, 676 frames
+# over 45.85 s (14.7 a second), not taken as proof of what it sends in always-on
+# video. **At the 9 a second this camera sends when it is busy
+# (``vision/take.py``) there is no pulse at all**, since that needs 9.67 s even
+# with nothing trimmed: the feature cannot then do its main job, and no verdict
+# is ``live``. Nor at 10 or 11 after a 2 s trim.
+#
+# So about 115 frames at 15 a second. At 0.268 s a frame for detection alone
+# (docs/superpowers/records/2026-12-25-face-cost.md) the answer takes some 31 s
+# on a developer machine, after the wake-up and the take; the owner's machine is
+# likely much slower, and a minute or two would not be a surprise. Thinning the
+# frames would not buy it back: every other one of 15 a second is 7.5, under the
 # 8 where the pulse refuses.
 #
-# Given up too: under about 12 frames a second (5.67 s needed there) the run is
-# too short for the pulse once the light has taken its share. Past 23 a second
-# ``FACE_MAX_FRAMES`` ends the take first.
-FACE_LOOK_SECONDS = 6.5
+# Past 19.5 a second ``FACE_MAX_FRAMES`` ends the take first. At 30 that is 5 s,
+# and a trim of much over 1.7 s then loses the pulse too.
+FACE_LOOK_SECONDS = 7.7

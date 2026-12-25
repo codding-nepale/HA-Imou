@@ -32,6 +32,7 @@ from .const import (
     DEFAULT_RESOLUTION,
     DEFAULT_VIDEO_CODEC,
     DOMAIN,
+    POWER_MODE_DATA,
     RESOLUTIONS,
 )
 from .coordinator import VD1Coordinator
@@ -223,6 +224,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
         runtime: VD1Runtime = hass.data[DOMAIN].pop(entry.entry_id)
+        # A mode read before a reload says nothing about the peephole after it.
+        hass.data.get(POWER_MODE_DATA, {}).pop(entry.entry_id, None)
         await async_release_recorder(hass, entry.entry_id)
         # Before the stream goes: see the function's own words.
         await async_release_faces(hass, entry)

@@ -21,6 +21,7 @@ from custom_components.imou_vd1_local.const import (
     DOMAIN,
     FACE_BARS_FILE,
     FACE_LOOK_SECONDS,
+    FACE_MAX_FRAMES,
     FACE_MAX_WAITING,
     FACE_MODELS,
     POWER_MODE_AOV,
@@ -29,7 +30,8 @@ from custom_components.imou_vd1_local.const import (
     SIGNAL_POWER_MODE,
 )
 from custom_components.imou_vd1_local.face import client, frames
-from custom_components.imou_vd1_local.vision import fetch
+from custom_components.imou_vd1_local.switch import VD1AovSwitch
+from custom_components.imou_vd1_local.vision import fetch, pulse
 from custom_components.imou_vd1_local.vision.verdict import (
     UNDETERMINED,
     Verdict,
@@ -276,7 +278,7 @@ async def test_a_mode_change_during_the_take_abandons_the_run(
     async with asyncio.timeout(5):
         verdict = await looking
 
-    refused(verdict, "left always-on video")
+    refused(verdict, "no longer known")
     assert not worker.questions
     await until(lambda: not source.open)
 
@@ -293,7 +295,7 @@ async def test_a_mode_change_while_the_engine_judges_abandons_the_run(
     switch_to(hass, entry, POWER_MODE_AOV)
     worker.answer.set()
 
-    refused(await looking, "left always-on video")
+    refused(await looking, "no longer known")
 
 
 async def test_a_signal_that_leaves_the_mode_at_aov_changes_nothing(
@@ -435,6 +437,96 @@ async def test_unload_lets_the_faces_go_before_the_stream(
         cloud=SimpleNamespace(async_close=step("cloud")),
     )
 
+    hass.data[POWER_MODE_DATA] = {entry.entry_id: POWER_MODE_AOV, "other": 3}
+
     assert await component.async_unload_entry(hass, entry)
 
     assert order.index("faces") < order.index("stream")
+    # And nothing is left to believe about the peephole after a reload.
+    assert hass.data[POWER_MODE_DATA] == {"other": 3}
+
+
+class _PastTheGate(Exception):
+    """``pulse`` accepted the clock and went on to read the pictures."""
+
+
+def clock_refusal(monkeypatch, rate: float, trim: float) -> str | None:
+    """Why ``pulse`` refuses the clock of one take at ``rate``, if it does.
+
+    The take stops where ``Tap`` stops it, and ``trim`` seconds are then lost
+    to the corridor's light.
+    """
+
+    def read(*_):
+        raise _PastTheGate
+
+    monkeypatch.setattr(pulse, "_patches", read)
+    times = []
+    while len(times) < FACE_MAX_FRAMES:
+        times.append(len(times) / rate)
+        if times[-1] >= FACE_LOOK_SECONDS:
+            break
+    kept = [at for at in times if at >= trim]
+    try:
+        why = pulse.pulse(
+            [None] * len(kept), [None] * len(kept), kept, "daylight"
+        ).why
+    except _PastTheGate:
+        return None
+    return why
+
+
+@pytest.mark.parametrize("rate", [12, 13, 14, 14.7, 15, 20, 25])
+def test_the_budget_leaves_the_pulse_its_run_after_the_light_has_had_its_share(
+    monkeypatch, rate
+):
+    assert clock_refusal(monkeypatch, rate, 2.0) is None
+
+
+def test_at_the_busy_camera_s_nine_a_second_there_is_no_pulse(monkeypatch):
+    assert clock_refusal(monkeypatch, 9, 0.0) is not None
+
+
+def switch_of(hass, entry, mode):
+    """The power switch with no platform around it, having read ``mode``."""
+
+    async def read(_device_id):
+        return mode
+
+    made = VD1AovSwitch.__new__(VD1AovSwitch)
+    made.hass = hass
+    made.coordinator = SimpleNamespace(device_id=DEVICE)
+    made._runtime = SimpleNamespace(
+        cloud=SimpleNamespace(async_power_mode=read)
+    )
+    made._entry_id = entry.entry_id
+    made._confirming = None
+    made.async_write_ha_state = lambda: None
+    return made
+
+
+async def test_removing_the_switch_forgets_the_mode_and_ends_the_run(
+    hass, entry, source, worker, decoder
+):
+    switch = switch_of(hass, entry, POWER_MODE_AOV)
+    worker.answer.clear()
+    looking = asyncio.create_task(face.look(hass, entry))
+    await worker.asking.wait()
+
+    await switch.async_will_remove_from_hass()
+    worker.answer.set()
+
+    refused(await looking, "no longer known")
+    assert entry.entry_id not in hass.data[POWER_MODE_DATA]
+    refused(await face.look(hass, entry), "not known to be")
+
+
+async def test_a_read_still_in_flight_does_not_bring_the_mode_back(
+    hass, entry, source
+):
+    switch = switch_of(hass, entry, POWER_MODE_AOV)
+    await switch.async_will_remove_from_hass()
+
+    await switch._read()
+
+    assert entry.entry_id not in hass.data[POWER_MODE_DATA]
