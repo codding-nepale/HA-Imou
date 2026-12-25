@@ -17,6 +17,7 @@ import logging
 from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
 
+from .charge import Refused
 from .const import FIRST_CHUNK_BUDGET, PROBE_ANALYZEDURATION, PROBE_SIZE
 from .local_stream import QUEUE_MAX, VD1Stream
 
@@ -231,6 +232,15 @@ class VD1StreamView(HomeAssistantView):
                 await response.write(first)
                 async for chunk in chunks:
                     await response.write(chunk)
+        except Refused as refusal:
+            # The one answer worth giving quickly. Before this, a peephole
+            # that could not show the door kept the connection for
+            # twenty-eight seconds and then handed the worker a 5XX with
+            # nothing in it, which it retried, for ever. The sentence goes in
+            # the body so whoever reads the stream -- a browser, a worker's
+            # log, a curl from the owner -- gets the reason itself.
+            _LOGGER.debug("VD1: refused the live view: %s", refusal.why)
+            raise web.HTTPServiceUnavailable(text=refusal.why) from None
         except (ConnectionResetError, ConnectionError):
             pass
         except web.HTTPException:

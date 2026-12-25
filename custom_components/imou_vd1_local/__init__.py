@@ -15,6 +15,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
 from .api import ImouCloud
+from .charge import Gate
 from .const import (
     CLOUD_HOSTS,
     cloud_region,
@@ -70,6 +71,9 @@ class VD1Runtime:
     # None unless a Cloudflare TURN key is configured; the assistants'
     # camera then offers it to Alexa alongside its own addresses.
     turn: VD1Turn | None = None
+    # Whether anything should be asked of the peephole at all. See charge.py:
+    # it refuses only on something measured, and never on not knowing.
+    gate: Gate | None = None
 
 
 async def _async_serve_prepare_script(hass: HomeAssistant) -> None:
@@ -121,6 +125,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await asyncio.sleep(40)
         await coordinator.async_request_refresh()
 
+    gate = Gate()
     codec = entry.options.get(CONF_VIDEO_CODEC, DEFAULT_VIDEO_CODEC)
     resolution = entry.options.get(CONF_RESOLUTION, DEFAULT_RESOLUTION)
     scale = RESOLUTIONS.get(resolution, RESOLUTIONS[DEFAULT_RESOLUTION])
@@ -135,6 +140,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         on_stopped=_on_stopped,
         codec=codec,
         scale=scale,
+        gate=gate,
     )
 
     # HTTP view that serves the MPEG-TS stream; go2rtc / HA's stream read it.
@@ -180,12 +186,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         assistant_url=f"{base}/assistant",
         hls=hls,
         turn=turn,
+        gate=gate,
     )
 
     # Events (doorbell, motion) arrive as a webhook push.
     from .push import async_register_push
 
-    await async_register_push(hass, entry, cloud, coordinator)
+    await async_register_push(hass, entry, cloud, coordinator, gate)
 
     runtime = hass.data[DOMAIN][entry.entry_id]
     entry.async_on_unload(async_track_motion(hass, entry, runtime))

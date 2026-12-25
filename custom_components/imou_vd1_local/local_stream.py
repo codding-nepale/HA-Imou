@@ -29,8 +29,11 @@ import struct
 import time
 from collections import deque
 
+from .charge import Refused
 from .const import (
+    CLOUD_STEP_TIMEOUT,
     CONNECT_TIMEOUT,
+    STARTUP_BUDGET,
     RECONNECT_BUDGET,
     KEYFRAME_WAIT_MAX,
     RECONNECT_GRACE,
@@ -134,9 +137,14 @@ class VD1Stream:
         on_stopped=None,
         codec: str = "h264",
         scale: str | None = "1920:1080",
+        gate=None,
     ) -> None:
         self._loop = hass_loop
         self._on_stopped = on_stopped  # async () -> None, optional
+        # charge.Gate, or None where nobody is keeping score (the tests that
+        # only ask this class to build an ffmpeg command line). None never
+        # refuses anything: a stream with no gate behaves exactly as before.
+        self._gate = gate
         self._codec = codec
         self._scale = scale  # "WIDTH:HEIGHT" or None for native
         # The veil correction the last still asked for, as an ffmpeg filter.
@@ -180,6 +188,13 @@ class VD1Stream:
         self._session_id = ""
         self._sync_since = 0.0
         self._stall_grace = 0.0
+        # When this pipeline's ffmpeg was spawned, so that a run which never
+        # produces a picture can be given a budget of its own. Zero when
+        # there is no pipeline.
+        self._pipeline_since = 0.0
+        # The socket a connection attempt is using, while it is using it, so
+        # that giving up on the attempt does not leave it open.
+        self._opening: asyncio.StreamWriter | None = None
 
     @property
     def phase(self) -> str:
@@ -266,6 +281,13 @@ class VD1Stream:
         async with self._lock:
             if not keepalive and self._ffmpeg is None:
                 return  # nothing to tap, and a tap must never wake the device
+            if self._gate is not None and self._ffmpeg is None:
+                # Refused now, in words, rather than in twenty-eight seconds
+                # of silence and a 5XX. Only ever on something measured --
+                # see charge.py -- and only where a pipeline would have to be
+                # started: a reader joining one that is already producing
+                # pictures is watching the door, whatever the gate believes.
+                self._gate.check()
             if keepalive:
                 if self._cooldown_task:
                     self._cooldown_task.cancel()
@@ -326,6 +348,14 @@ class VD1Stream:
         than starting a second one, so a pointer resting on a dashboard card
         keeps the peephole up for as long as it stays there, and no longer.
         """
+        if self._gate is not None and self._ffmpeg is None:
+            # Asked before the hold is extended, so that a peephole nobody
+            # may disturb is not held ready for a viewer who will be turned
+            # away anyway. Everything else here is unchanged: False is the
+            # answer this already gives for a pipeline that did not come up.
+            if (why := self._gate.excuse()) is not None:
+                _LOGGER.debug("VD1: not warming up: %s", why)
+                return False
         self._hold_until = max(self._hold_until, time.monotonic() + grace)
         task, result = self._prewarm, self._prewarm_result
         # Being live already is not a reason to skip the hold. A pipeline
@@ -472,13 +502,32 @@ class VD1Stream:
 
         self._mark(68, 86, 4.0, "opening the local stream")
 
-        if tls_task is not None:
-            with contextlib.suppress(Exception):
-                await tls_task
-                self._tls_done = True
-
-        host = await self._host_getter()
-        password = await self._password_getter()
+        # Bounded, all three of them, because this runs with the pipeline
+        # lock held: every other viewer in the house is queued behind it.
+        # Each call inside is already capped at thirty seconds by the cloud
+        # library and the password can cost two of them, so an afternoon when
+        # the cloud is slow used to shut the peephole out for a minute and a
+        # half with the loading screen stuck on this very phase -- which is
+        # the phase the owner's log shows at eighty-five percent, thirty-three
+        # times in one minute.
+        try:
+            async with asyncio.timeout(CLOUD_STEP_TIMEOUT):
+                if tls_task is not None:
+                    with contextlib.suppress(Exception):
+                        await tls_task
+                        self._tls_done = True
+                host = await self._host_getter()
+                password = await self._password_getter()
+        except (TimeoutError, asyncio.TimeoutError) as exc:
+            if tls_task is not None:
+                tls_task.cancel()
+            # Plaintext may never have been arranged, so put it back on the
+            # to-do list rather than let the next run assume it was done.
+            self._tls_done = False
+            raise RuntimeError(
+                f"the cloud took longer than {CLOUD_STEP_TIMEOUT:.0f} s to say "
+                "where the peephole is and how to log in"
+            ) from exc
         args = self.encoder_args()
         _LOGGER.debug("VD1: starting stream, host=%s, args=%s", host, " ".join(args))
         self._ffmpeg = await asyncio.create_subprocess_exec(
@@ -488,7 +537,7 @@ class VD1Stream:
             stderr=asyncio.subprocess.PIPE,
         )
         self._loop.create_task(self._log_ffmpeg(self._ffmpeg))
-        self._last_output = time.monotonic()
+        self._last_output = self._pipeline_since = time.monotonic()
         self._pump = self._loop.create_task(self._pump_dhav(host, password))
         self._loop.create_task(self._watch_stall(self._ffmpeg))
         self._fanout = self._loop.create_task(self._fan_out(self._ffmpeg))
@@ -620,6 +669,10 @@ class VD1Stream:
                     self._waking = False
                     self._streaming = True
                     self._mark(100, 100, 1.0, "streaming")
+                    if self._gate is not None:
+                        # A picture is the end of every argument about
+                        # whether the peephole can show the door.
+                        self._gate.pictures_arrived()
                     _LOGGER.debug(
                         "VD1: first frames out after %.1f s",
                         time.monotonic() - self._wake_started,
@@ -643,10 +696,34 @@ class VD1Stream:
                 self._loop.create_task(self._reset(proc))
 
     async def _watch_stall(self, proc: asyncio.subprocess.Process) -> None:
-        """End a run whose source went quiet, rather than freeze on it."""
+        """End a run that went quiet -- or never spoke at all.
+
+        The second half is the one that was missing, and it cost eleven
+        hours. A pipeline whose session never opened sits here with
+        ``_streaming`` False for ever: ffmpeg is alive and reading nothing,
+        the fan-out waits on a stdout that will never fill, and the old
+        ``continue`` below meant nothing ever tore it down. Every viewer that
+        came afterwards found ``_ffmpeg`` set, skipped the start, attached to
+        a corpse and waited out its own budget against it -- thirty-three
+        times in the minute that was measured, and then until somebody
+        reloaded the integration by hand.
+        """
         while self._ffmpeg is proc:
             await asyncio.sleep(2)
-            if not self._streaming or time.monotonic() < self._stall_grace:
+            if not self._streaming:
+                waited = time.monotonic() - self._pipeline_since
+                if waited <= STARTUP_BUDGET:
+                    continue
+                _LOGGER.warning(
+                    "VD1: no picture at all after %.0f s, stalled while %s; "
+                    "giving up on this run rather than leaving it for the "
+                    "next viewer to find",
+                    waited,
+                    self._phase,
+                )
+                await self._reset(proc)
+                return
+            if time.monotonic() < self._stall_grace:
                 continue
             quiet = time.monotonic() - self._last_output
             if quiet > STALL_TIMEOUT:
@@ -875,11 +952,46 @@ class VD1Stream:
         return True
 
     async def _connect_stream(self, host: str, password: str):
+        """One session, or a failure -- but never neither.
+
+        The whole of it is under a timeout because three of the awaits inside
+        have no bound of their own. ``open_connection`` waits out the
+        kernel's SYN retries, two minutes or so, against a host that has gone
+        off the network -- which is exactly what a peephole lifted off its
+        mount does. ``drain`` waits on a peer whose window never opens, and
+        ``wait_closed`` is inside a ``suppress`` that catches the exception it
+        will not raise. Any one of them held this call open past the loop's
+        own deadline, which is only looked at between attempts, and a pump
+        stuck here neither opens a session nor reports that it could not:
+        silence with no failure in the log, which is precisely what the
+        owner's log shows.
+        """
+        self._opening = None
+        try:
+            async with asyncio.timeout(CONNECT_TIMEOUT):
+                return await self._attempt_connect(host, password)
+        except (TimeoutError, asyncio.TimeoutError) as exc:
+            raise OSError(
+                f"the peephole granted no session in {CONNECT_TIMEOUT:.0f} s"
+            ) from exc
+        finally:
+            # Giving up mid-attempt -- the timeout above, or the pipeline
+            # being torn down -- leaves the socket it was using open, and
+            # this peephole allows one session: a leaked one makes the next
+            # attempt fail too, which is the outage this was meant to end.
+            # Cleared by the attempt itself the moment it hands a connection
+            # back, so a session that succeeded is never closed here.
+            left, self._opening = self._opening, None
+            if left is not None:
+                left.close()
+
+    async def _attempt_connect(self, host: str, password: str):
         last_exc: Exception | None = None
         deadline = time.monotonic() + CONNECT_TIMEOUT
         while time.monotonic() < deadline:
             try:
                 reader, writer = await asyncio.open_connection(host, VIDEO_PORT)
+                self._opening = writer
                 writer.write(_play(host, 1, None))
                 await writer.drain()
                 headers = await self._read_headers(reader)
@@ -892,6 +1004,7 @@ class VD1Stream:
                     raise OSError("no Digest challenge")
 
                 reader, writer = await asyncio.open_connection(host, VIDEO_PORT)
+                self._opening = writer
                 auth = (
                     f'Digest username="{LOCAL_USER}", realm="{realm}", '
                     f'nonce="{nonce}", uri="{URI}", '
@@ -912,9 +1025,15 @@ class VD1Stream:
                 )
                 sdp_len = int(_header(headers, "Private-Length") or 0)
                 await self._skip(reader, sdp_len)
+                # Handed over: from here the session belongs to the pump,
+                # which closes it with ``_close_session``.
+                self._opening = None
                 return reader, writer
             except Exception as exc:  # noqa: BLE001
                 last_exc = exc
+                failed, self._opening = self._opening, None
+                if failed is not None:
+                    failed.close()
                 await asyncio.sleep(1.0)
         raise last_exc or OSError("stream not opened")
 
@@ -1044,6 +1163,21 @@ class VD1Stream:
         return b""
 
     async def _stop(self) -> None:
+        if (
+            self._gate is not None
+            and self._pipeline_since
+            and not self._streaming
+            and not self._closed
+        ):
+            # A run that got as far as a pipeline and produced no picture at
+            # all. That, and only that, is what the gate counts: a start that
+            # never reached ffmpeg -- no wake-ups left, a port that stayed
+            # shut -- is a device asleep, which this integration already has
+            # words and a limiter for, and counting it here would leave the
+            # peephole shut out for the one reason that has nothing to do
+            # with it being able to see.
+            self._gate.start_failed(self._phase)
+        self._pipeline_since = 0.0
         self._waking = False
         self._streaming = False
         self._mark(0, 0, 1.0, "stopped")

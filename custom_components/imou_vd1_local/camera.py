@@ -23,6 +23,7 @@ from datetime import timedelta
 
 from . import VD1Runtime
 from .const import (
+    ATTR_BLOCKED,
     ATTR_PERCENT,
     ATTR_PHASE,
     ATTR_PREPARES,
@@ -220,11 +221,22 @@ class VD1Camera(VD1Entity, Camera):
         while the peephole is coming up — a handful of seconds at a time,
         rather than a figure changing twice a second for ever.
 
+        And when there is a reason not to ask anything of the peephole at
+        all, that reason, in a sentence. It belongs here rather than only in
+        a log: the card is where somebody looks when the doorway does not
+        appear, and what they met before was a spinner that turned for
+        twenty-eight seconds and then stopped meaning anything.
+
         See frontend/prepare.js.
         """
         stream = self._runtime.stream
+        blocked = self._runtime.gate.excuse() if self._runtime.gate else None
         if not stream.is_waking:
-            return {ATTR_PREPARES: True}
+            return (
+                {ATTR_PREPARES: True}
+                if blocked is None
+                else {ATTR_PREPARES: True, ATTR_BLOCKED: blocked}
+            )
         return {
             ATTR_PREPARES: True,
             ATTR_WARMING: True,

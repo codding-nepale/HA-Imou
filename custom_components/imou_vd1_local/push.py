@@ -30,10 +30,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.network import NoURLAvailableError, get_url
 
+from .charge import EVENT_MODE_CHANGED
 from .const import (
     CONF_APP_ID,
     CONF_APP_SECRET,
     DOMAIN,
+    SIGNAL_SUPPLY_CHANGED,
     STATUS_OFFLINE,
     STATUS_ONLINE,
     STATUS_SLEEP,
@@ -129,9 +131,16 @@ def _signal(base: str, device_id: str) -> str:
 
 
 async def async_register_push(
-    hass: HomeAssistant, entry: ConfigEntry, cloud, coordinator
+    hass: HomeAssistant, entry: ConfigEntry, cloud, coordinator, gate=None
 ) -> None:
-    """Register the webhook and tell the Imou cloud its URL."""
+    """Register the webhook and tell the Imou cloud its URL.
+
+    ``gate`` is this entry's ``charge.Gate``, or None where there is none
+    (the tests that only ask what the cloud was told). The push stream is
+    the one place the peephole says anything about its own power without
+    being asked and without costing a wake-up, so it is where the gate
+    learns.
+    """
     device_id = coordinator.device_id
     app_id = entry.data.get(CONF_APP_ID, "")
     app_secret = entry.data[CONF_APP_SECRET]
@@ -170,7 +179,7 @@ async def async_register_push(
             )
             return Response(status=200)
 
-        _dispatch(hass, coordinator, device_id, payload)
+        _dispatch(hass, coordinator, device_id, payload, gate)
         return Response(status=200)
 
     webhook.async_register(
@@ -389,9 +398,16 @@ def _status_reported(properties: dict[str, Any]) -> str | None:
     return None
 
 
-def _read_property_report(coordinator, properties: dict[str, Any]) -> None:
+def _read_property_report(coordinator, properties: dict[str, Any], gate=None) -> None:
     if (status := _status_reported(properties)) is not None:
         coordinator.apply_push_status(status)
+    if gate is not None:
+        # Measured at this very webhook on 25 December: on this peephole the
+        # report carries one property and one only, `power.battery.info`,
+        # about once a minute while it is awake. It was logged by name and
+        # thrown away, which is the whole reason nobody could say what a
+        # charging VD1 reports.
+        gate.reported(properties)
     # Names only, never what they are worth: a property may carry a URL that
     # opens a recording. At debug, not at warning: this arrives once a minute
     # for as long as the peephole stays awake, and a warning a minute buries
@@ -400,7 +416,11 @@ def _read_property_report(coordinator, properties: dict[str, Any]) -> None:
 
 
 def _dispatch(
-    hass: HomeAssistant, coordinator, device_id: str, payload: dict[str, Any]
+    hass: HomeAssistant,
+    coordinator,
+    device_id: str,
+    payload: dict[str, Any],
+    gate=None,
 ) -> None:
     did = _device_named_by(payload)
     if did and did != device_id:
@@ -414,7 +434,21 @@ def _dispatch(
     )
 
     if msg_type == PROPERTY_REPORT_TYPE:
-        _read_property_report(coordinator, _properties_of(payload))
+        _read_property_report(coordinator, _properties_of(payload), gate)
+        return
+
+    if gate is not None and gate.heard(msg_type, payload):
+        # A power message: never motion, never a status. Both battery alarms
+        # were logged as unhandled every time they arrived -- which is how
+        # the only word this integration ever got about a charge went into
+        # the log and no further.
+        if msg_type == EVENT_MODE_CHANGED:
+            # The supply changed, so the always-on-video switch is now
+            # stating a mode from before it did. It reads itself when it is
+            # added and after its own writes and at no other time, so
+            # charging the peephole -- which reboots it -- left that switch
+            # repeating yesterday's answer for as long as nobody reloaded.
+            async_dispatcher_send(hass, _signal(SIGNAL_SUPPLY_CHANGED, device_id))
         return
 
     status = _status_from(payload)

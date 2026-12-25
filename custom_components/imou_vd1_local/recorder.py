@@ -182,6 +182,15 @@ class VD1Recorder:
     async def _record(self, seconds: int | None) -> Path | None:
         settings = self._store.settings(self._entry_id)
         seconds = seconds or settings["clip_seconds"]
+        # Asked before anything is spent. A peephole that cannot show the
+        # door is not going to record it either, and the two attempts below
+        # cost it a wake-up each and the owner seventy-five seconds of
+        # waiting before saying so -- which is what the three missed
+        # recordings of 25 December were made of. The reason is kept where
+        # the page shows it, in place of "the camera did not come up".
+        if (why := self._blocked()) is not None:
+            self._miss(why)
+            return None
         try:
             for attempt in (0, 1):
                 if await self._wake(seconds):
@@ -210,6 +219,17 @@ class VD1Recorder:
         # The file is closed: only now may the sweep look at the folder.
         await self._sweep(settings)
         return path
+
+    def _blocked(self) -> str | None:
+        """Why this clip should not even be attempted, or None to go ahead.
+
+        None whenever there is no gate at all, which is the same rule the
+        gate itself keeps: not knowing is never a reason to refuse. Asked of
+        the class first, like ``_sensors`` above, so that a runtime without
+        one answers quietly instead of raising inside a recording.
+        """
+        gate = getattr(self._runtime, "gate", None)
+        return None if gate is None else gate.excuse()
 
     async def _wake(self, seconds: int) -> bool:
         stream = self._runtime.stream

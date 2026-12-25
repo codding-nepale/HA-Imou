@@ -7,13 +7,16 @@ import logging
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_call_later
 
 from homeassistant.exceptions import HomeAssistantError
 
-from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.dispatcher import (
+    async_dispatcher_connect,
+    async_dispatcher_send,
+)
 
 from . import VD1Runtime
 from .api import PowerShape
@@ -28,6 +31,7 @@ from .const import (
     PROP_POWER_MODE,
     SERVICE_POWER_SUPPLY,
     SIGNAL_POWER_MODE,
+    SIGNAL_SUPPLY_CHANGED,
     SUPPLY_ON_BATTERY,
 )
 from .coordinator import STATE
@@ -167,7 +171,35 @@ class VD1AovSwitch(VD1Entity, SwitchEntity):
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                _signal(SIGNAL_SUPPLY_CHANGED, self.coordinator.device_id),
+                self._on_supply_changed,
+            )
+        )
         await self._read()
+
+    @callback
+    def _on_supply_changed(self) -> None:
+        """The device says its supply moved: go and ask what mode it is in.
+
+        Not read on a timer, and still not: the cloud call this costs is
+        against a quota this account has been refused on once already. This
+        is the device itself saying the answer changed, which is the one
+        moment worth spending it -- and it goes through the same wait as
+        every other change here, so a burst of them collapses into one read
+        rather than one apiece.
+
+        No limiter beyond that wait, deliberately. A forged push could ask
+        for a read every forty-five seconds, but it takes the webhook id to
+        send one at all, and whoever has that can already forge motion --
+        which records clips and wakes the peephole, and costs the owner his
+        battery rather than a quota. A floor here would not take that away;
+        it would only make this miss a real second supply change, which is
+        the very staleness it exists to end.
+        """
+        self._wait_and_look()
 
     async def _read(self) -> None:
         """Ask the cloud what mode the device is in, and remember any mode

@@ -202,6 +202,27 @@ AUTOSAVE_ON = 1
 # sitting there at "Clear" would be stating something nobody measured.
 POWER_MODE_DATA = f"{DOMAIN}_power_mode"
 SIGNAL_POWER_MODE = f"{DOMAIN}_power_mode_changed"
+# And the word sent when the *device* says its supply changed, which is a
+# different thing: the mode we hold has not moved, it has stopped being
+# true. The always-on-video switch is read once when it is added and after
+# its own writes, so a peephole taken off the door to charge -- which
+# reboots it -- left that switch stating yesterday's mode with nothing to
+# correct it. This is the moment to go and ask.
+SIGNAL_SUPPLY_CHANGED = f"{DOMAIN}_supply_changed"
+
+# --- the gate --------------------------------------------------------------
+# How many starts in a row have to come to nothing before the peephole is
+# left alone. One is ordinary: it closes its session at sixty seconds and
+# turns connections away for minutes afterwards, so a single empty run is a
+# thing that happens to a healthy peephole. Two in a row is the device.
+GATE_FAILURES = 2
+# How long it is then left alone. Long enough to end the storm -- Home
+# Assistant's stream worker backs off ten seconds and then twenty, and keeps
+# coming -- and short enough that somebody standing at the door who has just
+# put the peephole back gets a picture rather than a policy.
+GATE_SHUT_FOR = 60.0
+# Said on the camera itself, so the reason is where the picture would be.
+ATTR_BLOCKED = "not_watching_because"
 
 # How often the cloud is polled (frugal: see the quota budget in the design)
 CLOUD_POLL_MINUTES = 30
@@ -226,6 +247,32 @@ FIRST_CHUNK_BUDGET = 28.0
 # not one byte out is not a lull: the source has gone quiet, and the
 # pipeline should be torn down rather than freeze the picture.
 STALL_TIMEOUT = 10.0
+# And the same mercy for a run that never produced a picture at all.
+#
+# Measured on the owner's installation on 25 December: thirty-three live-view
+# connections in one minute, every one of them giving up at twenty-eight
+# seconds in the same phase at the same percentage, no failure logged, and
+# the peephole unreachable for eleven hours until the config entry was
+# reloaded by hand. The pipeline was up -- ffmpeg spawned, `_ffmpeg` set --
+# and the pump was stuck opening a session, so no picture ever reached the
+# fan-out. `_watch_stall` policed only runs that had already streamed, so
+# nothing tore that one down, and every later viewer attached to it and
+# waited out its own budget against a corpse. For eleven hours.
+#
+# So a run that has never produced a byte gets a budget of its own. Twenty
+# seconds is above anything legitimate once ffmpeg exists -- the local
+# connection is bounded at twelve (CONNECT_TIMEOUT), the keyframe gate at six
+# (KEYFRAME_WAIT_MAX) -- and below the twenty-eight a viewer waits, so the
+# viewer is told what happened instead of timing out on silence.
+STARTUP_BUDGET = 20.0
+# What the cloud half of a cold start may take while the pipeline lock is
+# held. Each call inside it is bounded at thirty seconds by pyimouapi, and
+# there can be three of them: left alone, one viewer's slow afternoon with
+# the cloud shuts every other viewer out for a minute and a half. Fifteen
+# seconds is past any healthy round trip and still inside the viewer's
+# budget. Overrunning it is not fatal -- the TLS setting goes back on the
+# to-do list and the stream is tried anyway.
+CLOUD_STEP_TIMEOUT = 15.0
 # When the peephole hangs up of its own accord, it turns connections away
 # for a while before it opens again. We keep trying across that spell
 # rather than tear the live view down: the viewer sees a frozen picture

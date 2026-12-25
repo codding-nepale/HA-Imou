@@ -135,6 +135,52 @@ The delay is the **cool-down** in the integration options (10 s by default).
 Expect up to half a minute on top, which is go2rtc and Home Assistant letting
 go of their own ends.
 
+## When the peephole is off the door
+
+Charging a VD1 means lifting it off its mount, and for that hour there is no
+camera at the doorway. What that used to look like from here was a live view
+that turned a spinner for twenty-eight seconds and then failed, recordings
+missed with "the camera did not come up", and — once — eleven hours in which
+only reloading the integration brought the peephole back.
+
+Two things changed.
+
+**A run that produces no picture is given up on.** The pipeline has a budget
+of its own from the moment ffmpeg starts, and the awaits that could outlive
+it (the cloud call for the local password, the connection to port 8086) are
+bounded. A run that comes to nothing is torn down and said out loud, so the
+next viewer starts clean instead of attaching to a pipeline that will never
+speak. That is what needed the reload.
+
+**Two empty runs in a row and the peephole is left alone for a minute.** The
+live view then refuses immediately, with the reason in the body of the
+answer and in the camera's `not_watching_because` attribute; recordings are
+given up at once with the same words, where they used to cost two wake-ups
+and seventy-five seconds of waiting first. The first run that does produce a
+picture opens everything again, with nothing to press.
+
+The rule the code keeps, and tests: **only something measured ever refuses.
+Not knowing never does.** A peephole that will not show the doorway because
+it is unsure would be worse than one that shows a stall.
+
+### Telling "on charge" from "off the door"
+
+They are not the same thing, and only the first looks answerable. This
+peephole declares a `power.mode.changed` event ("supply mode changed") and
+reports `power.battery.info` to the webhook about once a minute while it is
+awake, free, in rows of `category`, `type` and `elecPercent`. What those
+fields read while it is on a charger is the one thing nobody has measured —
+the library underneath keeps the percentage and discards the rest — so
+nothing here blocks on them yet. `charge.py` writes down each new shape it
+sees, once, with nothing in the line that could be a secret; a charge should
+therefore produce the reading, and filling in `CHARGE_FIELD` is the whole of
+turning it on.
+
+Nothing the device declares answers the second question at all: there is no
+tamper event, no dismount event, no mount state. The failure half above is
+what covers it today, by noticing that the door cannot be seen rather than
+by being told why.
+
 ## Recording to this Home Assistant
 
 The VD1 has a card slot but no card, and Imou's cloud storage is a
@@ -560,6 +606,7 @@ device id, App ID and App Secret are not ours to see either.
 | `camera.py`, `hls.py`, `http_view.py`, `turn.py` | How the picture reaches a browser, an assistant, or HomeKit |
 | `coordinator.py` | What the cloud says about the device, every half hour |
 | `push.py` | What arrives on the webhook, and what is let through |
+| `charge.py` | Whether to ask the peephole anything at all, and what to say when not |
 | `recorder.py` | One clip, continuous segments, and the battery observation |
 | `estimate.py` | The battery figure, and every reason not to print one |
 | `retention.py` | What gets deleted, by age and by size |
