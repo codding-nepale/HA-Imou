@@ -683,8 +683,10 @@ FACE_IDLE_TIMEOUT = 60.0
 
 # The most one request may carry. 150 frames is 15 s at 10 a second, longer
 # than the 11.0 s the slowest pulse asks for; it also bounds the answer at
-# 15 + 150 x 2.0 = 315 s. The bytes are 145 frames of 640 x 360 x 3, held
-# once here and once in the worker on top of its 146 MB.
+# 15 + 150 x 2.0 = 315 s. The bytes are 194 frames of 640 x 360 x 3, or 145
+# of 640 x 480. They are sent from the caller's own arrays without a second
+# copy of the whole, and the worker holds its copy, on top of its 146 MB,
+# until it has answered.
 FACE_MAX_FRAMES = 150
 FACE_MAX_BYTES = 1 << 27
 # Requests that may wait behind the one in hand, each holding its frames: the

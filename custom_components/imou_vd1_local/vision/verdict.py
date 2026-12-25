@@ -580,8 +580,8 @@ def judge(
     _check_light(light)
     single_frame = _check_single_frame(single_frame)
     given = light
-    trimmed = take.settled is not None and not take.steady
-    stretch = take.after(take.settled) if trimmed else take
+    stretch = take.settled_part
+    trimmed = stretch is not take
     stretch, repeats = _distinct(stretch)
     if trimmed and not stretch.empty:
         light = light_of(_sampled(stretch.frames), bars.daylight)

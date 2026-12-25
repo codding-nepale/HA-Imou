@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import importlib.util
 import os
 import shutil
@@ -302,8 +303,13 @@ async def test_models_that_cannot_be_opened_are_a_refusal_naming_it(make, home):
     worker = make(models=home / "nothing")
 
     verdict = await _ask(worker)
+    first = worker.pid
 
     _refused(verdict, "FileNotFoundError")
+    # It could not judge, said so, and is not killed for it.
+    assert first is not None
+    _refused(await _ask(worker), "FileNotFoundError")
+    assert worker.pid == first
 
 
 async def test_a_worker_whose_parent_forgot_it_kills_itself(home):
@@ -366,6 +372,99 @@ async def test_the_worker_tells_a_disconnect_from_a_truncation(home, sent, code)
             process.kill()
             await process.wait()
         server.close()
+
+
+@contextlib.asynccontextmanager
+async def _spoken_to(home: Path, models: Path = MODELS_DIR):
+    """A real worker with nothing between it and the test, past its hello."""
+    path = str(home / "s")
+    connected: asyncio.Future = asyncio.get_running_loop().create_future()
+    server = await asyncio.start_unix_server(
+        lambda *streams: connected.set_result(streams), path
+    )
+    process = await asyncio.create_subprocess_exec(
+        sys.executable, "-P", str(WORKER), path, str(models)
+    )
+    try:
+        reader, writer = await asyncio.wait_for(connected, 30)
+        hello, _ = await protocol.unpack(reader)
+        yield SimpleNamespace(
+            process=process,
+            reader=reader,
+            writer=writer,
+            hello=hello["hello"],
+        )
+        writer.close()
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+        server.close()
+
+
+async def _exchange(worker, frames: list, **more) -> dict:
+    header = {
+        **protocol.request("daylight", BARS),
+        "id": 1,
+        "times": [at / 10 for at in range(len(frames))],
+        **more,
+    }
+    worker.writer.write(protocol.pack(header, frames))
+    reply, _ = await asyncio.wait_for(protocol.unpack(worker.reader), 30)
+    return reply
+
+
+async def test_a_request_answered_in_time_leaves_no_alarm_behind(home):
+    async with _spoken_to(home) as worker:
+        # Opens the models, so that the budget below is not spent on that.
+        await _exchange(worker, [])
+
+        assert "verdict" in await _exchange(worker, [], budget=1)
+        await asyncio.sleep(1.5)
+
+        assert worker.process.returncode is None
+        assert "verdict" in await _exchange(worker, [])
+
+
+def _resident(pid: int) -> int:
+    for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+        if line.startswith("VmRSS:"):
+            return int(line.split()[1]) * 1024
+    raise AssertionError("no VmRSS")
+
+
+@pytest.mark.skipif(not Path("/proc/self/status").exists(), reason="no /proc")
+async def test_an_idle_worker_keeps_none_of_the_last_frames(home):
+    # Large enough that the allocator hands each back to the system.
+    big = [np.ones((2048, 2730, 3), np.uint8)] * 6
+    async with _spoken_to(home, home / "nothing") as worker:
+        await _exchange(worker, [])
+        before = _resident(worker.process.pid)
+
+        assert "refused" in await _exchange(worker, big)
+
+        await _until(
+            lambda: _resident(worker.process.pid) < before + (1 << 25), 5
+        )
+
+
+@pytest.mark.skipif(
+    not Path("/proc/self/limits").exists() or os.geteuid() == 0,
+    reason="needs /proc, and a user the kernel says no to",
+)
+async def test_a_crash_of_the_worker_writes_no_core(home):
+    async with _spoken_to(home) as worker:
+        limits = Path(f"/proc/{worker.process.pid}/limits").read_text()
+        core = next(
+            line for line in limits.splitlines() if "core file" in line
+        )
+        assert core.split()[4:6] == ["0", "0"]
+        # The limit does not reach a core piped to a handler: not being
+        # dumpable does, and shows as its links being closed to its owner.
+        with pytest.raises(PermissionError):
+            os.readlink(f"/proc/{worker.process.pid}/cwd")
+        assert worker.hello["core_dumps"] == "off"
+        assert worker.hello["dumpable"] == "off"
 
 
 # -- Against a worker that misbehaves ----------------------------------------
@@ -524,7 +623,9 @@ def test_the_single_frame_score_is_the_median_over_a_few_kept_frames():
         _load_worker().answer(vision, (Detector(), Liveness()), header, frames)
         == "judged"
     )
-    assert len(scored) == 5
+    # The level holds from frame 8 on: the frames of the light still
+    # settling are not shown to the model.
+    assert scored == [8, 10, 13, 15, 18]
     assert given["single"] == sorted(scored)[2] / 100
     assert given["light"] == "infrared"
     assert given["bars"] == BARS

@@ -5,11 +5,14 @@ from __future__ import annotations
 import ast
 import asyncio
 import dataclasses
+import hashlib
 import json
 import socket
 import struct
 import subprocess
 import sys
+import threading
+import tracemalloc
 from pathlib import Path
 
 import numpy as np
@@ -353,3 +356,45 @@ async def test_a_request_that_cannot_be_packed_leaves_the_connection_whole():
     assert not writer.is_closing()
     writer.close()
     worker_writer.close()
+
+
+async def test_asking_sends_the_frames_without_copying_them_whole():
+    frames = [np.full((1024, 1024, 3), at, np.uint8) for at in range(16)]
+    # One that is not contiguous goes out as the same bytes.
+    frames.append(frames[1][:, ::-1])
+    header = {"id": 1}
+    expected = hashlib.sha256(protocol.pack(header, frames)).hexdigest()
+    total = len(protocol.pack(header, frames))
+    ours, theirs = socket.socketpair()
+    arrived = hashlib.sha256()
+
+    def take() -> None:
+        # A thread of its own, reading into one buffer: nothing it does
+        # counts against the asking side.
+        room, left = memoryview(bytearray(1 << 16)), total
+        while left:
+            got = theirs.recv_into(room, min(left, len(room)))
+            if not got:
+                return
+            arrived.update(room[:got])
+            left -= got
+        theirs.sendall(_raw({"_arrays": []}))
+
+    reader, writer = await asyncio.open_unix_connection(sock=ours)
+    connection = protocol.Connection(reader, writer)
+    taker = threading.Thread(target=take)
+    taker.start()
+    tracemalloc.start()
+    try:
+        before, _ = tracemalloc.get_traced_memory()
+        await connection.ask(header, frames, timeout=30)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+        writer.close()
+        taker.join(10)
+        theirs.close()
+
+    assert arrived.hexdigest() == expected
+    # 51 MiB are sent. The one frame that had to be made contiguous is 3.
+    assert peak - before < 10 << 20

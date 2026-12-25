@@ -52,6 +52,13 @@ class Closed(ProtocolError):
 
 def pack(header: dict, frames: Sequence[np.ndarray]) -> bytes:
     """One message. Refuses here whatever ``unpack`` would refuse there."""
+    return b"".join(
+        [_opening(header, frames), *(one.tobytes() for one in frames)]
+    )
+
+
+def _opening(header: dict, frames: Sequence[np.ndarray]) -> bytes:
+    """A message up to its first array: the length, then the header."""
     if _ARRAYS in header:
         raise ProtocolError(f"{_ARRAYS} is the protocol's own key")
     specs = [
@@ -67,9 +74,7 @@ def pack(header: dict, frames: Sequence[np.ndarray]) -> bytes:
         raise ProtocolError(f"the header cannot be written: {error}") from error
     if len(encoded) > MAX_HEADER:
         raise ProtocolError(f"a header of more than {MAX_HEADER} bytes")
-    return b"".join(
-        [_LENGTH.pack(len(encoded)), encoded, *(one.tobytes() for one in frames)]
-    )
+    return _LENGTH.pack(len(encoded)) + encoded
 
 
 async def unpack(
@@ -266,14 +271,24 @@ class Connection:
         the other side does not get to fill this one's memory.
 
         ``timeout`` bounds this exchange, not the wait for a turn.
+
+        The frames are sent from where they are, one at a time, so they must
+        not be changed until this returns.
         """
-        message = pack(header, frames)
+        opening = _opening(header, frames)
         async with self._turn:
             if self._spoiled:
                 raise ProtocolError("this connection is spoiled")
             try:
                 async with asyncio.timeout(timeout):
-                    self._writer.write(message)
+                    self._writer.write(opening)
+                    for frame in frames:
+                        # Its own bytes, not a copy, unless it is not
+                        # contiguous. Draining between two keeps what waits
+                        # to be sent to one frame, and lets the loop run.
+                        whole = np.ascontiguousarray(frame)
+                        self._writer.write(whole.reshape(-1).view(np.uint8).data)
+                        await self._writer.drain()
                     await self._writer.drain()
                     return await unpack(
                         self._reader, max_payload=0, max_header=max_header

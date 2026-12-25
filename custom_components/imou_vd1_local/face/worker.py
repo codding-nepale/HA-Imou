@@ -34,10 +34,11 @@ LONGEST_BUDGET = 3600
 
 
 def confine() -> dict[str, str]:
-    """Holds this process to one BLAS thread and one core.
+    """Holds this process to one BLAS thread, one core and no core dump.
 
-    Returns what was set. Where the pin could not be made, ``affinity`` says
-    why instead: the thread caps still stand, and the worker can still run.
+    Returns what was set. Where the pin or the limit could not be made,
+    ``affinity`` or ``core_dumps`` says why instead: the thread caps still
+    stand, and the worker can still run.
     """
     done = {}
     for name in THREAD_CAPS:
@@ -51,6 +52,15 @@ def confine() -> dict[str, str]:
         done["affinity"] = f"not pinned: {error}"
     else:
         done["affinity"] = str(core)
+    try:
+        import resource
+
+        # A dump of this process would put the doorstep's frames on disk.
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    except (ImportError, OSError, ValueError) as error:
+        done["core_dumps"] = f"not forbidden: {error}"
+    else:
+        done["core_dumps"] = "off"
     return done
 
 
@@ -99,6 +109,9 @@ def main(argv: list[str]) -> int:
         )
 
     _give_way()
+    # After giving way: a process that is not dumpable no longer owns its own
+    # /proc files, and could not raise its oom score.
+    confinement["dumpable"] = _forbid_dumping()
     engine = SimpleNamespace(Take=Take, Thresholds=Thresholds, judge=judge)
     return asyncio.run(
         _serve(protocol, socket_path, confinement, engine, open_models)
@@ -113,6 +126,24 @@ def _give_way() -> None:
         Path("/proc/self/oom_score_adj").write_text("1000")
     except OSError as error:
         print(f"face worker: could not give way: {error}", file=sys.stderr)
+
+
+def _forbid_dumping() -> str:
+    """Closes what the core limit leaves open: a core piped to a handler.
+
+    The kernel does not apply that limit to one, and hosts commonly pipe
+    theirs. A process that is not dumpable is dumped nowhere at all.
+    """
+    try:
+        import ctypes
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        # PR_SET_DUMPABLE, to nought.
+        if libc.prctl(4, 0, 0, 0, 0) != 0:
+            return f"not forbidden: {os.strerror(ctypes.get_errno())}"
+    except (ImportError, OSError, AttributeError) as error:
+        return f"not forbidden: {error}"
+    return "off"
 
 
 async def _serve(protocol, path, confinement, engine, open_models) -> int:
@@ -153,6 +184,8 @@ async def _serve(protocol, path, confinement, engine, open_models) -> int:
             except Exception as error:
                 why = f"{type(error).__name__}: {error}"
                 await send({"id": number, "refused": why[:500]})
+            # Or an idle worker would hold them until the next request.
+            del frames
             signal.alarm(0)
     except (protocol.ProtocolError, OSError) as error:
         print(f"face worker: {error}", file=sys.stderr)
@@ -166,11 +199,8 @@ def answer(engine, models, header: dict, frames: list):
     detector, liveness = models
     bars = engine.Thresholds(**header["bars"])
     take = engine.Take.of(frames, header["times"], detector)
-    # The model is asked about the stretch that will be judged: not the
-    # frames of a light still settling.
-    stretch = take
-    if take.settled is not None and not take.steady:
-        stretch = take.after(take.settled)
+    # The model is asked about the stretch that will be judged.
+    stretch = take.settled_part
     count = len(stretch.frames)
     picked = sorted(
         {at * count // SINGLE_FRAMES for at in range(SINGLE_FRAMES)}

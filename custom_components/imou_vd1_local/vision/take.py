@@ -255,6 +255,17 @@ class Take:
         )
 
     @property
+    def settled_part(self) -> Take:
+        """The run from where its light held: what a verdict is read from.
+
+        The take itself where the light held throughout, or where nobody
+        measured it.
+        """
+        if self.settled is None or self.steady:
+            return self
+        return self.after(self.settled)
+
+    @property
     def count(self) -> int:
         """How many frames carried a face and were kept."""
         return len(self.frames)

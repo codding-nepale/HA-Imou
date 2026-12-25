@@ -357,6 +357,9 @@ class Worker:
         pinned = self.confinement.get("affinity", "not reported")
         if not pinned.isdigit():
             _LOGGER.warning("the face worker is not held to one core: %s", pinned)
+        for name in ("core_dumps", "dumpable"):
+            if (state := self.confinement.get(name, "off")) != "off":
+                _LOGGER.warning("the face worker could be dumped: %s", state)
         self._connection = protocol.Connection(reader, writer)
 
     def _kill(self) -> None:

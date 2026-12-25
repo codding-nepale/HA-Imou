@@ -104,6 +104,25 @@ print(json.dumps({{"cores": sorted(os.sched_getaffinity(0))}}))
     assert seen["cores"] == [allowed]
 
 
+@pytest.mark.skipif(os.name != "posix", reason="no resource limits here")
+def test_confine_forbids_core_dumps():
+    seen = _report(
+        """
+import resource
+hard = resource.getrlimit(resource.RLIMIT_CORE)[1]
+resource.setrlimit(resource.RLIMIT_CORE, (hard, hard))
+returned = worker.confine()
+print(json.dumps({
+    "limit": resource.getrlimit(resource.RLIMIT_CORE),
+    "returned": returned,
+}))
+"""
+    )
+
+    assert seen["limit"] == [0, 0]
+    assert seen["returned"]["core_dumps"] == "off"
+
+
 def test_the_module_imports_numpy_nowhere_above_confine():
     tree = ast.parse(WORKER.read_text(encoding="utf-8"))
     main = next(
