@@ -592,6 +592,29 @@ def record(raw: dict) -> str:
         ]
 
     lines += [
+        "## What this does not measure",
+        "",
+        "Read this before quoting a figure from above.",
+        "",
+        "* **Home Assistant's machine.** This is a developer machine, probably "
+        "much faster than the target: a timeout or a rate read off these "
+        "seconds needs a margin.",
+        "* **The fastest kind of core, probably.** `pinned` holds CPU 0, which "
+        "on a hybrid CPU is likely a performance core.",
+        "* **Home Assistant's numpy.** Neither the numpy nor the OpenBLAS "
+        "benched here is the build it ships, and this is glibc, not musl.",
+        "* **A face.** The synthetic scene holds none the detector finds, so "
+        "`detect_seconds` leaves out what is done for each face found. "
+        "`liveness_seconds` and `embed` ran on a made-up box and landmarks.",
+        "* **A cold start.** `import + open` leaves out the start of the "
+        "Python interpreter and was taken with a warm page cache. It is not "
+        "what an on-demand worker's first request will wait.",
+        "* **The camera's stream.** The clip is a painted still, drifted and "
+        "grained, encoded by x265 and read from MPEG-TS, where the "
+        "integration reads DHAV from the peephole.",
+        "* **A paced run.** The decode was timed as fast as ffmpeg would go; "
+        "a share of a core at real time is derived from it.",
+        "",
         "## Raw",
         "",
         "```json",
