@@ -8,7 +8,9 @@ import importlib.util
 import os
 import shutil
 import signal
+import socket
 import stat
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -18,8 +20,11 @@ import numpy as np
 import pytest
 
 from custom_components.imou_vd1_local.const import (
+    DOMAIN,
     FACE_MAX_FRAMES,
     FACE_MAX_TEXT,
+    FACE_RUN_DIR,
+    FACE_SOCKET,
     MODELS,
     PROVISIONAL_FACE_BARS,
 )
@@ -486,6 +491,70 @@ async def test_the_socket_is_not_world_writable(make, home, monkeypatch):
     assert _sockets(home) == []
 
 
+# Connects, says what a worker would, and prints what it then hears.
+STRANGER = """
+import socket, sys
+link = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+link.connect(sys.argv[1])
+link.sendall(bytes.fromhex(sys.argv[2]))
+print("connected", flush=True)
+link.settimeout(30)
+try:
+    print(repr(link.recv(1)))
+except ConnectionResetError:
+    print(repr(b""))
+"""
+
+
+@pytest.mark.skipif(
+    not hasattr(socket, "SO_PEERCRED"), reason="the kernel does not say who"
+)
+async def test_only_the_worker_that_was_started_is_taken(make):
+    worker = make("fine", answer_base=2.0, per_frame=0.0)
+    listen = worker._listen
+    strangers: list[subprocess.Popen] = []
+
+    def listen_to_a_stranger_first():
+        listener = listen()
+        # Another process than the worker gets there before it.
+        hello = protocol.pack({"hello": {"affinity": "stranger"}}, [])
+        strangers.append(
+            subprocess.Popen(
+                [sys.executable, "-c", STRANGER, str(worker._path), hello.hex()],
+                stdout=subprocess.PIPE,
+                text=True,
+            )
+        )
+        assert strangers[0].stdout.readline() == "connected\n"
+        return listener
+
+    worker._listen = listen_to_a_stranger_first
+    try:
+        verdict = await _ask(worker)
+
+        assert verdict.why == "fine"
+        assert worker.confinement == {"affinity": "not pinned: no"}
+        # Hung up on, with or without its greeting read.
+        heard, _ = strangers[0].communicate(timeout=10)
+        assert heard == "b''\n"
+    finally:
+        for stranger in strangers:
+            stranger.kill()
+            stranger.wait()
+
+
+async def test_a_socket_left_by_an_earlier_worker_is_no_obstacle(make, home):
+    left = home / DOMAIN / FACE_RUN_DIR / FACE_SOCKET
+    left.parent.mkdir(parents=True)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as earlier:
+        earlier.bind(str(left))
+    assert left.is_socket()
+
+    verdict = await _ask(make("fine"))
+
+    assert verdict.why == "fine"
+
+
 async def test_a_pin_that_failed_is_reported(make, caplog):
     worker = make("fine")
 
@@ -630,6 +699,49 @@ def test_the_single_frame_score_is_the_median_over_a_few_kept_frames():
     assert given["light"] == "infrared"
     assert given["bars"] == BARS
     assert given["run"].times == tuple(times)
+
+
+async def test_the_worker_does_not_trust_the_budget_it_is_handed(home):
+    path = str(home / "s")
+    connected: asyncio.Future = asyncio.get_running_loop().create_future()
+    server = await asyncio.start_unix_server(
+        lambda *streams: connected.set_result(streams), path
+    )
+    # The real worker, with what it asks of the kernel written down instead.
+    spied = f"""
+import importlib.util, signal, sys
+spec = importlib.util.spec_from_file_location("worker", {str(WORKER)!r})
+worker = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(worker)
+signal.alarm = lambda seconds: print(seconds, flush=True)
+raise SystemExit(worker.main(sys.argv[1:]))
+"""
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-P",
+        "-c",
+        spied,
+        path,
+        str(home / "no-models"),
+        stdout=asyncio.subprocess.PIPE,
+    )
+    try:
+        reader, writer = await asyncio.wait_for(connected, 30)
+        await protocol.unpack(reader)
+        writer.write(protocol.pack({"id": 1, "budget": 10**12}, []))
+        await asyncio.wait_for(protocol.unpack(reader), 30)
+        writer.close()
+
+        printed, _ = await asyncio.wait_for(process.communicate(), 15)
+
+        assert process.returncode == 0
+        longest = _load_worker().LONGEST_BUDGET
+        assert printed.decode().split() == [str(longest), "0"]
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+        server.close()
 
 
 def test_the_models_the_worker_opens_are_ones_that_are_published():
