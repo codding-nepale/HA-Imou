@@ -1,0 +1,428 @@
+"""Home Assistant's side of the face worker: its whole life.
+
+The worker is started when there is something to ask, asked one request at a
+time, and killed once it has had nothing to do for a while, so that its
+memory goes back to the system. It is also killed whenever an exchange with
+it does not end well: a process that stalled, answered nonsense or answered
+another question is not asked again.
+
+``Worker.ask`` always gives back a ``Verdict``. Whatever stops the question
+from being answered is an ``undetermined`` one whose ``why`` names it, marked
+``refused`` in its conditions. Only the caller's own cancellation passes
+through as itself.
+
+Importing this brings in numpy, so whoever does should wait until the feature
+is wanted.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import dataclasses
+import logging
+import os
+import signal
+import socket
+import struct
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from ..const import (
+    DOMAIN,
+    FACE_ANSWER_BASE,
+    FACE_ANSWER_PER_FRAME,
+    FACE_IDLE_TIMEOUT,
+    FACE_MAX_BYTES,
+    FACE_MAX_FRAMES,
+    FACE_MAX_REPLY_HEADER,
+    FACE_MAX_TEXT,
+    FACE_MAX_WAITING,
+    FACE_RUN_DIR,
+    FACE_SOCKET,
+    FACE_START_TIMEOUT,
+)
+from ..vision.verdict import UNDETERMINED, Thresholds, Verdict
+from . import protocol
+
+_LOGGER = logging.getLogger(__name__)
+
+SCRIPT = Path(__file__).with_name("worker.py")
+
+# All of Home Assistant's environment the worker is given. The rest holds,
+# among other things, the Supervisor's token.
+_ENVIRONMENT = (
+    "PATH",
+    "LD_LIBRARY_PATH",
+    "PYTHONHOME",
+    "PYTHONPATH",
+    "LANG",
+    "LC_ALL",
+    "TZ",
+)
+# How long a process that hung up is given to say how it ended.
+_LAST_WORDS = 1.0
+
+
+class _Refusal(Exception):
+    """Why this question gets no answer from the engine."""
+
+
+class Worker:
+    """The one face worker of this Home Assistant. Keep a single one.
+
+    ``close`` ends it for good, and is the owner's to call when the
+    integration is unloaded.
+    """
+
+    def __init__(
+        self,
+        hass: Any,
+        *,
+        models: Path | None = None,
+        command: Sequence[str] | None = None,
+        idle: float = FACE_IDLE_TIMEOUT,
+        start_timeout: float = FACE_START_TIMEOUT,
+        answer_base: float = FACE_ANSWER_BASE,
+        per_frame: float = FACE_ANSWER_PER_FRAME,
+    ) -> None:
+        self._models = models or Path(hass.config.path(DOMAIN, "models"))
+        self._path = Path(hass.config.path(DOMAIN, FACE_RUN_DIR, FACE_SOCKET))
+        # -P keeps the script's own directory off the worker's import path.
+        self._command = list(command or (sys.executable, "-P", str(SCRIPT)))
+        self._idle = idle
+        self._start_timeout = start_timeout
+        self._answer_base = answer_base
+        self._per_frame = per_frame
+        #: What the running worker said it could confine itself to.
+        self.confinement: dict[str, str] = {}
+        self._turn = asyncio.Lock()
+        self._pending = 0
+        self._number = 0
+        self._closed = False
+        self._process: asyncio.subprocess.Process | None = None
+        self._connection: protocol.Connection | None = None
+        self._streams: tuple[asyncio.StreamReader, asyncio.StreamWriter] | None
+        self._streams = None
+        self._timer: asyncio.TimerHandle | None = None
+        self._reaper: asyncio.Task | None = None
+
+    @property
+    def pid(self) -> int | None:
+        """The running worker's process, or ``None``."""
+        if self._process is None or self._process.returncode is not None:
+            return None
+        return self._process.pid
+
+    async def ask(
+        self,
+        frames: Sequence[np.ndarray],
+        times: Sequence[float],
+        light: str,
+        bars: Thresholds,
+    ) -> Verdict:
+        """What the engine makes of ``frames``, taken at ``times``."""
+        try:
+            self._check(frames, times)
+            self._pending += 1
+            self._disarm()
+            try:
+                async with self._turn:
+                    return await self._exchange(frames, times, light, bars)
+            finally:
+                self._pending -= 1
+                self._arm()
+        except _Refusal as refusal:
+            why = str(refusal)
+        # Nothing the caller would have to guess at. Cancellation is not an
+        # Exception and goes through.
+        except Exception as error:
+            _LOGGER.debug("the face worker's exchange failed", exc_info=True)
+            why = f"{type(error).__name__}: {error}"
+        why = _cut(f"the face could not be judged: {why}")
+        _LOGGER.warning("%s", why)
+        return Verdict(
+            name=UNDETERMINED,
+            score=0.0,
+            why=why,
+            signals={},
+            words={},
+            conditions={
+                "refused": True,
+                "light": light,
+                "measured": bars.measured,
+            },
+            frames=0,
+            seconds=0.0,
+        )
+
+    async def close(self) -> None:
+        """Kills the worker, whatever it is doing, and starts no other."""
+        self._closed = True
+        self._disarm()
+        # Before the turn, which the request in hand would hold until it had
+        # its answer: killed, it gives the turn up at once.
+        self._kill()
+        async with self._turn:
+            await self._stop()
+        if self._reaper is not None:
+            await self._reaper
+
+    def _check(
+        self, frames: Sequence[np.ndarray], times: Sequence[float]
+    ) -> None:
+        """What is refused without troubling the worker."""
+        if self._closed:
+            raise _Refusal("the worker has been closed")
+        if len(frames) != len(times):
+            raise _Refusal(f"{len(frames)} frames and {len(times)} times")
+        if len(frames) > FACE_MAX_FRAMES:
+            raise _Refusal(f"more than {FACE_MAX_FRAMES} frames")
+        if sum(frame.nbytes for frame in frames) > FACE_MAX_BYTES:
+            raise _Refusal(f"frames of more than {FACE_MAX_BYTES} bytes")
+        if self._pending > FACE_MAX_WAITING:
+            raise _Refusal("the worker is busy and others are already waiting")
+
+    async def _exchange(
+        self,
+        frames: Sequence[np.ndarray],
+        times: Sequence[float],
+        light: str,
+        bars: Thresholds,
+    ) -> Verdict:
+        """One request and its answer. The turn is the caller's to hold."""
+        if self._closed:
+            raise _Refusal("the worker has been closed")
+        try:
+            # One that died while it had nothing to do is simply replaced.
+            if self.pid is None or self._streams[0].at_eof():
+                await self._stop()
+                await self._start()
+            self._number += 1
+            timeout = self._answer_base + self._per_frame * len(frames)
+            header = {
+                **protocol.request(light, bars),
+                "id": self._number,
+                "budget": int(timeout) + 10,
+                "times": [float(at) for at in times],
+            }
+            try:
+                reply, _ = await self._connection.ask(
+                    header,
+                    frames,
+                    timeout=timeout,
+                    max_header=FACE_MAX_REPLY_HEADER,
+                )
+            except protocol.ProtocolError as error:
+                raise _Refusal(await self._what_happened(error, timeout)) from error
+            if reply.get("id") != self._number:
+                raise _Refusal(
+                    "the worker answered another question, and its answer "
+                    "was discarded"
+                )
+            if "refused" not in reply:
+                return _bounded(
+                    protocol.verdict_from_header(reply.get("verdict"), Verdict)
+                )
+        except BaseException:
+            await self._stop()
+            raise
+        # It could not judge this run, said why, and is still good for more.
+        raise _Refusal(str(reply["refused"]))
+
+    async def _what_happened(
+        self, error: protocol.ProtocolError, timeout: float
+    ) -> str:
+        if self._closed:
+            return "the worker was closed while it was working"
+        if isinstance(error.__cause__, TimeoutError):
+            return f"no answer within {timeout:g} s, so the worker was killed"
+        ended = await self._ended()
+        return f"the worker died ({ended})" if ended else str(error)
+
+    async def _ended(self) -> str | None:
+        """How the worker's process ended, or ``None`` if it has not."""
+        try:
+            async with asyncio.timeout(_LAST_WORDS):
+                code = await self._process.wait()
+        except TimeoutError:
+            return None
+        if code >= 0:
+            return f"exit code {code}"
+        with contextlib.suppress(ValueError):
+            return f"killed by {signal.Signals(-code).name}"
+        return f"killed by signal {-code}"
+
+    async def _start(self) -> None:
+        """Starts a worker and waits for its first word.
+
+        The socket is there for this and no longer: once the worker is
+        connected its name is removed, and nothing is left to find.
+        """
+        listener = self._listen()
+        arrival: asyncio.Task | None = None
+        death: asyncio.Task | None = None
+        try:
+            self._process = await asyncio.create_subprocess_exec(
+                *self._command,
+                str(self._path),
+                str(self._models),
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.DEVNULL,
+                env={
+                    name: os.environ[name]
+                    for name in _ENVIRONMENT
+                    if name in os.environ
+                },
+            )
+            if self._closed:
+                raise _Refusal("the worker has been closed")
+            arrival = asyncio.create_task(
+                self._greet(listener, self._process.pid)
+            )
+            death = asyncio.create_task(self._process.wait())
+            done, _ = await asyncio.wait(
+                (arrival, death),
+                timeout=self._start_timeout,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if arrival in done and arrival.exception() is None:
+                return
+            if self._closed:
+                raise _Refusal("the worker was closed while it was starting")
+            if death in done or arrival in done:
+                ended = await self._ended()
+                raise _Refusal(
+                    f"the worker did not start ({ended})"
+                    if ended
+                    else f"the worker did not start: {arrival.exception()}"
+                )
+            raise _Refusal(
+                f"the worker did not start within {self._start_timeout:g} s"
+            )
+        finally:
+            listener.close()
+            self._path.unlink(missing_ok=True)
+            tasks = [task for task in (arrival, death) if task is not None]
+            for task in tasks:
+                task.cancel()
+            # Gathered, so that the caller's own cancellation is not mistaken
+            # for theirs and swallowed.
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    def _listen(self) -> socket.socket:
+        """A socket only this user can reach, in a directory of its own."""
+        directory = self._path.parent
+        directory.mkdir(parents=True, exist_ok=True)
+        # Set rather than asked for at creation, where the umask has a say,
+        # and before the socket exists inside it.
+        directory.chmod(0o700)
+        self._path.unlink(missing_ok=True)
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            listener.bind(str(self._path))
+            self._path.chmod(0o600)
+            listener.listen(1)
+            listener.setblocking(False)
+        except BaseException:
+            listener.close()
+            self._path.unlink(missing_ok=True)
+            raise
+        return listener
+
+    async def _greet(self, listener: socket.socket, pid: int) -> None:
+        """Takes the worker's connection, and nobody else's, and its hello."""
+        loop = asyncio.get_running_loop()
+        while True:
+            link, _ = await loop.sock_accept(listener)
+            if _peer(link) in (None, pid):
+                break
+            link.close()
+        reader, writer = await asyncio.open_unix_connection(sock=link)
+        self._streams = reader, writer
+        hello, _ = await protocol.unpack(
+            reader, max_payload=0, max_header=FACE_MAX_REPLY_HEADER
+        )
+        said = hello.get("hello")
+        if not isinstance(said, dict):
+            raise protocol.ProtocolError("not the worker's greeting")
+        self.confinement = {
+            _cut(str(key)): _cut(str(value))
+            for key, value in list(said.items())[:8]
+        }
+        pinned = self.confinement.get("affinity", "not reported")
+        if not pinned.isdigit():
+            _LOGGER.warning("the face worker is not held to one core: %s", pinned)
+        self._connection = protocol.Connection(reader, writer)
+
+    def _kill(self) -> None:
+        if self._process is not None and self._process.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                self._process.kill()
+
+    async def _stop(self) -> None:
+        """Ends the running worker, if there is one, and forgets it."""
+        self._kill()
+        process, streams = self._process, self._streams
+        self._process = self._streams = self._connection = None
+        if streams is not None:
+            streams[1].close()
+        if process is not None:
+            await process.wait()
+
+    def _disarm(self) -> None:
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+
+    def _arm(self) -> None:
+        """Starts the idle window, once nobody is asking or waiting to."""
+        self._disarm()
+        if not self._pending and self._process is not None:
+            self._timer = asyncio.get_running_loop().call_later(
+                self._idle, self._expire
+            )
+
+    def _expire(self) -> None:
+        self._reaper = asyncio.get_running_loop().create_task(self._reap())
+
+    async def _reap(self) -> None:
+        async with self._turn:
+            # Somebody may have asked between the timer and the turn.
+            if not self._pending:
+                await self._stop()
+
+
+def _peer(link: socket.socket) -> int | None:
+    """The process on the other end, where the kernel will say."""
+    if not hasattr(socket, "SO_PEERCRED"):
+        return None
+    credentials = link.getsockopt(
+        socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")
+    )
+    return struct.unpack("3i", credentials)[0]
+
+
+def _cut(text: str) -> str:
+    """``text`` as one line of a bearable length, fit for a log."""
+    return "".join(
+        one if one.isprintable() else " " for one in text[:FACE_MAX_TEXT]
+    )
+
+
+def _bounded(verdict: Verdict) -> Verdict:
+    """The worker's verdict with every sentence and name cut to size."""
+    return dataclasses.replace(
+        verdict,
+        why=_cut(verdict.why),
+        signals={_cut(key): value for key, value in verdict.signals.items()},
+        words={_cut(key): _cut(value) for key, value in verdict.words.items()},
+        conditions={
+            _cut(key): _cut(value) if isinstance(value, str) else value
+            for key, value in verdict.conditions.items()
+        },
+    )

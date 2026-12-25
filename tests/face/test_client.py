@@ -1,0 +1,537 @@
+"""The face worker's life: started on demand, bounded, and dead when idle."""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import os
+import shutil
+import signal
+import stat
+import sys
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from custom_components.imou_vd1_local.const import (
+    FACE_MAX_FRAMES,
+    FACE_MAX_TEXT,
+    MODELS,
+    PROVISIONAL_FACE_BARS,
+)
+from custom_components.imou_vd1_local.face import client, protocol
+from custom_components.imou_vd1_local.vision.verdict import Thresholds, Verdict
+
+ROOT = Path(__file__).parents[2]
+MODELS_DIR = ROOT / "models"
+WORKER = Path(client.__file__).with_name("worker.py")
+
+BARS = Thresholds(**PROVISIONAL_FACE_BARS)
+FRAME = np.zeros((72, 128, 3), np.uint8)
+
+# A worker that misbehaves as told: what a real one cannot be made to do.
+FAKE = f"""
+import asyncio, importlib.util, os, stat, sys
+spec = importlib.util.spec_from_file_location(
+    "protocol", {str(WORKER.with_name("protocol.py"))!r}
+)
+protocol = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(protocol)
+
+mode, seen, path = sys.argv[1], sys.argv[2], sys.argv[3]
+
+VERDICT = dict(
+    name="undetermined", score=0.0, why="fine", signals={{}}, words={{}},
+    conditions={{}}, frames=0, seconds=0.0,
+)
+
+async def main():
+    with open(seen, "a") as out:
+        out.write("%d %o %o %s\\n" % (
+            os.getpid(),
+            stat.S_IMODE(os.stat(path).st_mode),
+            stat.S_IMODE(os.stat(os.path.dirname(path)).st_mode),
+            os.environ.get("SUPERVISOR_TOKEN", "-"),
+        ))
+    if mode == "never-connects":
+        await asyncio.sleep(600)
+    if mode == "exits":
+        return
+    reader, writer = await asyncio.open_unix_connection(path)
+    async def send(header):
+        writer.write(protocol.pack(header, []))
+        await writer.drain()
+    await send({{"hello": {{"affinity": "not pinned: no"}}}})
+    while True:
+        try:
+            header, _ = await protocol.unpack(reader)
+        except protocol.ProtocolError:
+            return
+        number = header["id"]
+        if mode == "stale":
+            await send({{"id": number - 1, "verdict": VERDICT}})
+        elif mode == "twice":
+            await send({{"id": number, "verdict": VERDICT}})
+            await send({{"id": number, "verdict": VERDICT}})
+        elif mode == "wordy":
+            long = "x\\n" * 4000
+            await send({{"id": number, "verdict": {{
+                **VERDICT, "why": long, "words": {{"pulse": long}},
+                "conditions": {{"light": long}},
+            }}}})
+        elif mode == "huge":
+            await send({{"id": number, "verdict": {{
+                **VERDICT, "why": "x" * 200000,
+            }}}})
+        elif mode == "garbage":
+            await send({{"id": number, "verdict": {{"name": "live"}}}})
+        elif mode == "slow":
+            await asyncio.sleep(0.3)
+            await send({{"id": number, "verdict": VERDICT}})
+        else:
+            await send({{"id": number, "verdict": VERDICT}})
+
+asyncio.run(main())
+"""
+
+
+@pytest.fixture
+def home():
+    # Short on purpose: a Unix socket's path has about a hundred bytes.
+    made = Path(tempfile.mkdtemp(prefix="vd1-"))
+    yield made
+    shutil.rmtree(made, ignore_errors=True)
+
+
+@pytest.fixture
+async def make(home):
+    made: list[client.Worker] = []
+
+    def build(mode: str | None = None, **options) -> client.Worker:
+        hass = SimpleNamespace(
+            config=SimpleNamespace(path=lambda *parts: str(home.joinpath(*parts)))
+        )
+        if mode is None:
+            options.setdefault("models", MODELS_DIR)
+        else:
+            script = home / "fake.py"
+            script.write_text(FAKE)
+            options["command"] = [
+                sys.executable,
+                str(script),
+                mode,
+                str(home / "seen"),
+            ]
+        made.append(client.Worker(hass, **options))
+        return made[-1]
+
+    yield build
+    for worker in made:
+        await worker.close()
+
+
+def _ask(worker: client.Worker, count: int = 2):
+    frames = [FRAME] * count
+    return worker.ask(frames, [at / 10 for at in range(count)], "daylight", BARS)
+
+
+def _started(home: Path) -> list[list[str]]:
+    return [line.split() for line in (home / "seen").read_text().splitlines()]
+
+
+def _gone(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
+
+
+def _sockets(home: Path) -> list[Path]:
+    return [one for one in home.rglob("*") if one.is_socket()]
+
+
+def _refused(verdict: Verdict, *words: str) -> None:
+    assert isinstance(verdict, Verdict)
+    assert verdict.name == "undetermined"
+    assert verdict.score == 0.0
+    assert verdict.conditions["refused"] is True
+    for word in words:
+        assert word in verdict.why
+
+
+async def _until(true, seconds: float = 20.0) -> None:
+    async with asyncio.timeout(seconds):
+        while not true():
+            await asyncio.sleep(0.02)
+
+
+# -- Against the real worker -------------------------------------------------
+
+
+async def test_a_real_worker_answers_confined_and_behind_home_assistant(make, home):
+    worker = make()
+
+    verdict = await _ask(worker)
+
+    assert verdict.name == "undetermined"
+    assert verdict.why.endswith("not one of 2 frames carried a single face")
+    assert "refused" not in verdict.conditions
+    pid = worker.pid
+    assert len(os.sched_getaffinity(pid)) == 1
+    assert worker.confinement["OPENBLAS_NUM_THREADS"] == "1"
+    assert worker.confinement["affinity"].isdigit()
+    assert os.getpriority(os.PRIO_PROCESS, pid) > os.getpriority(os.PRIO_PROCESS, 0)
+    assert Path(f"/proc/{pid}/oom_score_adj").read_text().strip() == "1000"
+    assert _sockets(home) == []
+
+
+async def test_the_first_ask_starts_the_worker_and_the_second_does_not(make):
+    worker = make()
+    assert worker.pid is None
+
+    await _ask(worker)
+    first = worker.pid
+    second = await _ask(worker)
+
+    assert first is not None
+    assert worker.pid == first
+    assert "refused" not in second.conditions
+
+
+async def test_it_dies_after_the_idle_window_and_starts_again_when_asked(make):
+    worker = make(idle=0.2)
+    await _ask(worker)
+    first = worker.pid
+
+    await _until(lambda: worker.pid is None and _gone(first))
+    verdict = await _ask(worker)
+
+    assert "refused" not in verdict.conditions
+    assert worker.pid not in (None, first)
+
+
+async def test_a_worker_that_dies_mid_request_gives_a_refusal_with_a_reason(make):
+    # Review Focus 1
+    worker = make()
+    await _ask(worker)
+    first = worker.pid
+    asking = asyncio.create_task(_ask(worker, 40))
+    await asyncio.sleep(0.5)
+    assert not asking.done()
+
+    os.kill(first, signal.SIGKILL)
+    verdict = await asyncio.wait_for(asking, 10)
+
+    _refused(verdict, "died", "SIGKILL")
+    assert worker.pid is None
+    assert "refused" not in (await _ask(worker)).conditions
+
+
+async def test_a_worker_that_died_between_two_requests_is_replaced(make):
+    worker = make()
+    await _ask(worker)
+    first = worker.pid
+    os.kill(first, signal.SIGKILL)
+    await _until(lambda: worker.pid is None)
+
+    verdict = await _ask(worker)
+
+    assert "refused" not in verdict.conditions
+    assert worker.pid not in (None, first)
+
+
+async def test_a_worker_that_never_answers_is_given_up_on_and_killed(make, home):
+    worker = make(answer_base=1.0, per_frame=0.0)
+    await _ask(worker, 0)
+    first = worker.pid
+    os.kill(first, signal.SIGSTOP)
+
+    verdict = await asyncio.wait_for(_ask(worker), 10)
+
+    _refused(verdict, "no answer within 1")
+    assert _gone(first)
+    assert worker.pid is None
+    assert _sockets(home) == []
+
+
+async def test_close_leaves_no_process_and_no_socket_file_behind(make, home):
+    worker = make()
+    await _ask(worker)
+    first = worker.pid
+
+    await worker.close()
+
+    assert _gone(first)
+    assert _sockets(home) == []
+    _refused(await _ask(worker), "closed")
+    assert worker.pid is None
+
+
+async def test_close_does_not_wait_for_the_request_in_hand(make):
+    worker = make()
+    await _ask(worker)
+    first = worker.pid
+    asking = asyncio.create_task(_ask(worker, 40))
+    await asyncio.sleep(0.3)
+
+    await asyncio.wait_for(worker.close(), 5)
+
+    _refused(await asking, "closed")
+    assert _gone(first)
+
+
+async def test_a_cancelled_request_takes_its_worker_with_it(make):
+    worker = make()
+    await _ask(worker)
+    first = worker.pid
+    asking = asyncio.create_task(_ask(worker, 40))
+    await asyncio.sleep(0.3)
+
+    asking.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asking
+
+    assert _gone(first)
+
+
+async def test_models_that_cannot_be_opened_are_a_refusal_naming_it(make, home):
+    worker = make(models=home / "nothing")
+
+    verdict = await _ask(worker)
+
+    _refused(verdict, "FileNotFoundError")
+
+
+async def test_a_worker_whose_parent_forgot_it_kills_itself(home):
+    """The budget sent with a request holds even with nobody left to kill."""
+    path = str(home / "s")
+    connected: asyncio.Future = asyncio.get_running_loop().create_future()
+    server = await asyncio.start_unix_server(
+        lambda *streams: connected.set_result(streams), path
+    )
+    process = await asyncio.create_subprocess_exec(
+        sys.executable, "-P", str(WORKER), path, str(MODELS_DIR)
+    )
+    try:
+        reader, writer = await asyncio.wait_for(connected, 30)
+        await protocol.unpack(reader)
+        header = {
+            **protocol.request("daylight", BARS),
+            "id": 1,
+            "budget": 1,
+            "times": [at / 10 for at in range(60)],
+        }
+        writer.write(protocol.pack(header, [FRAME] * 60))
+
+        assert await asyncio.wait_for(process.wait(), 15) == -signal.SIGALRM
+        writer.close()
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+        server.close()
+
+
+@pytest.mark.parametrize(("sent", "code"), [(b"", 0), (b"\0\0", 1)])
+async def test_the_worker_tells_a_disconnect_from_a_truncation(home, sent, code):
+    path = str(home / "s")
+    connected: asyncio.Future = asyncio.get_running_loop().create_future()
+    server = await asyncio.start_unix_server(
+        lambda *streams: connected.set_result(streams), path
+    )
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-P",
+        str(WORKER),
+        path,
+        str(MODELS_DIR),
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        reader, writer = await asyncio.wait_for(connected, 30)
+        await protocol.unpack(reader)
+        writer.write(sent)
+        writer.close()
+
+        _, errors = await asyncio.wait_for(process.communicate(), 15)
+
+        assert process.returncode == code
+        assert bool(errors) is bool(code)
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+        server.close()
+
+
+# -- Against a worker that misbehaves ----------------------------------------
+
+
+async def test_the_socket_is_not_world_writable(make, home, monkeypatch):
+    monkeypatch.setenv("SUPERVISOR_TOKEN", "secret")
+    old = os.umask(0)
+    try:
+        worker = make("fine")
+        await _ask(worker)
+    finally:
+        os.umask(old)
+
+    _, socket_mode, directory_mode, token = _started(home)[0]
+    assert int(socket_mode, 8) == stat.S_IRUSR | stat.S_IWUSR
+    assert int(directory_mode, 8) == stat.S_IRWXU
+    assert token == "-", "Home Assistant's secrets went to the worker"
+    assert _sockets(home) == []
+
+
+async def test_a_pin_that_failed_is_reported(make, caplog):
+    worker = make("fine")
+
+    await _ask(worker)
+
+    assert worker.confinement == {"affinity": "not pinned: no"}
+    assert "not pinned: no" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("mode", "word"),
+    [("never-connects", "start"), ("exits", "exit code 0")],
+)
+async def test_a_worker_that_never_arrives_is_a_refusal(make, home, mode, word):
+    worker = make(mode, start_timeout=1.0)
+
+    verdict = await asyncio.wait_for(_ask(worker), 10)
+
+    _refused(verdict, word)
+    assert worker.pid is None
+    assert _gone(int(_started(home)[0][0]))
+    assert _sockets(home) == []
+
+
+async def test_a_command_that_cannot_be_run_is_a_refusal(make):
+    worker = make("fine")
+    worker._command = ["/nonexistent/python"]
+
+    _refused(await _ask(worker), "FileNotFoundError")
+
+
+@pytest.mark.parametrize("mode", ["stale", "twice"])
+async def test_an_answer_to_another_question_is_discarded(make, home, mode):
+    worker = make(mode)
+    if mode == "twice":
+        assert (await _ask(worker)).why == "fine"
+    first = worker.pid
+
+    verdict = await _ask(worker)
+
+    _refused(verdict, "another question")
+    assert worker.pid is None
+    assert first is None or _gone(first)
+
+
+async def test_the_sentences_of_an_answer_are_cut_to_size(make):
+    verdict = await _ask(make("wordy"))
+
+    for text in (verdict.why, verdict.words["pulse"], verdict.conditions["light"]):
+        assert len(text) == FACE_MAX_TEXT
+        assert "\n" not in text
+
+
+@pytest.mark.parametrize("mode", ["huge", "garbage"])
+async def test_an_answer_that_cannot_be_taken_is_a_refusal(make, mode):
+    worker = make(mode)
+
+    verdict = await _ask(worker)
+
+    _refused(verdict)
+    assert len(verdict.why) <= FACE_MAX_TEXT
+    assert worker.pid is None
+
+
+async def test_two_callers_at_once_share_one_worker_and_a_third_is_refused(
+    make, home
+):
+    worker = make("slow", idle=0.1)
+
+    one, two, three = await asyncio.gather(_ask(worker), _ask(worker), _ask(worker))
+
+    assert [one.why, two.why] == ["fine", "fine"]
+    _refused(three, "busy")
+    assert len(_started(home)) == 1
+
+
+@pytest.mark.parametrize(
+    ("frames", "times", "word"),
+    [
+        ([FRAME] * (FACE_MAX_FRAMES + 1), [0.0] * (FACE_MAX_FRAMES + 1), "frames"),
+        ([FRAME], [0.0, 1.0], "times"),
+        ([np.zeros((1 << 13, 1 << 13, 3), np.uint8)], [0.0], "bytes"),
+    ],
+)
+async def test_a_request_too_large_or_crooked_starts_nothing(
+    make, home, frames, times, word
+):
+    worker = make("fine")
+
+    _refused(await worker.ask(frames, times, "daylight", BARS), word)
+
+    assert not (home / "seen").exists()
+
+
+# -- What the worker does with a request -------------------------------------
+
+
+def _load_worker():
+    spec = importlib.util.spec_from_file_location("face_worker_under_test", WORKER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_single_frame_score_is_the_median_over_a_few_kept_frames():
+    from custom_components.imou_vd1_local.vision import take, verdict
+
+    face = object()
+    scored: list[int] = []
+
+    class Detector:
+        def faces(self, frame):
+            return [face]
+
+    class Liveness:
+        def score(self, frame, found):
+            assert found is face
+            scored.append(int(frame[0, 0, 0]))
+            return scored[-1] / 100
+
+    given = {}
+
+    def judge(run, single_frame, light, bars):
+        given.update(run=run, single=single_frame, light=light, bars=bars)
+        return "judged"
+
+    frames = [np.full((8, 8, 3), at, np.uint8) for at in range(21)]
+    times = [at / 10 for at in range(21)]
+    header = {**protocol.request("infrared", BARS), "times": times}
+    vision = SimpleNamespace(
+        Take=take.Take, Thresholds=verdict.Thresholds, judge=judge
+    )
+
+    assert (
+        _load_worker().answer(vision, (Detector(), Liveness()), header, frames)
+        == "judged"
+    )
+    assert len(scored) == 5
+    assert given["single"] == sorted(scored)[2] / 100
+    assert given["light"] == "infrared"
+    assert given["bars"] == BARS
+    assert given["run"].times == tuple(times)
+
+
+def test_the_models_the_worker_opens_are_ones_that_are_published():
+    worker = _load_worker()
+
+    assert {worker.DETECTOR, *worker.LIVENESS} <= set(MODELS)

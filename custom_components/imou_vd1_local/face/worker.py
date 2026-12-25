@@ -7,7 +7,10 @@ imports anything else. An import added above that call would undo all of it
 without any behaviour saying so.
 
 It is run as a script, not through the integration's package, which would
-load Home Assistant into this process.
+load Home Assistant into this process. ``client.py`` starts it with the path
+of a socket to connect to and the directory the models are in. It says what
+confinement it got, then answers one request at a time until the other side
+hangs up.
 """
 
 from __future__ import annotations
@@ -19,6 +22,15 @@ from pathlib import Path
 COMPONENT = Path(__file__).resolve().parents[1]
 
 THREAD_CAPS = ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS")
+
+DETECTOR = "yunet"
+LIVENESS = ("liveness_v2", "liveness_v1se")
+# Frames the single-frame model is asked about, spread over the run. The
+# median of them is what is weighed: one odd frame neither vetoes a visitor
+# nor vouches for a picture.
+SINGLE_FRAMES = 5
+# The longest the kernel is asked to leave one request running.
+LONGEST_BUDGET = 3600
 
 
 def confine() -> dict[str, str]:
@@ -43,8 +55,12 @@ def confine() -> dict[str, str]:
 
 
 def main(argv: list[str]) -> int:
-    """Confines the process, then brings in the engine."""
-    confine()
+    """Confines the process, brings in the engine, and serves if asked to."""
+    confinement = confine()
+
+    import asyncio
+    import importlib.util
+    from types import SimpleNamespace
 
     # Appended, never put in front: the component's select.py is Home
     # Assistant's select platform, and in front it would be what asyncio gets
@@ -56,9 +72,117 @@ def main(argv: list[str]) -> int:
         raise ImportError(
             f"vision was imported from {vision.__file__}, not from {COMPONENT}"
         )
-    from vision.engine import Engine  # noqa: F401
+    from vision.engine import Engine
 
-    return 0
+    if not argv:
+        return 0
+    socket_path, models = argv
+
+    # By its path: the package it sits in belongs to Home Assistant's side.
+    spec = importlib.util.spec_from_file_location(
+        "face_protocol", Path(__file__).with_name("protocol.py")
+    )
+    protocol = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = protocol
+    spec.loader.exec_module(protocol)
+
+    from vision.alive import Liveness
+    from vision.detect import Detector
+    from vision.take import Take
+    from vision.verdict import Thresholds, judge
+    from vision.wrapper import size
+
+    def open_models():
+        found = Engine.open(Path(models) / DETECTOR)
+        return Detector(found, size(found)), Liveness(
+            {name: Engine.open(Path(models) / name) for name in LIVENESS}
+        )
+
+    _give_way()
+    engine = SimpleNamespace(Take=Take, Thresholds=Thresholds, judge=judge)
+    return asyncio.run(
+        _serve(protocol, socket_path, confinement, engine, open_models)
+    )
+
+
+def _give_way() -> None:
+    """Puts Home Assistant ahead of this process, for the core and for memory."""
+    try:
+        os.nice(10)
+        # First to go when memory runs out, so that Home Assistant is not.
+        Path("/proc/self/oom_score_adj").write_text("1000")
+    except OSError as error:
+        print(f"face worker: could not give way: {error}", file=sys.stderr)
+
+
+async def _serve(protocol, path, confinement, engine, open_models) -> int:
+    """Answers until the other side hangs up: 0 then, 1 for a broken stream."""
+    import asyncio
+    import signal
+
+    reader, writer = await asyncio.open_unix_connection(path, limit=1 << 20)
+
+    async def send(header: dict) -> None:
+        writer.write(protocol.pack(header, []))
+        await writer.drain()
+
+    models = None
+    try:
+        await send({"hello": confinement})
+        while True:
+            try:
+                header, frames = await protocol.unpack(reader)
+            except protocol.Closed:
+                return 0
+            budget = header.get("budget")
+            if type(budget) is int:
+                # SIGALRM, left alone, kills even inside numpy: the one limit
+                # that holds when whoever asked is no longer there to kill.
+                signal.alarm(max(1, min(budget, LONGEST_BUDGET)))
+            number = header.get("id")
+            try:
+                if models is None:
+                    models = open_models()
+                verdict = answer(engine, models, header, frames)
+                await send(
+                    {"id": number, "verdict": protocol.verdict_to_header(verdict)}
+                )
+            except MemoryError:
+                raise
+            # Whatever else went wrong, it is said rather than died of.
+            except Exception as error:
+                why = f"{type(error).__name__}: {error}"
+                await send({"id": number, "refused": why[:500]})
+            signal.alarm(0)
+    except (protocol.ProtocolError, OSError) as error:
+        print(f"face worker: {error}", file=sys.stderr)
+        return 1
+    finally:
+        writer.close()
+
+
+def answer(engine, models, header: dict, frames: list):
+    """The verdict on one request's frames, at the bars it was sent with."""
+    detector, liveness = models
+    bars = engine.Thresholds(**header["bars"])
+    take = engine.Take.of(frames, header["times"], detector)
+    # The model is asked about the stretch that will be judged: not the
+    # frames of a light still settling.
+    stretch = take
+    if take.settled is not None and not take.steady:
+        stretch = take.after(take.settled)
+    count = len(stretch.frames)
+    picked = sorted(
+        {at * count // SINGLE_FRAMES for at in range(SINGLE_FRAMES)}
+        if count > SINGLE_FRAMES
+        else range(count)
+    )
+    scores = sorted(
+        liveness.score(stretch.frames[at], stretch.faces[at]) for at in picked
+    )
+    # With no face at all the run is refused as thin, whatever this says.
+    single = scores[len(scores) // 2] if scores else 0.0
+    return engine.judge(take, single, header["light"], bars)
 
 
 if __name__ == "__main__":

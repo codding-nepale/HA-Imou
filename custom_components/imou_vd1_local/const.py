@@ -652,3 +652,46 @@ PROVISIONAL_FACE_BARS: dict[str, float | int] = {
     "single_frame_live": 0.70,
     "single_frame_spoof": 0.30,
 }
+
+# -- The face worker's life: how long it is waited for, and how long it lives --
+
+# Every figure quoted here is from
+# docs/superpowers/records/2026-12-25-face-cost.md: a developer machine, one
+# core, a BLAS-linked numpy. The record says the target is likely much slower,
+# so each constant is the figure with a wide margin and none is a measurement.
+
+# Under Home Assistant's config directory, inside DOMAIN. The directory is
+# ours alone and closed to everybody else; the socket in it exists only while
+# a worker is starting.
+FACE_RUN_DIR = "run"
+FACE_SOCKET = "face.sock"
+
+# From spawn to the worker's first word. The record's "import + open" is
+# 0.08 s, but it leaves out the interpreter's start and had a warm page cache.
+FACE_START_TIMEOUT = 30.0
+# What one request is allowed: a base, plus so much for every frame sent.
+# The base covers opening the models (part of that 0.08 s, cold on the first
+# request) and liveness at 0.030 s a frame on a handful of frames.
+FACE_ANSWER_BASE = 15.0
+# Read off detection, 0.268 s a frame, taken seven times over. The record
+# found no face, so what is done for each face is not in that figure.
+FACE_ANSWER_PER_FRAME = 2.0
+# How long a worker with nothing to do is kept. It holds up to 146 MB (peak
+# RSS, every model open) and costs little to start again (0.08 s plus the
+# interpreter), so only long enough for a second ring of the same visit.
+FACE_IDLE_TIMEOUT = 60.0
+
+# The most one request may carry. 150 frames is 15 s at 10 a second, longer
+# than the 11.0 s the slowest pulse asks for; it also bounds the answer at
+# 15 + 150 x 2.0 = 315 s. The bytes are 145 frames of 640 x 360 x 3, held
+# once here and once in the worker on top of its 146 MB.
+FACE_MAX_FRAMES = 150
+FACE_MAX_BYTES = 1 << 27
+# Requests that may wait behind the one in hand, each holding its frames: the
+# motion sensor and a manual call in the same second, and no queue beyond.
+FACE_MAX_WAITING = 1
+
+# An answer is a verdict and a few sentences. Home Assistant logs and shows
+# them, so both the whole and each sentence have a ceiling.
+FACE_MAX_REPLY_HEADER = 1 << 16
+FACE_MAX_TEXT = 500

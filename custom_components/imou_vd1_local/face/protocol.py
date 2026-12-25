@@ -46,6 +46,10 @@ class ProtocolError(Exception):
     """A message that cannot be trusted, or one that never arrived."""
 
 
+class Closed(ProtocolError):
+    """The other side hung up between two messages: nothing was cut short."""
+
+
 def pack(header: dict, frames: Sequence[np.ndarray]) -> bytes:
     """One message. Refuses here whatever ``unpack`` would refuse there."""
     if _ARRAYS in header:
@@ -73,18 +77,23 @@ async def unpack(
     *,
     timeout: float = FRAME_TIMEOUT,
     max_payload: int = MAX_PAYLOAD,
+    max_header: int = MAX_HEADER,
 ) -> tuple[dict, list[np.ndarray]]:
     """The next message of ``reader``. The arrays are read-only.
 
     Waiting for a message to begin has no limit here, since an idle
     connection is not a fault: whoever expects an answer bounds that wait.
     Once it has begun, all of it must arrive within ``timeout`` seconds.
-    Arrays of more than ``max_payload`` bytes in all are refused unread.
+    Arrays of more than ``max_payload`` bytes in all, or a header of more
+    than ``max_header``, are refused unread. A stream that ends before a
+    message begins raises ``Closed``.
     """
     try:
-        first = await reader.readexactly(1)
+        first = await reader.read(1)
+        if not first:
+            raise Closed("the connection closed")
         async with asyncio.timeout(timeout):
-            return await _rest(reader, first, max_payload)
+            return await _rest(reader, first, max_payload, max_header)
     except TimeoutError as error:
         raise ProtocolError(f"a message stalled for {timeout} s") from error
     except asyncio.IncompleteReadError as error:
@@ -94,11 +103,14 @@ async def unpack(
 
 
 async def _rest(
-    reader: asyncio.StreamReader, first: bytes, max_payload: int
+    reader: asyncio.StreamReader,
+    first: bytes,
+    max_payload: int,
+    max_header: int,
 ) -> tuple[dict, list[np.ndarray]]:
     (length,) = _LENGTH.unpack(first + await reader.readexactly(_LENGTH.size - 1))
-    if length > MAX_HEADER:
-        raise ProtocolError(f"a header of more than {MAX_HEADER} bytes")
+    if length > max_header:
+        raise ProtocolError(f"a header of more than {max_header} bytes")
     encoded = await reader.readexactly(length)
     try:
         header = json.loads(
@@ -225,10 +237,11 @@ def _number(value: Any) -> bool:
 class Connection:
     """The asking end of one connection, carrying one request at a time.
 
-    Nothing on the wire says which question an answer belongs to; the order
-    does. So a second ``ask`` waits for the first, and after any exchange
-    that did not finish the connection is closed and never used again, lest a
-    late answer be taken for the next one.
+    The codec itself says nothing of which question an answer belongs to; the
+    order does, and ``client.py`` checks it by an id in the header. So a
+    second ``ask`` waits for the first, and after any exchange that did not
+    finish the connection is closed and never used again, lest a late answer
+    be taken for the next one.
     """
 
     def __init__(
@@ -245,6 +258,7 @@ class Connection:
         frames: Sequence[np.ndarray] = (),
         *,
         timeout: float,
+        max_header: int = MAX_HEADER,
     ) -> tuple[dict, list[np.ndarray]]:
         """Sends a request and gives back its answer.
 
@@ -261,7 +275,9 @@ class Connection:
                 async with asyncio.timeout(timeout):
                     self._writer.write(message)
                     await self._writer.drain()
-                    return await unpack(self._reader, max_payload=0)
+                    return await unpack(
+                        self._reader, max_payload=0, max_header=max_header
+                    )
             except BaseException as error:
                 self._spoiled = True
                 self._writer.close()
