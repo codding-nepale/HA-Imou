@@ -210,7 +210,7 @@
     "faces_models_ready": "Les modèles sont installés : une photo proposée ici est donc mesurée avant d'être gardée.",
     "faces_models_missing": "Les modèles de reconnaissance ne sont pas encore installés sur cette machine : une photo ne peut donc pas être vérifiée — et une photo non vérifiée n'est pas gardée.",
     "faces_models_unreadable": "Les modèles de reconnaissance sont installés mais ne peuvent pas être ouverts : une photo ne peut donc pas être vérifiée — et une photo non vérifiée n'est pas gardée.",
-    "faces_not_live": "Une photo choisie dans un fichier n'est pas vérifiée comme étant une personne vivante : un fichier est une image, qui que ce soit qui l'ait prise. Seul un visage devant le judas peut l'être, et c'est ce que juge le réglage plus bas.",
+    "faces_not_live": "Une photo choisie dans un fichier n'est pas vérifiée comme étant une personne vivante : un fichier est une image, qui que ce soit qui l'ait prise. Seul un visage devant le judas peut l'être.",
     "faces_wanted": "Face à la caméra, tête droite, yeux dégagés, lumière régulière, et personne d'autre sur l'image.",
     "faces_none": "Personne n'est inscrit pour l'instant.",
     "faces_add_person": "Ajouter une personne",
@@ -270,6 +270,8 @@
     "face_why_mouth": "La bouche ne se distingue pas. Enlevez un masque ou une écharpe.",
     "face_check_mouth": "Ce qu'on voit de la bouche",
     "face_why_agrees": "Cela ne ressemble pas à la personne déjà inscrite sous ce nom. Mettez-la sur la bonne personne, ou reprenez-la.",
-    "face_check_agrees": "La ressemblance avec la même personne"
+    "face_check_agrees": "La ressemblance avec la même personne",
+    "faces_record_unreadable": "Le registre des personnes inscrites n'a pas pu être lu : cette page ne sait donc pas qui est sur cette machine — ce qui n'est pas la même chose que personne. Rien n'a été effacé et rien ne peut être ajouté tant que le registre n'est pas rétabli, car l'écraser ferait passer les photos déjà là pour abandonnées et elles seraient balayées au prochain redémarrage.",
+    "face_why_record_unreadable": "Le registre des personnes inscrites n'a pas pu être lu : rien ne peut donc être modifié tant qu'il n'est pas rétabli."
   }
 }

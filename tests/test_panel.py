@@ -796,6 +796,45 @@ async def test_removing_a_person_takes_their_faces_off_the_disk(
     assert reply["error"]["code"] == "not_found"
 
 
+async def test_a_record_that_could_not_be_read_is_said_and_locks_every_change(
+    hass, hass_ws_client, entry, media, faces, models
+):
+    """The page must be able to tell an empty list from a lost one.
+
+    Nothing may be written while the record is unreadable, because the save
+    would name only whoever was added since and every folder it did not
+    mention would be swept at the next restart. The page is told which of
+    the two it is looking at, in one word it has a sentence for.
+    """
+    client = await hass_ws_client(hass)
+    person = await _person(client)
+    await _enrol(client, person["id"])
+    photo = (await call(client, "people"))["result"]["people"][0]["photos"][0]
+    assert (await call(client, "people"))["result"]["record"] == {"readable": True}
+
+    # The record goes bad under a running instance, as a restore or a
+    # half-written file would leave it.
+    store = hass.data[panel_module.PEOPLE_DATA]["store"]
+    store._readable = False
+
+    listed = await call(client, "people")
+    assert listed["result"]["record"] == {"readable": False}
+    for command, payload in (
+        ("people/add", {"name": "Someone"}),
+        ("people/remove", {"person_id": person["id"]}),
+        ("people/photo/add", {"person_id": person["id"], "image": _photo()}),
+        (
+            "people/photo/remove",
+            {"person_id": person["id"], "photo_id": photo["id"]},
+        ),
+    ):
+        reply = await call(client, command, **payload)
+        assert not reply["success"], command
+        assert reply["error"]["message"] == "record_unreadable", command
+    # And not one of them touched the disk on the way to being refused.
+    assert len(list((faces / DOMAIN / "faces").rglob("*.jpg"))) == 2
+
+
 async def test_every_face_command_is_an_administrators(
     hass, hass_ws_client, hass_read_only_access_token, entry, media, faces, models
 ):
@@ -1192,8 +1231,8 @@ def test_the_page_and_the_version_the_browser_caches_it_by_move_together():
     """
     digest = hashlib.sha256(PAGE.read_bytes()).hexdigest()
     assert (panel_module.PANEL_VERSION, digest) == (
-        "6",
-        "f8c756ad40c604a6495d97326090d08d1a8d453d031b1bdff57f1206a1c0b3dd",
+        "7",
+        "b13290cb31ea7764718497a2e4124d6da88a4bd2dd3a56c31431b069dbaef7ce",
     ), "panel.js changed: bump PANEL_VERSION and pin the new digest here"
 
 
@@ -1430,6 +1469,7 @@ const settle = async () => { for (let i = 0; i < 5; i += 1) await new Promise((r
     },
   ];
   shown.models = { ready: false, why: "no_models" };
+  shown.record = { readable: true };
   shown.limits = { image: 1000 };
   facesTab.update(built, shown);
   const walk = (node) => [node, ...(node.children || []).flatMap(walk)];
@@ -1440,6 +1480,28 @@ const settle = async () => { for (let i = 0; i < 5; i += 1) await new Promise((r
     (node) => node.textContent === "<script>alert(1)</script>",
   );
   report.faces_built_nodes = nodes.length;
+  report.faces_add_enabled_when_readable = built._refs.add.disabled === false;
+
+  // The same tab told the record could not be read. The empty list and the
+  // lost list look the same, so the page has to say which, and must not
+  // leave the one button that would destroy the photographs inviting.
+  const lost = open(() => Promise.resolve({ resources: resources(section(frPath)) }));
+  await settle();
+  const lostTab = facesTab.render(lost);
+  await settle();
+  lost.people = [];
+  lost.models = { ready: false, why: "no_models" };
+  lost.record = { readable: false };
+  facesTab.update(lostTab, lost);
+  report.faces_lost_said = walk(lostTab)
+    .map((node) => node.textContent || "")
+    .join("\n");
+  report.faces_add_disabled_when_lost = lostTab._refs.add.disabled === true;
+  // Setting the words on a hidden element says nothing to anybody, so the
+  // showing is read rather than the saying -- here, and on the tab above
+  // whose record was fine, where it has to stay out of the way.
+  report.faces_lost_alert_shown = lostTab._refs.record.hidden === false;
+  report.faces_alert_hidden_when_readable = built._refs.record.hidden === true;
 
   // A tab's Save sends that tab's own settings and nobody else's. Both
   // forms hold a copy of the whole dict, so the one thing that tells them
@@ -1630,6 +1692,24 @@ def test_a_name_somebody_typed_is_put_on_the_page_as_text(page_answers):
     polite one.
     """
     assert page_answers["faces_name_is_text"] is True
+
+
+def test_a_lost_record_is_said_on_the_page_and_adding_is_shut(page_answers):
+    """An empty list and a lost one look identical, so the page says which.
+
+    And the Add button goes dead, because adding somebody to a list that
+    only looks empty is the action that makes the next restart sweep every
+    photograph the record no longer mentions. The twin is that the button
+    works when the record is fine.
+    """
+    french = _panel_words("fr")
+    assert french["faces_record_unreadable"] in page_answers["faces_lost_said"]
+    # Said *and* shown: words set on a hidden element are no warning at all.
+    assert page_answers["faces_lost_alert_shown"] is True
+    assert page_answers["faces_add_disabled_when_lost"] is True
+    # The twins, on a tab whose record was read: no alarm, and Add works.
+    assert page_answers["faces_alert_hidden_when_readable"] is True
+    assert page_answers["faces_add_enabled_when_readable"] is True
 
 
 def test_a_tab_saves_the_settings_it_offers_and_leaves_the_others_alone(

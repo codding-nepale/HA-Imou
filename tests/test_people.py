@@ -10,6 +10,7 @@ worst thing this feature could do.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import os
 import stat
@@ -489,6 +490,169 @@ async def test_a_record_that_cannot_be_read_never_erases_anybodys_photographs(
     assert any("could not be read" in line for line in said), said
     # How many, never whose: no id and no name in anything this module said.
     assert not any(person["id"] in line or "Raphaël" in line for line in said)
+
+
+async def test_an_unreadable_record_refuses_writes_instead_of_looking_empty(
+    hass, hass_storage
+):
+    """The protection must not last exactly one restart.
+
+    With the record unreadable the list is empty, and an empty list invites
+    the one action that destroys the data: add somebody, and the save writes
+    a tidy record naming only them, so the next load sweeps every folder
+    that record does not mention. Nothing is written at all until the record
+    is back, which is also what keeps the bad record on the disk for the
+    next load to reach the same conclusion about.
+    """
+    store, person, photo = await _with_a_photo(hass)
+    hass_storage[PEOPLE_STORE_KEY]["data"] = {"people": "nobody"}
+
+    again = PeopleStore(hass)
+    await again.async_load()
+
+    assert again.readable is False
+    assert again.people() == []
+    for attempt in (
+        again.async_add_person("Someone"),
+        again.async_add_photo(person["id"], _picture(), MEASURED, VECTOR),
+    ):
+        with pytest.raises(ValueError, match="record_unreadable"):
+            await attempt
+    # And the record on the disk was not overwritten by any of that.
+    assert hass_storage[PEOPLE_STORE_KEY]["data"] == {"people": "nobody"}
+    assert (store.directory(person["id"]) / f"{photo['id']}.jpg").is_file()
+
+
+async def test_no_save_at_all_is_possible_while_the_record_is_unreadable(
+    hass, hass_storage
+):
+    """The invariant behind the refusals, tested where it actually lives.
+
+    The two callers that add check first, so they would refuse even without
+    this; it is here so that a caller added later cannot get round it by
+    not knowing to check. One save over an unreadable record is all it
+    takes: the file then names only whoever was added since, and every
+    folder it does not mention is swept at the next load.
+    """
+    store, person, photo = await _with_a_photo(hass)
+    before = copy.deepcopy(hass_storage[PEOPLE_STORE_KEY]["data"])
+    store._readable = False
+
+    with pytest.raises(ValueError, match="record_unreadable"):
+        await store._save()
+
+    assert hass_storage[PEOPLE_STORE_KEY]["data"] == before
+
+
+async def test_an_unreadable_record_still_refuses_after_a_restart(hass, hass_storage):
+    """Load, try to write, load again -- the fault lived in the second load."""
+    store, person, photo = await _with_a_photo(hass)
+    folder = store.directory(person["id"])
+    hass_storage[PEOPLE_STORE_KEY]["data"] = {"people": None}
+
+    first = PeopleStore(hass)
+    await first.async_load()
+    with pytest.raises(ValueError):
+        await first.async_add_person("Someone")
+
+    second = PeopleStore(hass)
+    await second.async_load()
+
+    assert second.readable is False
+    assert second.people() == []
+    assert (folder / f"{photo['id']}.jpg").is_file()
+
+
+async def test_an_entry_too_broken_to_use_is_still_spared_after_a_restart(
+    hass, hass_storage
+):
+    """The same timer, on the other guard.
+
+    An unparsable entry is spared by the load that finds it. Dropped from
+    the next save it would be absent from the next record, absent from the
+    set of entries to spare, and swept -- so it is written back exactly as
+    it came, and a second and third load spare it again.
+    """
+    store, person, photo = await _with_a_photo(hass)
+    folder = store.directory(person["id"])
+    broken = {"id": person["id"], "name": 7, "photos": []}  # a name nothing can sort
+    hass_storage[PEOPLE_STORE_KEY]["data"] = {"people": {person["id"]: broken}}
+
+    for _ in range(3):
+        again = PeopleStore(hass)
+        await again.async_load()
+        # Adding somebody is what used to arm it: the new record would name
+        # only them, and the folder above would look abandoned.
+        await again.async_add_person("Somebody New")
+        assert folder.is_dir(), "the broken entry's folder was swept"
+        assert (folder / f"{photo['id']}.jpg").is_file()
+
+    # Still in the record, untouched, after all that saving.
+    assert hass_storage[PEOPLE_STORE_KEY]["data"]["people"][person["id"]] == broken
+
+
+async def test_an_entry_too_broken_to_use_can_still_be_deleted_on_purpose(
+    hass, hass_storage
+):
+    """Spared is not undeletable. Silent deletion is the fault, not deletion."""
+    store, person, photo = await _with_a_photo(hass)
+    folder = store.directory(person["id"])
+    hass_storage[PEOPLE_STORE_KEY]["data"] = {
+        "people": {person["id"]: {"id": person["id"], "name": 7, "photos": []}}
+    }
+    again = await _store(hass)
+    assert again.people() == []
+
+    assert await again.async_remove_person(person["id"]) is True
+
+    assert not folder.exists()
+    assert person["id"] not in hass_storage[PEOPLE_STORE_KEY]["data"]["people"]
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"name": "Raphaël", "photos": []},  # no id
+        {"id": "f" * 32, "name": "Raphaël", "photos": []},  # an id that is not the key
+        {"id": "ID", "name": 7, "photos": []},  # a name nothing can sort
+        {"id": "ID", "name": "Raphaël", "photos": {}},  # photos not a list
+        {"id": "ID", "name": "Raphaël", "photos": ["not a photo"]},
+        {"id": "ID", "name": "Raphaël", "photos": [{"id": "../x"}]},
+        {"id": "ID", "name": "Raphaël", "photos": [{"added": None}]},  # no photo id
+    ],
+)
+async def test_an_entry_that_would_break_the_page_is_set_aside_not_served(
+    hass, hass_storage, entry
+):
+    """Swept across the ways one entry can be wrong.
+
+    Each of these is something the rest of the module reaches for and would
+    not find: the list is sorted on the name, and every photograph's id is
+    joined to a path. Listing them is what has to not fail.
+    """
+    store, person, photo = await _with_a_photo(hass)
+    folder = store.directory(person["id"])
+    entry = {
+        key: (person["id"] if value == "ID" else value)
+        for key, value in entry.items()
+    }
+    hass_storage[PEOPLE_STORE_KEY]["data"] = {"people": {person["id"]: entry}}
+
+    again = await _store(hass)
+
+    assert again.people() == []  # not served, and no exception getting there
+    assert again.person(person["id"]) is None
+    assert again.vectors(person["id"]) == []
+    assert folder.is_dir()  # and not deleted on the strength of it
+
+
+async def test_a_vector_the_record_mangled_is_left_out_rather_than_raising(hass):
+    """One row of the wrong shape must not stop an enrolment."""
+    store, person, photo = await _with_a_photo(hass)
+    store._people[person["id"]]["photos"][0]["embedding"] = "not a vector"
+    assert store.vectors(person["id"]) == []
+    store._people[person["id"]]["photos"][0]["embedding"] = [1.0, float("nan")]
+    assert store.vectors(person["id"]) == []
 
 
 async def test_an_installation_with_no_faces_at_all_says_nothing(hass, caplog):

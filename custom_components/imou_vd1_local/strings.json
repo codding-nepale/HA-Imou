@@ -210,7 +210,7 @@
     "faces_models_ready": "The models are installed, so a photograph offered here is measured before it is kept.",
     "faces_models_missing": "The recognition models are not installed on this machine yet, so a photograph cannot be checked — and an unchecked photograph is not kept.",
     "faces_models_unreadable": "The recognition models are installed but cannot be opened, so a photograph cannot be checked — and an unchecked photograph is not kept.",
-    "faces_not_live": "A photograph chosen from a file is not checked for being a living person: a file is a picture, whoever took it. Only a face standing at the peephole can be, and that is what the liveness setting below judges.",
+    "faces_not_live": "A photograph chosen from a file is not checked for being a living person: a file is a picture, whoever took it. Only a face standing at the peephole can be.",
     "faces_wanted": "Face the camera, head level, eyes uncovered, in even light, with nobody else in the picture.",
     "faces_none": "Nobody is enrolled yet.",
     "faces_add_person": "Add a person",
@@ -270,6 +270,8 @@
     "face_why_mouth": "The mouth cannot be made out. Take off a mask or a scarf.",
     "face_check_mouth": "How much can be seen of the mouth",
     "face_why_agrees": "This does not look like the person already enrolled under that name. Add it to the right person, or take it again.",
-    "face_check_agrees": "How much it resembles the same person"
+    "face_check_agrees": "How much it resembles the same person",
+    "faces_record_unreadable": "The record of who is enrolled could not be read, so this does not know who is on this machine — which is not the same as nobody being. Nothing has been deleted and nothing can be added until the record is put back, because saving over it would make the photographs already here look abandoned and they would be swept at the next restart.",
+    "face_why_record_unreadable": "The record of who is enrolled could not be read, so nothing may be changed until it is put back."
   }
 }

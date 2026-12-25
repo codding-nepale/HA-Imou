@@ -125,6 +125,15 @@ class PeopleStore:
             atomic_writes=True,
         )
         self._people: dict[str, dict[str, Any]] = {}
+        # Entries the record carried that this cannot use. Held so that every
+        # save writes them back untouched, and so the sweep goes on sparing
+        # their folders at every later load and not only the one that found
+        # them.
+        self._unparsed: dict[str, Any] = {}
+        # Whether the record was understood. False means this does not know
+        # who is enrolled, which is not the same as knowing that nobody is,
+        # and nothing may be written until it does -- see ``async_load``.
+        self._readable = True
         # Every change to who is enrolled is taken one at a time. Each of
         # them reads the dict, awaits the disk, then writes the dict back,
         # and anything at all can happen across that await: the commonest
@@ -149,38 +158,53 @@ class PeopleStore:
         # is erased on the strength of a record that was never understood.
         known = isinstance(people, Mapping)
         kept: dict[str, dict[str, Any]] = {}
-        # Ids that were in the record and could not be used. Their folders
-        # are left alone too: dropping an entry we cannot parse is not the
-        # same as being told that person is gone.
-        unparsed: set[str] = set()
+        # Entries that were in the record and could not be used, kept whole
+        # rather than as a list of ids. Their folders are spared -- failing
+        # to read an entry is not being told that person is gone -- and they
+        # are written back by every save, so they are still here, and still
+        # spared, at the next load. Dropped instead, they would be absent
+        # from the next record, absent from `unparsed`, and swept: the
+        # protection would last exactly one restart.
+        unparsed: dict[str, Any] = {}
         if known:
             for person_id, person in people.items():
                 # An id that is not one cannot have come from here, and would
-                # be joined to a path later: it is dropped rather than carried.
+                # be joined to a path later: it is dropped rather than
+                # carried. It cannot name a folder the sweep would take
+                # either, since the sweep only looks at ids.
                 if not is_id(person_id):
                     continue
-                if isinstance(person, dict) and isinstance(person.get("photos"), list):
+                if _usable(person_id, person):
                     kept[person_id] = person
                 else:
-                    unparsed.add(person_id)
+                    unparsed[person_id] = person
         self._people = kept
+        self._unparsed = unparsed
 
         if not known:
-            # Said out loud rather than swallowed: on an installation that has
-            # faces on the disk this is the difference between "nobody is
-            # enrolled yet" and "the list of who is enrolled did not survive".
-            # Only how many, never whose.
+            # A record that was not understood. The one case that is not a
+            # fault is a genuinely new installation: no record at all and
+            # nothing on the disk to lose. Anything else -- a record that is
+            # there and unreadable, or no record while folders are standing
+            # -- is an installation that is broken rather than empty, and
+            # the difference matters because the obvious thing to do with an
+            # empty-looking list is to start adding to it, and the first
+            # save would then hand the sweep everybody else's folders.
             standing = await self._hass.async_add_executor_job(self._count_folders)
-            if standing:
+            self._readable = data is None and not standing
+            if not self._readable:
+                # Said out loud, and only ever how many: no id, no name.
                 _LOGGER.error(
                     "the record of who is enrolled could not be read, and %s "
-                    "folder(s) of photographs are on the disk: they have been "
-                    "left untouched rather than swept, and nothing will be "
-                    "recognised until the record is restored",
+                    "folder(s) of photographs are on the disk: nothing has "
+                    "been swept and nothing can be added until the record is "
+                    "put back, because saving over it would make those "
+                    "folders look abandoned",
                     standing,
                 )
             return
 
+        self._readable = True
         if data is not None:
             # Written again on purpose, and not redundant: a file written
             # before `private` was asked for keeps the permissions it was
@@ -191,6 +215,18 @@ class PeopleStore:
             # at every start.
             await self._save()
         await self._hass.async_add_executor_job(self._sweep, frozenset(unparsed))
+
+    @property
+    def readable(self) -> bool:
+        """Whether the record of who is enrolled was understood at load.
+
+        False means this does not know who is enrolled. Nothing is swept and
+        nothing may be written while it is false, and because nothing is
+        written the bad record stays where it is -- so the next load reaches
+        the same answer, instead of the protection quietly expiring once
+        somebody adds a person to a list that only looks empty.
+        """
+        return self._readable
 
     def root(self) -> Path:
         return Path(self._hass.config.path(DOMAIN, FACES_SUBDIR))
@@ -220,17 +256,30 @@ class PeopleStore:
         return None if person is None else _public(person)
 
     def vectors(self, person_id: Any) -> list[np.ndarray]:
-        """What is stored of this person's identity, for the gate to compare."""
+        """What is stored of this person's identity, for the gate to compare.
+
+        Anything that is not a finite row of numbers is left out rather than
+        handed on. These come off a disk, and one entry of the wrong shape
+        would otherwise raise in the middle of an enrolment -- or, worse, be
+        compared against and quietly answer the wrong thing.
+        """
         if not is_id(person_id):
             return []
         person = self._people.get(person_id)
         if person is None:
             return []
-        return [
-            np.asarray(photo["embedding"], dtype=np.float32)
-            for photo in person["photos"]
-            if photo.get("embedding")
-        ]
+        found: list[np.ndarray] = []
+        for photo in person["photos"]:
+            raw = photo.get("embedding")
+            if not raw:
+                continue
+            try:
+                vector = np.asarray(raw, dtype=np.float32)
+            except (TypeError, ValueError):
+                continue
+            if vector.ndim == 1 and vector.size and np.isfinite(vector).all():
+                found.append(vector)
+        return found
 
     def thumbnails(self, person_id: Any) -> dict[str, bytes]:
         """The small picture of each photograph, read from the disk.
@@ -261,6 +310,11 @@ class PeopleStore:
     async def async_add_person(self, name: str) -> dict[str, Any]:
         cleaned = clean_name(name)
         async with self._writing:
+            # Refused before anything is built, not caught at the save: the
+            # list only looks empty, and adding to it is what would make the
+            # sweep take everybody else.
+            if not self._readable:
+                raise ValueError("record_unreadable")
             if len(self._people) >= MAX_PEOPLE:
                 raise ValueError("too_many_people")
             person = {
@@ -279,11 +333,18 @@ class PeopleStore:
         The folder goes last and under the lock, so a photograph whose write
         was in flight cannot land in it afterwards: the write holds the same
         lock, and by the time it gets it the person is gone and it refuses.
+
+        An entry the record described too badly to use can be removed here
+        too. Its folder is spared at every load precisely because nobody
+        asked for it to go; somebody deciding it is rubbish and saying so is
+        the other case, and it is the only one that should take it.
         """
         if not is_id(person_id):
             return False
         async with self._writing:
-            if self._people.pop(person_id, None) is None:
+            known = self._people.pop(person_id, None) is not None
+            broken = self._unparsed.pop(person_id, None) is not None
+            if not known and not broken:
                 return False
             await self._save()
             await self._hass.async_add_executor_job(
@@ -309,6 +370,9 @@ class PeopleStore:
         if not is_id(person_id):
             raise ValueError("not_an_id")
         async with self._writing:
+            # Before the picture is written, so a refusal costs no file.
+            if not self._readable:
+                raise ValueError("record_unreadable")
             person = self._people.get(person_id)
             if person is None:
                 raise KeyError(person_id)
@@ -355,7 +419,20 @@ class PeopleStore:
             return True
 
     async def _save(self) -> None:
-        await self._store.async_save({"people": self._people})
+        """Write the record back: what was understood, and what was not.
+
+        The unparsed entries go back exactly as they came, because this is
+        the only thing that makes sparing their folders last. The refusal
+        is here rather than only at the callers so that no later one can
+        get round it: saving while the record is unreadable writes a tidy
+        little file naming only whoever was added since, and every folder
+        that file does not mention is swept at the next load.
+        """
+        if not self._readable:
+            raise ValueError("record_unreadable")
+        await self._store.async_save(
+            {"people": {**self._unparsed, **self._people}}
+        )
 
     # -- the disk --------------------------------------------------------------
 
@@ -400,6 +477,28 @@ class PeopleStore:
             if path.is_symlink() or not path.is_dir():
                 continue
             _erase_folder(path)
+
+
+def _usable(person_id: str, person: Any) -> bool:
+    """Whether an entry can be listed, sorted and served without failing.
+
+    Everything checked here is something the rest of this module would
+    otherwise reach for and not find: the list is sorted on ``name``, so a
+    name that is not a string stops the page dead; ``photos`` is walked and
+    each photograph's id is joined to a path. A record is a file on a disk
+    and files come back wrong, so an entry that would break those is set
+    aside rather than trusted -- and set aside is not deleted.
+    """
+    if not isinstance(person, dict) or person.get("id") != person_id:
+        return False
+    if not isinstance(person.get("name"), str):
+        return False
+    photos = person.get("photos")
+    if not isinstance(photos, list):
+        return False
+    return all(
+        isinstance(photo, dict) and is_id(photo.get("id")) for photo in photos
+    )
 
 
 def _public(person: dict[str, Any]) -> dict[str, Any]:

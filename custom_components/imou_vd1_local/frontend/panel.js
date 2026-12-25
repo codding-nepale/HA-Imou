@@ -233,7 +233,9 @@
     "faces_models_ready": "The models are installed, so a photograph offered here is measured before it is kept.",
     "faces_models_missing": "The recognition models are not installed on this machine yet, so a photograph cannot be checked — and an unchecked photograph is not kept.",
     "faces_models_unreadable": "The recognition models are installed but cannot be opened, so a photograph cannot be checked — and an unchecked photograph is not kept.",
-    "faces_not_live": "A photograph chosen from a file is not checked for being a living person: a file is a picture, whoever took it. Only a face standing at the peephole can be, and that is what the liveness setting below judges.",
+    "faces_not_live": "A photograph chosen from a file is not checked for being a living person: a file is a picture, whoever took it. Only a face standing at the peephole can be.",
+    "faces_record_unreadable": "The record of who is enrolled could not be read, so this does not know who is on this machine — which is not the same as nobody being. Nothing has been deleted and nothing can be added until the record is put back, because saving over it would make the photographs already here look abandoned and they would be swept at the next restart.",
+    "face_why_record_unreadable": "The record of who is enrolled could not be read, so nothing may be changed until it is put back.",
     "faces_wanted": "Face the camera, head level, eyes uncovered, in even light, with nobody else in the picture.",
     "faces_none": "Nobody is enrolled yet.",
     "faces_add_person": "Add a person",
@@ -1230,6 +1232,11 @@
       const where = h("div", { className: "hint" });
       where.textContent = t("faces_where");
       const models = h("ha-alert", { hidden: true });
+      // Whether the empty list below means "nobody" or "I could not find
+      // out who". Shown above everything, because the obvious thing to do
+      // with an empty list is to start adding to it, and that is the one
+      // action that would cost the household their photographs.
+      const record = h("ha-alert", { hidden: true });
       const live = h("div", { className: "hint" });
       live.textContent = t("faces_not_live");
       const wanted = h("div", { className: "hint" });
@@ -1255,6 +1262,7 @@
       const el = h("div", { className: "tab faces" });
       const refs = {
         models,
+        record,
         alert,
         list,
         field,
@@ -1275,6 +1283,7 @@
             "div",
             { className: "card-content" },
             where,
+            record,
             models,
             live,
             wanted,
@@ -1325,7 +1334,17 @@
             : String(state.why || "");
       }
 
-      r.add.disabled = !!r.busy;
+      // The record itself. An empty list because nobody is enrolled and an
+      // empty list because the record could not be read look identical, and
+      // only one of them may be added to.
+      const lost = !!(panel.record && panel.record.readable === false);
+      r.record.hidden = !lost;
+      if (lost) {
+        r.record.alertType = "error";
+        r.record.textContent = t("faces_record_unreadable");
+      }
+
+      r.add.disabled = !!r.busy || lost;
       const message =
         r.message ||
         (panel.peopleProblem
@@ -1574,6 +1593,8 @@
       this.people = null;
       this.peopleProblem = null;
       this.models = null;
+      // Whether the integration understood its record of who is enrolled.
+      this.record = null;
       this.limits = null;
       this._peopleTicket = 0;
       // What a clip's file said about its own length, and the signed paths
@@ -2048,6 +2069,7 @@
         if (ticket !== this._peopleTicket || this._gone) return;
         this.people = (answer && answer.people) || [];
         this.models = (answer && answer.models) || null;
+        this.record = (answer && answer.record) || null;
         this.limits = (answer && answer.limits) || null;
         this.peopleProblem = null;
       } catch (err) {

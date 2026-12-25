@@ -50,7 +50,7 @@ PANEL_URL_PATH = "imou_vd1_recordings"
 PANEL_MODULE_PATH = "/imou_vd1_local/panel.js"
 # Bumped by hand whenever panel.js changes, like prepare.js's version, so a
 # browser that cached the previous page fetches the new one.
-PANEL_VERSION = "6"
+PANEL_VERSION = "7"
 PANEL_REGISTERED = f"{DOMAIN}_panel"
 MOTION_DATA = f"{DOMAIN}_last_motion"
 SWEEP_EVERY = timedelta(hours=1)
@@ -537,6 +537,22 @@ def _listing(store) -> list[dict[str, Any]]:
     return people
 
 
+def _unreadable(connection, msg, store) -> bool:
+    """Refuse a change while the record of who is enrolled is not understood.
+
+    The store refuses it too, and would raise; this is here so the page gets
+    the one sentence that explains an empty list it must not add to, rather
+    than a not-found or a bare failure. ``people.py`` says why writing then
+    is what would destroy the photographs.
+    """
+    if store.readable:
+        return False
+    connection.send_error(
+        msg["id"], websocket_api.ERR_NOT_ALLOWED, "record_unreadable"
+    )
+    return True
+
+
 def _bad_id(connection, msg, *values: Any) -> bool:
     """Refuse anything that is not one of our own ids, before it is used."""
     from .people import is_id
@@ -564,6 +580,12 @@ async def ws_people(hass: HomeAssistant, connection, msg) -> None:
             # refused: a gate that cannot check has to say so where the
             # choosing happens.
             "models": {"ready": models is not None, "why": why},
+            # Whether the list above is "nobody is enrolled" or "I could not
+            # find out who is". The page has to be able to tell the two
+            # apart, because the obvious thing to do with an empty list is
+            # to start adding to it, and that is the one action that would
+            # cost the household their photographs.
+            "record": {"readable": store.readable},
             "limits": {
                 "people": MAX_PEOPLE,
                 "photos": MAX_PHOTOS,
@@ -581,6 +603,8 @@ async def ws_people(hass: HomeAssistant, connection, msg) -> None:
 @websocket_api.async_response
 async def ws_people_add(hass: HomeAssistant, connection, msg) -> None:
     store = await _people(hass)
+    if _unreadable(connection, msg, store):
+        return
     try:
         person = await store.async_add_person(msg["name"])
     except ValueError as error:
@@ -604,6 +628,8 @@ async def ws_people_remove(hass: HomeAssistant, connection, msg) -> None:
     if _bad_id(connection, msg, msg["person_id"]):
         return
     store = await _people(hass)
+    if _unreadable(connection, msg, store):
+        return
     if not await store.async_remove_person(msg["person_id"]):
         connection.send_error(
             msg["id"], websocket_api.ERR_NOT_FOUND, "no such person"
@@ -640,12 +666,18 @@ async def ws_people_photo_add(hass: HomeAssistant, connection, msg) -> None:
         )
         return
     store = await _people(hass)
+    if _unreadable(connection, msg, store):
+        return
     person = store.person(msg["person_id"])
     if person is None:
         connection.send_error(
             msg["id"], websocket_api.ERR_NOT_FOUND, "no such person"
         )
         return
+    # Asked here and not only where the photograph is kept: the store checks
+    # it too, so the bound holds either way, but by then a picture has been
+    # decoded and three models have run on it. A refusal that costs that much
+    # is a way to make the machine work for nothing.
     if len(person["photos"]) >= MAX_PHOTOS:
         connection.send_error(
             msg["id"], websocket_api.ERR_INVALID_FORMAT, "too_many_photos"
@@ -720,6 +752,8 @@ async def ws_people_photo_remove(hass: HomeAssistant, connection, msg) -> None:
     if _bad_id(connection, msg, msg["person_id"], msg["photo_id"]):
         return
     store = await _people(hass)
+    if _unreadable(connection, msg, store):
+        return
     if not await store.async_remove_photo(msg["person_id"], msg["photo_id"]):
         connection.send_error(
             msg["id"], websocket_api.ERR_NOT_FOUND, "no such photograph"

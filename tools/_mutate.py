@@ -218,17 +218,23 @@ MUTATIONS = [
     (
         "store: a record that could not be read is not said out loud",
         PEOPLE,
-        "            if standing:\n                _LOGGER.error(",
-        "            if False:\n                _LOGGER.error(",
+        "            if not self._readable:\n"
+        "                # Said out loud, and only ever how many: no id, no name.\n"
+        "                _LOGGER.error(",
+        "            if False:\n"
+        "                # Said out loud, and only ever how many: no id, no name.\n"
+        "                _LOGGER.error(",
         [T_PEOPLE],
     ),
     (
         "store: adding and removing are not held apart",
         PEOPLE,
         "        if not is_id(person_id):\n            raise ValueError(\"not_an_id\")\n"
-        "        async with self._writing:\n            person = self._people.get(person_id)",
+        "        async with self._writing:\n"
+        "            # Before the picture is written, so a refusal costs no file.",
         "        if not is_id(person_id):\n            raise ValueError(\"not_an_id\")\n"
-        "        if True:\n            person = self._people.get(person_id)",
+        "        if True:\n"
+        "            # Before the picture is written, so a refusal costs no file.",
         [T_PEOPLE],
     ),
     (
@@ -237,6 +243,79 @@ MUTATIONS = [
         "        image = Image.open(io.BytesIO(data), formats=ALLOWED_FORMATS)",
         "        image = Image.open(io.BytesIO(data))",
         [T_PORTRAIT],
+    ),
+    (
+        "store: an unreadable record is treated as a readable empty one",
+        PEOPLE,
+        "            self._readable = data is None and not standing",
+        "            self._readable = True",
+        [T_PEOPLE],
+    ),
+    (
+        "store: the entries it could not parse are dropped from the record",
+        PEOPLE,
+        "            {\"people\": {**self._unparsed, **self._people}}",
+        "            {\"people\": {**self._people}}",
+        [T_PEOPLE],
+    ),
+    (
+        "store: a save over an unreadable record is allowed",
+        PEOPLE,
+        "        if not self._readable:\n            raise ValueError(\"record_unreadable\")\n"
+        "        await self._store.async_save(",
+        "        if False:\n            raise ValueError(\"record_unreadable\")\n"
+        "        await self._store.async_save(",
+        [T_PEOPLE],
+    ),
+    (
+        "store: an entry that would break the page is trusted anyway",
+        PEOPLE,
+        "    if not isinstance(person, dict) or person.get(\"id\") != person_id:\n"
+        "        return False",
+        "    if False:\n        return False",
+        [T_PEOPLE],
+    ),
+    (
+        "store: a name nothing can sort is served to the page",
+        PEOPLE,
+        "    if not isinstance(person.get(\"name\"), str):\n        return False",
+        "    if False:\n        return False",
+        [T_PEOPLE],
+    ),
+    (
+        "store: a broken entry can never be deleted on purpose",
+        PEOPLE,
+        "            broken = self._unparsed.pop(person_id, None) is not None",
+        "            broken = False",
+        [T_PEOPLE],
+    ),
+    (
+        "panel: the page is never told the record could not be read",
+        PANEL,
+        '            "record": {"readable": store.readable},',
+        '            "record": {"readable": True},',
+        [T_PANEL],
+    ),
+    (
+        "panel: a change is allowed while the record is unreadable",
+        PANEL,
+        "    if store.readable:\n        return False",
+        "    if True:\n        return False",
+        [T_PANEL],
+    ),
+    (
+        "page: a lost record leaves the add button inviting",
+        PAGE,
+        "      r.add.disabled = !!r.busy || lost;",
+        "      r.add.disabled = !!r.busy;",
+        [T_PANEL],
+    ),
+    (
+        "page: a lost record is not said on the page",
+        PAGE,
+        "      r.record.hidden = !lost;",
+        "      r.record.hidden = true;",
+        [T_PANEL],
     ),
     (
         "store: a thumbnail is followed out of the folder",
@@ -316,8 +395,8 @@ MUTATIONS = [
     (
         "panel: the cached version the browser keeps is not bumped",
         PANEL,
+        'PANEL_VERSION = "7"',
         'PANEL_VERSION = "6"',
-        'PANEL_VERSION = "5"',
         [T_PANEL],
     ),
     # -- the page
