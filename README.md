@@ -476,14 +476,15 @@ Whichever you choose, remember it is not only about registering once: every
 event ever pushed takes the same road, and the platform gives up on an
 address that keeps failing.
 
-## Face recognition — experimental, and not yet usable
+## Face recognition — experimental
 
-> **Nothing here works yet.** What this release carries is the engine: the
-> part that turns a frame into faces, a face into a vector, and a face into
-> a judgement about whether it was a living person or a photograph of one.
-> There is no way to switch it on, no way to enrol anybody, and nothing it
-> can tell Home Assistant. It is published early because it is large and
-> tested, and hiding it until the rest arrives would help nobody.
+> **It runs now, and it is not a lock.** An arrival asks the recogniser,
+> the answer reaches Home Assistant as an entity and an event, faces can
+> be enrolled — from a file, or from a frame the peephole itself took —
+> and the whole thing can be replayed over a recorded clip to see what it
+> would have said. What it cannot yet do reliably at this kind of door is
+> tell a living person from a good recording, and the section below says
+> why in numbers rather than in reassurances.
 
 **Why it is built the way it is.** `onnxruntime`, which almost every project
 of this kind depends on, publishes no wheel for musl and no source
@@ -519,20 +520,39 @@ to doors. A printed photograph: stopped. A face on a phone or tablet screen:
 stopped — several independent signals have to fail at once. A
 high-definition video replayed on a large bright screen in daylight: **this
 is the hard case**, and what defeats it is reading the pulse from the skin
-across a few seconds of video, a layer that is not in this release. At
-night, under the peephole's infrared light, there is no colour and so no
-pulse to read, and the verdict is weaker. A worn mask or a printed head: out
-of scope. Nobody should treat any of this as a lock.
+across a few seconds of video. That layer is now here, and **at a
+battery peephole it mostly declines to answer**: run end to end over a
+real arrival, 44 of 48 frames carried a face and the verdict came back
+*undetermined* — the pulse needs more frames a second than this tap
+gives, the parallax measure needs a head that turns, and the screen-grid
+measure needs a face bigger than this lens makes of somebody at the door.
+What spoke was the single-frame model, at 0.953. At night, under
+infrared, there is no colour and so no pulse to read at all. A worn mask
+or a printed head: out of scope. **Nobody should treat any of this as a
+lock**, and nothing in this integration opens one.
 
-**What is missing before it can be used**, roughly in the order it will
-arrive: the temporal layer that reads the pulse and the micro-movements; the
-worker process that runs the models on demand and releases them after;
-enrolling known faces, with a quality gate that refuses a sample too poor to
-be worth keeping; and the entities and events that let an automation do
-anything with the result. The model bundles themselves are published and
-every digest is recorded, so a machine with a line to the internet can now
-fetch and run them; a machine without one says the models are not installed
-and refuses the photograph, rather than keeping one it could not check.
+**What it measures at your door rather than assuming.** A peephole is a
+160° fisheye and every one is mounted differently, so three things are
+measured on site instead of shipped as numbers: the detection threshold
+(at the value the model ships with, a real approach was found in 19
+frames of 140; measured at this door it became 103 of 140), how far away
+somebody is standing, and — if you ask it to — what the recogniser makes
+of a clip you already have.
+
+**What it will not pretend.** A face at a doorstep measures 15 to 93
+pixels across where the identity model aligns to 112, so every match
+score comes off an enlarged crop; the page says so beside the score, and
+says what it costs (about 0.02 of resemblance, measured). A run that
+could not settle on one face names nobody. A face the engine called a
+photograph is never enrolled as anybody's.
+
+**And who was at the door is not written down.** The event on the bus
+says what happened — a living person, a photograph, nothing decided —
+and never who, because Home Assistant's recorder writes the whole bus to
+its database and a timestamped row per sighting naming a person is a
+record of a household's comings and goings that nobody asked for. The
+name reaches this integration's own entity, where an automation reads it
+the moment it happens.
 
 **On privacy, before anybody enrols anyone.** A door viewer watches a shared
 landing. Faces of neighbours are other people's biometric data, and the
