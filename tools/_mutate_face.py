@@ -192,6 +192,27 @@ MUTATIONS += [
 ]
 
 
+DETECT = "custom_components/imou_vd1_local/vision/detect.py"
+ENGINE = "custom_components/imou_vd1_local/vision/engine.py"
+T_VISION = "tests/vision"
+
+# Task 17: the detector may run at a size the bundle never stated, and must
+# not drag the whole engine off onnxruntime when it does.
+MUTATIONS += [
+    ("another size keeps the session", DETECT,
+     "self._engine = engine if tuple(size) == stated else engine.numpy_only()",
+     "self._engine = engine", T_VISION, "new"),
+    ("a size the strides do not divide is still refused", DETECT,
+     "if any(side % stride for side in size for stride in self._strides):",
+     "if False:", T_VISION, "new"),
+    ("numpy_only leaves the original alone", ENGINE,
+     "        if self._session is None:\n            return self\n"
+     "        return Engine(self._bundle)",
+     "        self._session = None\n        self.backend = \"numpy\"\n"
+     "        return self", T_VISION, "new"),
+]
+
+
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 

@@ -44,6 +44,8 @@ class _Engine:
 
     def __init__(self, *hits: dict[str, Any], meta: dict[str, Any] = META) -> None:
         self.meta = meta
+        self.numpy_asked = 0
+        self.plain = self
         self.fed: list[dict[str, np.ndarray]] = []
         self.outputs: dict[str, np.ndarray] = {}
         for stride in (8, 16, 32):
@@ -61,6 +63,11 @@ class _Engine:
     def run(self, feeds: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
         self.fed.append(feeds)
         return self.outputs
+
+    def numpy_only(self) -> "_Engine":
+        # A stand-in for the real one: a second engine over the same bundle.
+        self.numpy_asked += 1
+        return self.plain
 
 
 def _hit(
@@ -218,10 +225,28 @@ def test_outputs_that_do_not_fit_the_input_size_are_refused_by_name():
         Detector(_Engine(meta={**META, "size": [64, 64]}), (64, 64)).faces(WIDE)
 
 
-def test_a_size_other_than_the_bundles_is_refused():
+def test_a_size_other_than_the_bundles_runs_on_numpy():
     # The same two sides the other way round, and both divide by every stride.
-    with pytest.raises(ValueError, match="meta says"):
-        Detector(_Engine(), (64, 96))
+    # The graph does not care -- its reshapes are `[1, -1, k]` -- but a fixed
+    # session would refuse, fail once, and be given up for every other caller
+    # of that engine. So this one asks for numpy up front.
+    engine = _Engine()
+    engine.plain = _Engine()
+
+    detector = Detector(engine, (64, 96))
+
+    assert engine.numpy_asked == 1
+    assert detector._engine is engine.plain
+
+
+def test_the_bundles_own_size_keeps_whatever_backend_it_had():
+    engine = _Engine()
+    engine.plain = _Engine()
+
+    detector = Detector(engine, SIZE)
+
+    assert engine.numpy_asked == 0
+    assert detector._engine is engine
 
 
 @pytest.mark.parametrize("order", ["BGR", "gbr", None])

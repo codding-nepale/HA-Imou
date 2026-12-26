@@ -240,3 +240,31 @@ def test_an_engine_hands_on_what_the_bundle_says_about_its_model():
     graph = json.loads((FIXTURE_TINY / "graph.json").read_text(encoding="utf-8"))
     assert engine.meta == graph["meta"]
     assert engine.inputs == graph["inputs"]
+
+
+def test_a_numpy_only_engine_shares_the_bundle_and_drops_the_session(
+    monkeypatch, dir_with_onnx
+):
+    # Asking one caller to run on numpy must not take onnxruntime away from
+    # everybody else holding the same engine.
+    stub = _install(monkeypatch)
+    engine = Engine.open(dir_with_onnx)
+    assert engine.backend == "onnxruntime"
+
+    plain = engine.numpy_only()
+
+    assert plain is not engine
+    assert plain.backend == "numpy"
+    assert plain.meta is engine.meta  # the same bundle, not a second read
+    assert plain.inputs == engine.inputs
+    assert_allclose(plain.run({"input": INPUT})["output"], EXPECTED, atol=1e-6)
+    assert stub.ran == []  # the session was never asked
+    assert engine.backend == "onnxruntime"  # and the original still has it
+
+
+def test_a_numpy_only_engine_of_a_numpy_engine_is_itself_already(
+    monkeypatch, dir_with_onnx
+):
+    monkeypatch.setitem(sys.modules, "onnxruntime", None)
+    engine = Engine.open(dir_with_onnx)
+    assert engine.numpy_only() is engine

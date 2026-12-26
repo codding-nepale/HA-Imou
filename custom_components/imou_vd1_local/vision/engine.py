@@ -41,6 +41,25 @@ class Engine:
         """The model's operating parameters, as its bundle wrote them."""
         return self._bundle.meta
 
+    def numpy_only(self) -> Engine:
+        """The same model, on numpy, for a caller that cannot use the session.
+
+        Returns ``self`` when there is no session to drop, and otherwise a
+        second ``Engine`` over **the same bundle** — no file is read again,
+        and the weights are not held twice.
+
+        It exists for the detector at an input size the bundle did not
+        state. A session whose input shape is fixed refuses any other size,
+        and the way ``run`` learns that is by the session failing once and
+        being given up **for good** — which would take onnxruntime away from
+        every other caller holding this engine, over a size only one of them
+        asked for. Asking for numpy up front costs that one caller its fast
+        path and nobody else anything.
+        """
+        if self._session is None:
+            return self
+        return Engine(self._bundle)
+
     @classmethod
     def open(cls, directory: Path) -> Engine:
         """Open the bundle in ``directory``.

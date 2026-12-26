@@ -48,16 +48,21 @@ class Detector:
     """YuNet, run at ``size``, which is ``(width, height)``."""
 
     def __init__(self, engine: Engine, size: tuple[int, int]) -> None:
-        self._engine = engine
         self._width, self._height = size
-        # Checked here: a session whose input shape is fixed would refuse any
-        # other size, and the engine would give it up for numpy for good.
+        # YuNet is fully convolutional and its bundle knows no spatial size:
+        # all twelve reshapes are `[1, -1, k]`, and neither `graph.json` nor
+        # `weights.npz` names one. Only the meta does, and the meta was
+        # written for a benchmark rather than a door -- measured at one, 320
+        # costs a quarter of 640 and still hands the recogniser the same
+        # face, because the crop comes from the full-size frame.
+        #
+        # So another size is allowed, on numpy. A session whose input shape
+        # is fixed would refuse it, and the way `Engine.run` finds that out
+        # is by the session failing once and being given up **for good** --
+        # taking onnxruntime from every other caller of that engine, over a
+        # size only this one asked for.
         stated = bundle_size(engine)
-        if tuple(size) != stated:
-            raise ValueError(
-                f"input size {tuple(size)}, where the bundle's meta says "
-                f"{stated}"
-            )
+        self._engine = engine if tuple(size) == stated else engine.numpy_only()
         self._color_order = color_order(engine)
         self._strides = tuple(setting(engine, "strides"))
         self._nms_threshold = float(setting(engine, "nms_threshold"))
