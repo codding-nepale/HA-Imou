@@ -698,6 +698,24 @@ FACE_MAX_WAITING = 1
 FACE_MAX_REPLY_HEADER = 1 << 16
 FACE_MAX_TEXT = 500
 
+# -- Calibrating the detector where it is installed --------------------------
+#
+# The bundle carries `score_threshold = 0.9` because that is OpenCV's own
+# default, written for frontal portraits in a benchmark. Measured against a
+# real arrival at a real door it found the face on 19 frames of 140; 0.5
+# found it on 82, with no false alarm on 144 frames where no face was
+# readable. That number belongs to the door, not to the model, so it is
+# measured where the software runs -- see `face/calibrate.py`.
+
+# The input sizes a calibration weighs. The worker keeps this list too, and
+# its copy is the one that decides: these are what may be *asked* for.
+FACE_SCORE_SIZES = (320, 640)
+# Seconds allowed per frame per size, for the timeout and nothing else.
+# Measured on one core: 0.106 s at 320 and 0.422 s at 640, so this is the
+# slower of the two with most of itself again on top. A calibration is
+# allowed to be slow; it is not allowed to be unbounded.
+FACE_SCORE_PER_FRAME = 0.75
+
 # -- The tap: frames for the face engine, decoded only while asked for --------
 
 # The width the frames are handed over at. **Chosen for bandwidth and memory,

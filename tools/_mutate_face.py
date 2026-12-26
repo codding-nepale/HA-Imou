@@ -238,6 +238,42 @@ MUTATIONS += [
 ]
 
 
+PROTOCOL = "custom_components/imou_vd1_local/face/protocol.py"
+
+# Task 19: the scores request. The one task of this run that touches the
+# protocol, and the one where the code was written before its tests -- so
+# every guard is put back and watched to fail, because nothing else proves
+# those tests can.
+MUTATIONS += [
+    ("scores: an unknown request kind is refused", WORKER,
+     "if kind not in (protocol.VERDICT, protocol.SCORES):", "if False:",
+     T_FACE, "new"),
+    ("scores: the worker's own size allowlist", WORKER,
+     "        or any(type(one) is not int or one not in SCORE_SIZES for one in asked)",
+     "        or False", T_FACE, "new"),
+    ("scores: the floor the detector is asked at", WORKER,
+     "threshold=SCORE_FLOOR", "threshold=None", T_FACE, "new"),
+    ("scores: the face is the source frame's, not the input's", WORKER,
+     "round(float(max(best.box[2], best.box[3])), 1),",
+     "round(float(min(best.box[2], best.box[3])), 1),", T_FACE, "new"),
+    ("scores: a reading is a pair of numbers", PROTOCOL,
+     "                and all(_number(one) for one in row)\n",
+     "", T_FACE, "new"),
+    ("scores: a score stays inside nought and one", PROTOCOL,
+     "                and 0.0 <= row[0] <= 1.0\n                and row[1] >= 0.0\n",
+     "", T_FACE, "new"),
+    ("scores: the size asked for is the size answered", CLIENT,
+     "                if set(readings) != set(wanted):", "                if False:",
+     T_FACE, "new"),
+    ("scores: a reading for every frame", CLIENT,
+     "if any(len(rows) != len(frames) for rows in readings.values()):",
+     "if False:", T_FACE, "new"),
+    ("scores: the client refuses a size it does not know", CLIENT,
+     "if not wanted or any(side not in FACE_SCORE_SIZES for side in wanted):",
+     "if False:", T_FACE, "new"),
+]
+
+
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 

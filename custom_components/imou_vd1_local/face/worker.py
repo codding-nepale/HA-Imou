@@ -32,6 +32,16 @@ SINGLE_FRAMES = 5
 # The longest the kernel is asked to leave one request running.
 LONGEST_BUDGET = 3600
 
+# The input sizes this worker will score a calibration at. **An allowlist,
+# and the only thing that decides an input shape.** The asking side may name
+# a subset of these and nothing else: a size is a number that reaches a
+# model's input, and one off the wire is not passed on trust.
+SCORE_SIZES = (320, 640)
+# Low enough that the sweep afterwards sees everything worth sweeping. The
+# calibration's whole point is to find where the bar belongs, so the worker
+# must not hold an opinion about it first.
+SCORE_FLOOR = 0.05
+
 
 def confine() -> dict[str, str]:
     """Holds this process to one BLAS thread, one core and no core dump.
@@ -104,15 +114,21 @@ def main(argv: list[str]) -> int:
 
     def open_models():
         found = Engine.open(Path(models) / DETECTOR)
-        return Detector(found, size(found)), Liveness(
-            {name: Engine.open(Path(models) / name) for name in LIVENESS}
+        # The detector's own engine travels with it: a calibration builds
+        # another detector over the same bundle, at another input size.
+        return (
+            Detector(found, size(found)),
+            Liveness({name: Engine.open(Path(models) / name) for name in LIVENESS}),
+            found,
         )
 
     _give_way()
     # After giving way: a process that is not dumpable no longer owns its own
     # /proc files, and could not raise its oom score.
     confinement["dumpable"] = _forbid_dumping()
-    engine = SimpleNamespace(Take=Take, Thresholds=Thresholds, judge=judge)
+    engine = SimpleNamespace(
+        Take=Take, Thresholds=Thresholds, judge=judge, Detector=Detector
+    )
     return asyncio.run(
         _serve(protocol, socket_path, confinement, engine, open_models)
     )
@@ -172,12 +188,23 @@ async def _serve(protocol, path, confinement, engine, open_models) -> int:
                 signal.alarm(max(1, min(budget, LONGEST_BUDGET)))
             number = header.get("id")
             try:
+                # First, and before any model is opened or any frame is
+                # looked at: a request nobody wrote must not fall through
+                # to the one that judges.
+                kind = header.get("kind", protocol.VERDICT)
+                if kind not in (protocol.VERDICT, protocol.SCORES):
+                    raise ValueError(f"no such request as {kind!r:.40}")
                 if models is None:
                     models = open_models()
-                verdict = answer(engine, models, header, frames)
-                await send(
-                    {"id": number, "verdict": protocol.verdict_to_header(verdict)}
-                )
+                if kind == protocol.SCORES:
+                    await send(
+                        {"id": number, "scores": score(engine, models, header, frames)}
+                    )
+                else:
+                    verdict = answer(engine, models, header, frames)
+                    await send(
+                        {"id": number, "verdict": protocol.verdict_to_header(verdict)}
+                    )
             except MemoryError:
                 raise
             # Whatever else went wrong, it is said rather than died of.
@@ -194,9 +221,54 @@ async def _serve(protocol, path, confinement, engine, open_models) -> int:
         writer.close()
 
 
+def score(engine, models, header: dict, frames: list) -> dict:
+    """The best detection in each frame, at each input size asked for.
+
+    Detection only: no liveness, no verdict, no identity. What comes back
+    is a score and the face's larger side **in the source frame** -- the
+    size the recogniser would be handed, not the size the detector saw.
+
+    The sizes are checked against this worker's own list rather than
+    believed. A size is a number that reaches a model's input shape, and
+    nothing off the wire reaches one here.
+    """
+    _detector, _liveness, found = models
+    asked = header.get("sizes")
+    if asked is None:
+        asked = list(SCORE_SIZES)
+    if (
+        not isinstance(asked, list)
+        or not asked
+        or any(type(one) is not int or one not in SCORE_SIZES for one in asked)
+    ):
+        raise ValueError(f"not sizes this worker scores: {asked!r:.80}")
+    readings = {}
+    for side in sorted(set(asked)):
+        # Built per request rather than kept: the priors are an arange over
+        # a few thousand cells, which is nothing beside a frame of
+        # inference, and a worker that outlives a calibration should not go
+        # on holding what only the calibration needed.
+        detector = engine.Detector(found, (side, side))
+        rows = []
+        for frame in frames:
+            seen = detector.faces(frame, threshold=SCORE_FLOOR)
+            if not seen:
+                rows.append([0.0, 0.0])
+                continue
+            best = max(seen, key=lambda one: one.score)
+            rows.append(
+                [
+                    round(float(best.score), 4),
+                    round(float(max(best.box[2], best.box[3])), 1),
+                ]
+            )
+        readings[str(side)] = rows
+    return readings
+
+
 def answer(engine, models, header: dict, frames: list):
     """The verdict on one request's frames, at the bars it was sent with."""
-    detector, liveness = models
+    detector, liveness, *_ = models
     bars = engine.Thresholds(**header["bars"])
     take = engine.Take.of(frames, header["times"], detector)
     # The model is asked about the stretch that will be judged.

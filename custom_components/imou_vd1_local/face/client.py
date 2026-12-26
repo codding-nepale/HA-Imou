@@ -43,11 +43,14 @@ from ..const import (
     FACE_MAX_TEXT,
     FACE_MAX_WAITING,
     FACE_RUN_DIR,
+    FACE_SCORE_PER_FRAME,
+    FACE_SCORE_SIZES,
     FACE_SOCKET,
     FACE_START_TIMEOUT,
 )
 from ..vision.verdict import UNDETERMINED, Thresholds, Verdict
 from . import protocol
+from .calibrate import Reading
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -70,6 +73,14 @@ _LAST_WORDS = 1.0
 
 class _Refusal(Exception):
     """Why this question gets no answer from the engine."""
+
+
+class ScoringFailed(Exception):
+    """A calibration got no scores, and this says why in words to show.
+
+    Public, unlike ``_Refusal``: a person is standing at their door waiting
+    for this, and the panel has to tell them something true.
+    """
 
 
 class Worker:
@@ -159,6 +170,99 @@ class Worker:
             frames=0,
             seconds=0.0,
         )
+
+    async def score(
+        self,
+        frames: Sequence[np.ndarray],
+        sizes: Sequence[int] = FACE_SCORE_SIZES,
+    ) -> dict[int, list[Reading]]:
+        """The best detection in each frame, at each input size.
+
+        For calibration only: detection, at a floor low enough that the
+        sweep afterwards can see where the bar belongs. Nothing is judged,
+        nobody is recognised, and no picture comes back.
+
+        **This one raises.** ``ask`` answers a refusal with an undetermined
+        verdict, because a doorbell cannot wait for an exception to be
+        handled; a calibration is a person standing at a door being told
+        what is happening, and a reason it can show beats a shape it would
+        have to guess at.
+        """
+        try:
+            self._check(frames, [0.0] * len(frames))
+            self._pending += 1
+            self._disarm()
+            try:
+                async with self._turn:
+                    return await self._exchange_scores(frames, sizes)
+            finally:
+                self._pending -= 1
+                self._arm()
+        except _Refusal as refusal:
+            why = str(refusal)
+        # Cancellation is not an Exception and goes through untouched.
+        except Exception as error:
+            _LOGGER.debug("the face worker's exchange failed", exc_info=True)
+            why = f"{type(error).__name__}: {error}"
+        raise ScoringFailed(_cut(f"the frames could not be scored: {why}"))
+
+    async def _exchange_scores(
+        self, frames: Sequence[np.ndarray], sizes: Sequence[int]
+    ) -> dict[int, list[Reading]]:
+        """One scoring request and its answer. The caller holds the turn."""
+        if self._closed:
+            raise _Refusal("the worker has been closed")
+        wanted = sorted({int(side) for side in sizes})
+        if not wanted or any(side not in FACE_SCORE_SIZES for side in wanted):
+            raise _Refusal(f"no such input size as {sizes!r:.80}")
+        try:
+            # One that died while it had nothing to do is simply replaced.
+            if self.pid is None or self._streams[0].at_eof():
+                await self._stop()
+                await self._start()
+            self._number += 1
+            timeout = self._answer_base + FACE_SCORE_PER_FRAME * len(frames) * len(
+                wanted
+            )
+            header = {
+                **protocol.scores_request(wanted),
+                "id": self._number,
+                "budget": int(timeout) + 10,
+            }
+            try:
+                reply, _ = await self._connection.ask(
+                    header,
+                    frames,
+                    timeout=timeout,
+                    max_header=FACE_MAX_REPLY_HEADER,
+                )
+            except protocol.ProtocolError as error:
+                raise _Refusal(await self._what_happened(error, timeout)) from error
+            if reply.get("id") != self._number:
+                raise _Refusal(
+                    "the worker answered another question, and its answer "
+                    "was discarded"
+                )
+            if "refused" not in reply:
+                readings = protocol.readings_from_header(reply.get("scores"))
+                # Asked about two sizes and told about one, the sweep would
+                # weigh an absence as a refusal to separate.
+                if set(readings) != set(wanted):
+                    raise _Refusal(
+                        f"asked about {wanted} and was told about "
+                        f"{sorted(readings)}"
+                    )
+                if any(len(rows) != len(frames) for rows in readings.values()):
+                    raise _Refusal("a reading for every frame was not sent back")
+                return {
+                    side: [Reading(score, face) for score, face in rows]
+                    for side, rows in readings.items()
+                }
+        except BaseException:
+            await self._stop()
+            raise
+        # It could not score this run, said why, and is still good for more.
+        raise _Refusal(str(reply["refused"]))
 
     async def close(self) -> None:
         """Kills the worker, whatever it is doing, and starts no other."""

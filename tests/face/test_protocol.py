@@ -398,3 +398,55 @@ async def test_asking_sends_the_frames_without_copying_them_whole():
     assert arrived.hexdigest() == expected
     # 51 MiB are sent. The one frame that had to be made contiguous is 3.
     assert peak - before < 10 << 20
+
+
+# -- A calibration's scores --------------------------------------------------
+
+
+def test_a_question_says_which_kind_it_is():
+    from custom_components.imou_vd1_local.const import PROVISIONAL_FACE_BARS
+    from custom_components.imou_vd1_local.vision.verdict import Thresholds
+
+    assert protocol.request("daylight", Thresholds(**PROVISIONAL_FACE_BARS))[
+        "kind"
+    ] == protocol.VERDICT
+    assert protocol.scores_request([320, 640]) == {
+        "kind": protocol.SCORES,
+        "sizes": [320, 640],
+    }
+
+
+def test_readings_come_back_by_size_as_numbers():
+    got = protocol.readings_from_header(
+        {"320": [[0.81, 290.4], [0.0, 0.0]], "640": [[1.0, 12.0]]}
+    )
+
+    assert got == {320: [(0.81, 290.4), (0.0, 0.0)], 640: [(1.0, 12.0)]}
+
+
+@pytest.mark.parametrize(
+    "sent",
+    [
+        {},
+        [],
+        None,
+        "scores",
+        {"small": [[0.5, 1.0]]},  # not a size
+        {"9" * 6000: [[0.5, 1.0]]},  # longer than any integer may be read
+        {"320": [[0.5, 1.0]], "small": [[0.5, 1.0]]},
+        {"320": "rows"},
+        {"320": [[0.5]]},  # not a pair
+        {"320": [[0.5, 1.0, 2.0]]},
+        {"320": [0.5]},  # not a list of pairs
+        {"320": [["0.5", 1.0]]},  # a score written as text
+        {"320": [[1.5, 1.0]]},  # a score outside 0..1
+        {"320": [[-0.1, 1.0]]},
+        {"320": [[0.5, -1.0]]},  # a face of negative size
+        {"320": [[float("nan"), 1.0]]},
+        {"320": [[float("inf"), 1.0]]},
+        {"320": [[True, 1.0]]},  # a bool is not a score
+    ],
+)
+def test_what_is_not_a_set_of_readings_is_refused(sent):
+    with pytest.raises(protocol.ProtocolError):
+        protocol.readings_from_header(sent)

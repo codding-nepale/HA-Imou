@@ -36,6 +36,12 @@ FRAME_TIMEOUT = 10.0
 MAX_HEADER = 1 << 20
 MAX_PAYLOAD = 1 << 28
 
+# The two questions this protocol carries. The kind is read first, and an
+# unknown one is refused before any model is opened or any frame looked at:
+# a request nobody wrote must not fall through to the one that judges.
+VERDICT = "verdict"
+SCORES = "scores"
+
 _DTYPES = frozenset({"|u1", "<u2", "<f4", "<f8"})
 _ARRAYS = "_arrays"
 _LENGTH = struct.Struct(">I")
@@ -190,7 +196,51 @@ def request(light: str, bars: Any) -> dict:
     The worker cannot load them itself, so all of ``Thresholds`` goes, and
     it builds one from ``header["bars"]``: a bar left out fails there.
     """
-    return {"light": light, "bars": dataclasses.asdict(bars)}
+    return {"kind": VERDICT, "light": light, "bars": dataclasses.asdict(bars)}
+
+
+def scores_request(sizes: Sequence[int]) -> dict:
+    """The header of a calibration: detection only, and nothing judged.
+
+    The sizes are a request, not an instruction. The worker holds its own
+    list of the ones it will run and refuses anything outside it, so a
+    number off the wire never reaches a model's input shape.
+    """
+    return {"kind": SCORES, "sizes": [int(side) for side in sizes]}
+
+
+def readings_from_header(data: Any) -> dict[int, list[tuple[float, float]]]:
+    """The scores a worker sent, by input size, or ``ProtocolError``.
+
+    Each reading is a score and the face's larger side **in the source
+    frame**. A frame where nothing was found reads ``(0.0, 0.0)``, which is
+    evidence as much as any other: the phase it belongs to gives it meaning.
+    """
+    if not isinstance(data, dict) or not data:
+        raise ProtocolError(f"not a set of scores: {data!r:.200}")
+    found: dict[int, list[tuple[float, float]]] = {}
+    for key, rows in data.items():
+        # Short as well as numeric: Python refuses to read an integer of
+        # more than a few thousand digits and raises ValueError doing it,
+        # which is not a ProtocolError and would leave this function by a
+        # door it does not control. A header of 64 kB has room for one.
+        if not (isinstance(key, str) and key.isdigit() and len(key) <= 5):
+            raise ProtocolError(f"not an input size: {key!r:.80}")
+        if not isinstance(rows, list):
+            raise ProtocolError(f"not a list of readings: {rows!r:.80}")
+        kept: list[tuple[float, float]] = []
+        for row in rows:
+            if not (
+                isinstance(row, list)
+                and len(row) == 2
+                and all(_number(one) for one in row)
+                and 0.0 <= row[0] <= 1.0
+                and row[1] >= 0.0
+            ):
+                raise ProtocolError(f"not a reading: {row!r:.80}")
+            kept.append((float(row[0]), float(row[1])))
+        found[int(key)] = kept
+    return found
 
 
 def verdict_to_header(verdict: Any) -> dict:

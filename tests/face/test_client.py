@@ -77,6 +77,16 @@ async def main():
         except protocol.ProtocolError:
             return
         number = header["id"]
+        if header.get("kind") == "scores":
+            if mode == "short-scores":
+                await send({{"id": number, "scores": {{"320": []}}}})
+            elif mode == "other-size":
+                await send({{"id": number, "scores": {{"640": [[0.5, 10.0]]}}}})
+            else:
+                await send({{"id": number, "scores": {{
+                    str(one): [[0.5, 10.0]] for one in header["sizes"]
+                }}}})
+            continue
         if mode == "stale":
             await send({{"id": number - 1, "verdict": VERDICT}})
         elif mode == "twice":
@@ -748,3 +758,145 @@ def test_the_models_the_worker_opens_are_ones_that_are_published():
     worker = _load_worker()
 
     assert {worker.DETECTOR, *worker.LIVENESS} <= set(MODELS)
+
+
+# -- Scoring, for a calibration ----------------------------------------------
+
+
+async def test_a_real_worker_scores_every_frame_at_every_size(make):
+    worker = make()
+
+    got = await worker.score([FRAME, FRAME, FRAME], (320, 640))
+
+    assert sorted(got) == [320, 640]
+    for rows in got.values():
+        assert len(rows) == 3
+        # A frame of nothing: found nothing, and says so rather than
+        # leaving the sweep a gap to guess at.
+        assert all(reading.score == 0.0 and reading.face_px == 0.0 for reading in rows)
+
+
+async def test_scoring_asks_for_no_pictures_back(make, home):
+    worker = make()
+
+    await worker.score([FRAME], (320,))
+
+    # Replies are read with no payload allowed at all, so a worker that
+    # tried to send pixels back would be refused rather than believed.
+    assert worker.pid is not None
+
+
+async def test_a_request_of_no_known_kind_is_refused_and_the_worker_lives(make):
+    worker = make()
+    await worker.score([FRAME], (320,))  # brings one up
+    pid = worker.pid
+
+    worker._number += 1
+    reply, _ = await worker._connection.ask(
+        {"kind": "nonsense", "id": worker._number}, [], timeout=30.0
+    )
+
+    assert "no such request" in reply["refused"]
+    assert worker.pid == pid  # refused, not died of
+
+
+async def test_a_size_this_worker_does_not_score_is_refused_before_it_is_sent(
+    make,
+):
+    worker = make()
+
+    with pytest.raises(client.ScoringFailed, match="no such input size"):
+        await worker.score([FRAME], (224,))
+
+    assert worker.pid is None  # nothing was started to be told no
+
+
+async def test_the_frame_cap_applies_to_scoring_too(make):
+    worker = make()
+
+    with pytest.raises(client.ScoringFailed, match="more than"):
+        await worker.score([FRAME] * (FACE_MAX_FRAMES + 1), (320,))
+
+    assert worker.pid is None
+
+
+async def test_scoring_a_closed_worker_says_so_rather_than_starting_one(make):
+    worker = make()
+    await worker.close()
+
+    with pytest.raises(client.ScoringFailed, match="closed"):
+        await worker.score([FRAME], (320,))
+
+
+def test_the_worker_scores_only_the_sizes_on_its_own_list():
+    # The allowlist is the worker's, not the asker's: a size is a number
+    # that reaches a model's input shape.
+    module = _load_worker()
+    models = (object(), object(), object())
+
+    for asked in ([224], [], "320", [320, 224], [320.0], None if False else [-1]):
+        with pytest.raises(ValueError, match="not sizes this worker scores"):
+            module.score(SimpleNamespace(), models, {"sizes": asked}, [])
+
+
+def test_the_worker_scores_both_of_its_sizes_when_told_none():
+    module = _load_worker()
+    seen: list[tuple] = []
+
+    class Detector:
+        def __init__(self, found, size):
+            seen.append(size)
+
+        def faces(self, frame, threshold):
+            assert threshold == module.SCORE_FLOOR
+            return []
+
+    out = module.score(
+        SimpleNamespace(Detector=Detector), (None, None, object()), {}, [FRAME]
+    )
+
+    assert seen == [(320, 320), (640, 640)]
+    assert out == {"320": [[0.0, 0.0]], "640": [[0.0, 0.0]]}
+
+
+def test_the_worker_sends_back_the_face_as_the_source_frame_has_it():
+    module = _load_worker()
+    found = SimpleNamespace(score=0.8123456, box=(10, 20, 180, 290))
+
+    class Detector:
+        def __init__(self, found_engine, size):
+            pass
+
+        def faces(self, frame, threshold):
+            return [found]
+
+    out = module.score(
+        SimpleNamespace(Detector=Detector),
+        (None, None, object()),
+        {"sizes": [320]},
+        [FRAME],
+    )
+
+    # The larger side of the box, in the pixels of the frame it was found
+    # in -- which is what the recogniser would be handed, not what the
+    # detector saw at its own input.
+    assert out == {"320": [[0.8123, 290.0]]}
+
+
+async def test_an_answer_about_other_sizes_than_those_asked_is_refused(make):
+    # Asked about one size and told about another, the sweep afterwards
+    # would read an absence as "this size could not separate".
+    worker = make("other-size")
+
+    with pytest.raises(client.ScoringFailed, match="told about"):
+        await worker.score([FRAME], (320,))
+
+
+async def test_an_answer_short_of_a_reading_a_frame_is_refused(make):
+    # Fewer readings than frames and every count the sweep makes -- the
+    # share seen, the share clear of the scene -- is taken over the wrong
+    # denominator, which reads as a cleaner door than the one measured.
+    worker = make("short-scores")
+
+    with pytest.raises(client.ScoringFailed, match="every frame"):
+        await worker.score([FRAME, FRAME], (320,))
