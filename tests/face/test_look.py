@@ -55,7 +55,13 @@ SEEN = client.Sighting(
 # same verdict with the outcome written into its conditions.
 NAMED = dataclasses.replace(
     ANSWER,
-    conditions={"outcome": "stranger_undetermined", "person": None, "resembles": 0.0},
+    conditions={
+        "outcome": "stranger_undetermined",
+        "person": None,
+        "maybe_person": None,
+        "certain": False,
+        "resembles": 0.0,
+    },
 )
 
 
@@ -105,6 +111,7 @@ class Asked:
     def __init__(self, hass=None):
         self.questions = []
         self.measured = []
+        self.answer_with = SEEN
         self.asking = asyncio.Event()
         self.answer = asyncio.Event()
         self.answer.set()
@@ -115,7 +122,7 @@ class Asked:
         self.measured.append(detect)
         self.asking.set()
         await self.answer.wait()
-        return SEEN
+        return self.answer_with
 
     async def close(self):
         self.closed = True
@@ -599,3 +606,120 @@ async def test_a_door_nobody_calibrated_sends_nothing_at_all(
     await face.look(hass, entry)
 
     assert worker.measured == [{"threshold": None, "size": None}]
+
+
+# -- what the debug camera is shown, which is the production path -------------
+
+
+class _Shown:
+    """Stands in for the debug camera, and records what it was handed."""
+
+    def __init__(self) -> None:
+        self.sightings: list = []
+
+    def show_sighting(self, faces, verdict, name, frame_width, captured):
+        self.sightings.append((faces, verdict, name, frame_width, captured))
+
+
+@pytest.fixture
+def debug_camera(hass):
+    """Where the face debug camera puts itself while the option is on."""
+    from custom_components.imou_vd1_local.const import FACE_DEBUG_DATA
+
+    shown = _Shown()
+    hass.data.setdefault(FACE_DEBUG_DATA, {})[DEVICE] = shown
+    return shown
+
+
+async def test_a_run_shows_the_debug_camera_what_it_really_saw(
+    hass, entry, source, worker, decoder, fetched, debug_camera
+):
+    """The production path, drawn.
+
+    Not a rehearsal of it: the same boxes the real detector found, the
+    same verdict the real engine reached, at the threshold this door was
+    measured at.
+    """
+    await face.look(hass, entry)
+
+    [(faces, verdict, name, frame_width, _captured)] = debug_camera.sightings
+    assert [tuple(one.box) for one in faces] == [(10, 20, 80, 100)]
+    assert verdict.conditions["outcome"] == "stranger_undetermined"
+    assert name is None  # nobody is enrolled in this test
+    assert frame_width > 0
+
+
+async def test_nothing_is_shown_when_the_debug_camera_is_not_there(
+    hass, entry, source, worker, decoder, fetched
+):
+    # The option is off, the entity does not exist, and a run must not go
+    # looking for somewhere to draw.
+    assert await face.look(hass, entry) is not None
+
+
+async def test_a_resemblance_is_never_published_as_who_it_was(
+    hass, entry, source, worker, decoder, fetched, monkeypatch
+):
+    """An automation reading "person" will act on it.
+
+    "Probably maman" is not a fact to act on, so it travels under a name
+    that says what it is.
+    """
+    from custom_components.imou_vd1_local.face import naming
+
+    def unsure(vector, enrolled, certain, doubt):
+        return naming.Named("maman", 0.60, certain=False), 0.60
+
+    monkeypatch.setattr(naming, "closest", unsure)
+    worker.answer_with = dataclasses.replace(SEEN, vector=(1.0, 0.0))
+
+    verdict = await face.look(hass, entry)
+
+    assert verdict.conditions["person"] is None
+    assert verdict.conditions["maybe_person"] == "maman"
+    assert verdict.conditions["certain"] is False
+    assert verdict.conditions["outcome"] == "stranger_undetermined"
+
+
+async def test_a_sure_match_is_published_as_who_it_was(
+    hass, entry, source, worker, decoder, fetched, monkeypatch
+):
+    from custom_components.imou_vd1_local.face import naming
+
+    def sure(vector, enrolled, certain, doubt):
+        return naming.Named("maman", 0.95, certain=True), 0.95
+
+    monkeypatch.setattr(naming, "closest", sure)
+    worker.answer_with = dataclasses.replace(SEEN, vector=(1.0, 0.0))
+
+    verdict = await face.look(hass, entry)
+
+    assert verdict.conditions["person"] == "maman"
+    assert verdict.conditions["maybe_person"] is None
+    assert verdict.conditions["certain"] is True
+
+
+async def test_the_age_is_counted_from_the_take_and_not_from_the_answer(
+    hass, entry, source, worker, decoder, fetched, debug_camera, monkeypatch
+):
+    """The engine takes the better part of a minute.
+
+    An age counted from the moment the answer came back would call a
+    minute-old box current, which is the fault the overlay was built to
+    avoid in the first place.
+    """
+    import itertools
+
+    from custom_components.imou_vd1_local.face import asking
+
+    ticks = itertools.count(1)
+    monkeypatch.setattr(
+        asking, "time", SimpleNamespace(monotonic=lambda: float(next(ticks)))
+    )
+
+    await face.look(hass, entry)
+
+    [(_faces, _verdict, _name, _width, captured)] = debug_camera.sightings
+    # The first reading of the clock in the run: taken when the frames
+    # were, before anything was asked of the engine.
+    assert captured == pytest.approx(1.0)

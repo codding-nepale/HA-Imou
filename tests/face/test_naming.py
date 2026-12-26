@@ -171,8 +171,20 @@ def test_a_resemblance_worth_asking_about_is_not_known():
 
 
 def test_no_face_at_all_is_nobody_whatever_else_was_said():
-    assert naming.outcome(known(), "live", faces=0) == naming.NOBODY
-    assert naming.outcome(None, "spoof", faces=0) == naming.NOBODY
+    assert naming.outcome(known(), "live", judged=False) == naming.NOBODY
+    assert naming.outcome(None, "spoof", judged=False) == naming.NOBODY
+
+
+def test_people_but_never_one_alone_is_not_nobody():
+    """An empty doorstep and two people on it are different news.
+
+    Reporting a crowd as "nobody" would hide a second person standing
+    behind the first, which is one of the ways a face is made to answer
+    for another.
+    """
+    assert naming.outcome(None, "live", judged=False, crowded=3) == naming.SEVERAL
+    assert naming.outcome(known(), "live", judged=False, crowded=1) == naming.SEVERAL
+    assert naming.outcome(None, "live", judged=False, crowded=0) == naming.NOBODY
 
 
 def test_a_liveness_nobody_recognises_is_undecided_not_safe():

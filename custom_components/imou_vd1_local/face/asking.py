@@ -207,10 +207,16 @@ async def _judge(
 
         if faces.worker is None:
             faces.worker = client.Worker(hass)
+        # When the frames were taken, not when the answer came back. The
+        # engine takes the better part of a minute, and an age counted
+        # from the answer would call a minute-old box current.
+        captured = time.monotonic()
         sighting = await faces.worker.ask(
             pictures, times, light, bars, await _measured_at(hass, runtime, entry)
         )
-        return await _name_and_show(hass, entry, runtime, sighting, pictures)
+        return await _name_and_show(
+            hass, entry, runtime, sighting, pictures, captured
+        )
     # Cancellation is not an Exception and goes through.
     except Exception as error:
         _LOGGER.debug("VD1: a face run failed", exc_info=True)
@@ -220,7 +226,12 @@ async def _judge(
 
 
 async def _name_and_show(
-    hass: HomeAssistant, entry: ConfigEntry, runtime: Any, sighting: Any, pictures: Any
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    runtime: Any,
+    sighting: Any,
+    pictures: Any,
+    captured: float,
 ) -> Verdict:
     """Who it was, and the drawing of it on the camera meant for debugging.
 
@@ -245,7 +256,7 @@ async def _name_and_show(
     named, best = None, 0.0
     if sighting.vector is not None:
         try:
-            store = await people_.async_people_store(hass)
+            store = await people_.async_store(hass)
             certain, doubt = await _bars_for_people(hass, runtime, entry)
             named, best = naming.closest(
                 _np().asarray(sighting.vector, dtype="float32"),
@@ -259,17 +270,31 @@ async def _name_and_show(
         except Exception:  # noqa: BLE001
             _LOGGER.debug("VD1: nobody could be compared against", exc_info=True)
 
-    outcome = naming.outcome(named, verdict.name, faces=len(sighting.boxes))
+    sure = named is not None and named.certain
+    outcome = naming.outcome(
+        named,
+        verdict.name,
+        judged=bool(sighting.boxes),
+        crowded=int(verdict.conditions.get("crowded") or 0),
+    )
     verdict = dataclasses.replace(
         verdict,
         conditions={
             **verdict.conditions,
             "outcome": outcome,
-            "person": None if named is None else named.person_id,
+            # Only a match this was sure of is published as who it was. A
+            # resemblance worth asking about travels under a name that
+            # says so, because an automation reading "person" will act on
+            # it and "probably maman" is not a fact to act on.
+            "person": named.person_id if sure else None,
+            "maybe_person": None if sure or named is None else named.person_id,
+            "certain": sure,
             "resembles": round(float(best), 4),
         },
     )
-    await _show(hass, entry, runtime, sighting, verdict, named, pictures)
+    await _show(
+        hass, entry, runtime, sighting, verdict, named, pictures, captured
+    )
     return verdict
 
 
@@ -281,6 +306,7 @@ async def _show(
     verdict: Any,
     named: Any,
     pictures: Any,
+    captured: float,
 ) -> None:
     """Put what was seen on the camera meant for debugging, if there is one.
 
@@ -310,7 +336,7 @@ async def _show(
     # The width the boxes are in. The camera works the scale out from it
     # against the still it is about to draw on -- said, never guessed.
     camera.show_sighting(
-        faces, verdict, name, int(pictures[-1].shape[1]), time.monotonic()
+        faces, verdict, name, int(pictures[-1].shape[1]), captured
     )
 
 

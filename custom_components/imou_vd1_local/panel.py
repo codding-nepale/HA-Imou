@@ -69,7 +69,10 @@ SWEEP_EVERY = timedelta(hours=1)
 _CLIP_NAME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}/[0-9]{2}-[0-9]{2}-[0-9]{2}\.mp4")
 
 # Where the people store and the models are kept for the instance.
-PEOPLE_DATA = f"{DOMAIN}_people_store"
+# Kept here as it was, because tests and this module both name it;
+# the store itself now lives in `people`, which is the one place
+# that loads it.
+from .people import PEOPLE_DATA  # noqa: E402
 FACE_MODELS_DATA = f"{DOMAIN}_face_models"
 # The two models the gate needs. Liveness is not among them: a file is a
 # photograph by definition, and asking a single-frame model whether a
@@ -513,15 +516,9 @@ async def _people(hass: HomeAssistant):
     People are global to the instance and not to a peephole: a household has
     people, and the signal says which camera saw them.
     """
-    from .people import PeopleStore
+    from .people import async_store
 
-    data = hass.data.setdefault(PEOPLE_DATA, {"lock": asyncio.Lock(), "store": None})
-    async with data["lock"]:
-        if data["store"] is None:
-            store = PeopleStore(hass)
-            await store.async_load()
-            data["store"] = store
-        return data["store"]
+    return await async_store(hass)
 
 
 async def _face_models(hass: HomeAssistant):

@@ -110,7 +110,7 @@ def main(argv: list[str]) -> int:
 
     from vision.alive import Liveness
     from vision.detect import Detector
-    from vision.embed import Embedder
+    from vision.embed import Embedder, similarity
     from vision.take import Take
     from vision.verdict import Thresholds, judge
     from vision.wrapper import size
@@ -144,6 +144,7 @@ def main(argv: list[str]) -> int:
         judge=judge,
         Detector=Detector,
         open_namer=open_namer,
+        similarity=similarity,
     )
     return asyncio.run(
         _serve(protocol, socket_path, confinement, engine, open_models)
@@ -362,6 +363,13 @@ def _measured(engine, models, header: dict):
 #: afternoon, from filling a reply header.
 MOST_FACES = 6
 
+#: How alike two vectors of one face, taken seconds apart in one run, have
+#: to be before they are called one person. Two pictures of the same
+#: face a second apart are far closer than two of different people, so
+#: this is set where a swap cannot pass rather than where a turn of the
+#: head fails.
+SAME_FACE = 0.80
+
 
 def _seen(engine, models, take, judged) -> dict:
     """What the engine saw, for the debug camera to draw and for naming.
@@ -382,10 +390,7 @@ def _seen(engine, models, take, judged) -> dict:
     vector = None
     if judged:
         try:
-            namer = engine.open_namer()
-            vector = [
-                float(one) for one in namer.vector(stretch.frames[-1], face)
-            ]
+            vector = _one_identity(engine, stretch)
         except Exception as error:  # noqa: BLE001
             # Not having a name is an answer; refusing the whole run over
             # it would throw away the liveness nobody else can give.
@@ -395,6 +400,39 @@ def _seen(engine, models, take, judged) -> dict:
         "landmarks": marks[:MOST_FACES],
         "vector": vector,
     }
+
+
+def _one_identity(engine, stretch):
+    """One identity for the whole run, or none at all.
+
+    **Identity has to be measured over the same frames liveness was.**
+    Taking the vector off the last frame alone opened a door this layer
+    exists to close: be a living person for the run, hold a photograph of
+    whoever lives here up for the final frame, and the answer comes back
+    "it is them, and they were really there". The two halves of that
+    sentence would have been about two different faces.
+
+    So three frames across the settled stretch -- its first, its middle
+    and its last -- and they must agree with each other. If they do not,
+    the face changed during the run, and the honest answer about who it
+    was is none.
+
+    Nothing is said either when any frame of the stretch held more than
+    one face. "Whose pulse" is the question the run already refuses on;
+    "whose name" is the same question, and a second person in shot is
+    exactly how one face is made to answer for another.
+    """
+    if stretch.crowded:
+        return None
+    count = len(stretch.frames)
+    picked = sorted({0, count // 2, count - 1})
+    namer = engine.open_namer()
+    vectors = [namer.vector(stretch.frames[at], stretch.faces[at]) for at in picked]
+    for at in range(1, len(vectors)):
+        if engine.similarity(vectors[0], vectors[at]) < SAME_FACE:
+            return None
+    # The last of them: the one closest to now, among three that agree.
+    return [float(one) for one in vectors[-1]]
 
 
 def answer(engine, models, header: dict, frames: list):

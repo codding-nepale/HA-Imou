@@ -115,6 +115,10 @@ STRANGER_SPOOF = "stranger_spoof"
 STRANGER_UNSURE = "stranger_undetermined"
 #: No face was there to ask about.
 NOBODY = "nobody"
+#: Faces were there, but never one alone to be judged. Not "nobody": the
+#: difference between an empty doorstep and two people on it is the whole
+#: of what somebody reading this needs to know.
+SEVERAL = "several"
 
 _BY_LIFE = {
     "live": (KNOWN_LIVE, STRANGER_LIVE),
@@ -123,20 +127,28 @@ _BY_LIFE = {
 }
 
 
-def outcome(named: Named | None, liveness: str, faces: int = 1) -> str:
+def outcome(
+    named: Named | None, liveness: str, judged: bool = True, crowded: int = 0
+) -> str:
     """One answer out of who they are and whether they were there.
 
-    ``liveness`` is the verdict's own ``name``. ``faces`` is how many were
-    found: none at all is ``NOBODY``, whatever anything else says, because
-    a verdict about nobody is a verdict about nothing.
+    ``liveness`` is the verdict's own ``name``. ``judged`` is whether any
+    frame held one face to be judged, and ``crowded`` how many held more
+    than one.
+
+    **An empty doorstep and two people on it are not the same answer.** A
+    run that found nobody is ``NOBODY``; a run that found people but never
+    one alone is ``SEVERAL``, because reporting that as "nobody" would
+    hide a second person standing behind the first -- which is one of the
+    ways a face is made to answer for another.
 
     A face between the two bars -- a resemblance worth asking about, not a
     certainty -- counts as **not known** here. This answer is read by
     things that act; "probably maman" is a sentence for a person to weigh,
     not a state for a door to be opened on.
     """
-    if faces < 1:
-        return NOBODY
+    if not judged:
+        return SEVERAL if crowded else NOBODY
     known = named is not None and named.certain
     pair = _BY_LIFE.get(liveness)
     if pair is None:

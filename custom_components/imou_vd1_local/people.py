@@ -74,6 +74,31 @@ _ID = re.compile("[0-9a-f]{32}")
 _FORBIDDEN = {"Cc", "Cf", "Cs", "Co", "Cn"}
 
 
+#: Where the one store of this instance is kept. People belong to a
+#: household rather than to a peephole: a house has people, and whichever
+#: camera saw them says so separately.
+PEOPLE_DATA = f"{DOMAIN}_people_store"
+
+
+async def async_store(hass: HomeAssistant) -> "PeopleStore":
+    """The instance's people store, loaded once.
+
+    One place, shared by the page that enrols somebody and the run that
+    compares a face against them -- two copies would be two answers to
+    "who lives here", and the one asked would be whichever got there
+    first.
+    """
+    import asyncio
+
+    data = hass.data.setdefault(PEOPLE_DATA, {"lock": asyncio.Lock(), "store": None})
+    async with data["lock"]:
+        if data["store"] is None:
+            store = PeopleStore(hass)
+            await store.async_load()
+            data["store"] = store
+        return data["store"]
+
+
 def is_id(value: Any) -> bool:
     """Whether ``value`` is one of the ids this module generates."""
     return isinstance(value, str) and _ID.fullmatch(value) is not None
