@@ -746,3 +746,11 @@ FACE_MODELS = ("yunet", "liveness_v2", "liveness_v1se")
 # Past 19.5 a second ``FACE_MAX_FRAMES`` ends the take first. At 30 that is 5 s,
 # and a trim of much over 1.7 s then loses the pulse too.
 FACE_LOOK_SECONDS = 7.7
+
+# -- The debug overlay: what the engine saw, on the camera picture ------------
+
+# The entry's option that puts the boxes on the still, off unless set.
+CONF_FACE_DEBUG = "face_debug"
+# How long after a run its boxes stay. The person moves on and the boxes do
+# not, so an old one over a later picture would say what was never seen.
+FACE_OVERLAY_SECONDS = 15.0

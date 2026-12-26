@@ -7,6 +7,8 @@ import io
 import logging
 import subprocess
 import time
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 from homeassistant.components.camera import (
     Camera,
@@ -28,7 +30,9 @@ from .const import (
     ATTR_PHASE,
     ATTR_PREPARES,
     ATTR_WARMING,
+    CONF_FACE_DEBUG,
     DOMAIN,
+    FACE_OVERLAY_SECONDS,
     PREPARE_GRACE,
     PREWARM_ASSISTANT_TIMEOUT,
     PREWARM_VIEW_TIMEOUT,
@@ -42,6 +46,10 @@ from .const import (
 from .entity import VD1Entity
 from .levels import track
 from .recorder import RECORD_SCHEMA, async_recorder_for
+
+if TYPE_CHECKING:
+    from .vision.detect import Face
+    from .vision.verdict import Verdict
 
 _LOGGER = logging.getLogger(__name__)
 SNAPSHOT_INTERVAL = timedelta(seconds=15)
@@ -123,6 +131,8 @@ class VD1Camera(VD1Entity, Camera):
         # Whether the last tick saw it coming up, so the moment it stops
         # gets published too.
         self._was_waking = False
+        # What the engine last saw, for the debug overlay, and when.
+        self._sighting: tuple | None = None
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -322,6 +332,22 @@ class VD1Camera(VD1Entity, Camera):
             _LOGGER.debug("VD1: handing over a stream that is still warming up")
         return self._runtime.stream_url
 
+    @callback
+    def show_sighting(
+        self,
+        faces: Sequence[Face],
+        verdict: Verdict,
+        name: str | None,
+        scale: float,
+    ) -> None:
+        """Puts what the engine saw on the stills of the next few seconds.
+
+        Only where the entry's ``face_debug`` option is on. ``scale`` is how
+        many pixels of the still one pixel of the engine's frames is. Held in
+        memory and nowhere else, and never drawn into the saved frame.
+        """
+        self._sighting = (tuple(faces), verdict, name, scale, time.monotonic())
+
     async def async_camera_image(
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
@@ -344,7 +370,52 @@ class VD1Camera(VD1Entity, Camera):
             if now - self._last_grab >= GRAB_INTERVAL:
                 self._last_grab = now
                 await self._async_grab()
-        return self._last_image
+        return await self._async_with_sighting(self._last_image)
+
+    async def _async_with_sighting(self, image: bytes | None) -> bytes | None:
+        """``image``, with the debug overlay where it is wanted."""
+        if self._sighting is None:
+            return image
+        *sighting, seen = self._sighting
+        if time.monotonic() - seen > FACE_OVERLAY_SECONDS:
+            self._sighting = None
+            return image
+        options = self.coordinator.config_entry.options
+        if not image or not options.get(CONF_FACE_DEBUG, False):
+            return image
+        return await self.hass.async_add_executor_job(
+            self._draw_sighting, image, *sighting
+        )
+
+    @staticmethod
+    def _draw_sighting(
+        jpeg: bytes,
+        faces: tuple[Face, ...],
+        verdict: Verdict,
+        name: str | None,
+        scale: float,
+    ) -> bytes:
+        """A new JPEG with the overlay, or ``jpeg`` itself if it cannot be."""
+        try:
+            # Imported here: they bring numpy, and only this needs it.
+            import numpy as np
+            from PIL import Image
+
+            from .face import overlay
+
+            picture = np.asarray(Image.open(io.BytesIO(jpeg)).convert("RGB"))
+            drawn = overlay.draw(
+                picture[:, :, ::-1], faces, verdict, name, scale
+            )
+            out = io.BytesIO()
+            Image.fromarray(drawn[:, :, ::-1].copy()).save(
+                out, format="JPEG", quality=90
+            )
+            return out.getvalue()
+        except Exception as exc:  # noqa: BLE001 - a debug picture, never the view
+            # The kind only: what was being drawn carries a name.
+            _LOGGER.debug("VD1: no face overlay, %s", type(exc).__name__)
+            return jpeg
 
     @staticmethod
     def _grab_frame(url: str) -> bytes | None:
