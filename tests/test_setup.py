@@ -7,16 +7,19 @@ Nothing that is measured here is faked: `async_setup_entry` and
 from __future__ import annotations
 
 import asyncio
+import pathlib
 import sys
 import types
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+import yaml
 from homeassistant.components import persistent_notification as pn
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EVENT_STATE_CHANGED
-from homeassistant.helpers import entity_registry as er
+from homeassistant.exceptions import ServiceNotSupported
+from homeassistant.helpers import entity_registry as er, selector
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_fire_time_changed,
@@ -27,6 +30,10 @@ from custom_components.imou_vd1_local.const import (
     CLOUD_HOSTS,
     DOMAIN,
     RENAMED_CLOUD_HOSTS,
+    SERVICE_CAPABILITIES,
+    SERVICE_PREPARE,
+    SERVICE_RECORD,
+    SERVICE_STOP_RECORD,
     cloud_region,
 )
 from custom_components.imou_vd1_local.local_stream import VD1Stream
@@ -248,6 +255,62 @@ async def test_the_page_never_takes_the_debug_camera_for_its_picture(
                 entity.entity_id, disabled_by=er.RegistryEntryDisabler.USER
             )
     assert panel._camera_of(hass, installed.entry_id) is None
+
+
+async def test_the_debug_camera_refuses_the_actions_meant_for_use(
+    hass, installed
+):
+    # It is a camera, so the camera actions offer it; it can do none of
+    # them. Named outright it must refuse in words, and a call aimed at
+    # every camera must pass it by rather than die on it halfway.
+    await save_settings(hass, installed, face_debug=True)
+    debug = debug_camera(hass)
+    assert debug is not None
+
+    for service in (SERVICE_PREPARE, SERVICE_RECORD, SERVICE_STOP_RECORD):
+        with pytest.raises(ServiceNotSupported):
+            await hass.services.async_call(
+                DOMAIN, service, {"entity_id": debug}, blocking=True
+            )
+    with pytest.raises(ServiceNotSupported):
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_CAPABILITIES,
+            {"entity_id": debug},
+            blocking=True,
+            return_response=True,
+        )
+
+    # And the ones for use still answer when the call is aimed at them all.
+    recorder = AsyncMock()
+    with patch(
+        "custom_components.imou_vd1_local.camera.async_recorder_for",
+        AsyncMock(return_value=recorder),
+    ):
+        await hass.services.async_call(
+            DOMAIN, SERVICE_STOP_RECORD, {"entity_id": "all"}, blocking=True
+        )
+    assert recorder.async_stop.await_count  # the cameras for use were reached
+
+
+def test_the_editor_is_told_the_same_rule_as_the_platform(no_jpeg):
+    # `services.yaml` is the editor's copy of what camera.py enforces: no
+    # action is offered to a camera that cannot do it. Home Assistant
+    # refuses a description whose feature name it cannot resolve, so this
+    # pins the spelling as well as the rule.
+    from homeassistant.components.camera import CameraEntityFeature
+
+    from custom_components.imou_vd1_local import camera
+
+    described = yaml.safe_load(
+        (pathlib.Path(camera.__file__).parent / "services.yaml").read_text()
+    )
+    assert described
+    for name, description in described.items():
+        target = selector.TargetSelector(description["target"]).config
+        assert target["entity"][0]["supported_features"] == [
+            CameraEntityFeature.STREAM.value
+        ], name
 
 
 async def test_setup_says_hello_once_and_never_again(hass, installed):

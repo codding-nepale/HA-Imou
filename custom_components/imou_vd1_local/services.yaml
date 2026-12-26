@@ -6,6 +6,11 @@ prepare:
     entity:
       integration: imou_vd1_local
       domain: camera
+      # The debug camera is a camera of this integration too, and can do
+      # none of this. It has no STREAM, so this keeps the editor from
+      # offering it an action it would only refuse.
+      supported_features:
+        - camera.CameraEntityFeature.STREAM
 
 # Record a clip to the media folder of this Home Assistant. The recording
 # is a viewer like any other: it wakes the peephole, holds it awake for the
@@ -15,6 +20,11 @@ record:
     entity:
       integration: imou_vd1_local
       domain: camera
+      # The debug camera is a camera of this integration too, and can do
+      # none of this. It has no STREAM, so this keeps the editor from
+      # offering it an action it would only refuse.
+      supported_features:
+        - camera.CameraEntityFeature.STREAM
   fields:
     duration:
       # No default here: leaving this out does not record for thirty seconds,
@@ -38,6 +48,11 @@ stop_record:
     entity:
       integration: imou_vd1_local
       domain: camera
+      # The debug camera is a camera of this integration too, and can do
+      # none of this. It has no STREAM, so this keeps the editor from
+      # offering it an action it would only refuse.
+      supported_features:
+        - camera.CameraEntityFeature.STREAM
 
 # Nothing is done to the peephole here: it asks the cloud what this model
 # says it can do, and hands the answer back. It exists because a setting
@@ -51,3 +66,8 @@ capabilities:
     entity:
       integration: imou_vd1_local
       domain: camera
+      # The debug camera is a camera of this integration too, and can do
+      # none of this. It has no STREAM, so this keeps the editor from
+      # offering it an action it would only refuse.
+      supported_features:
+        - camera.CameraEntityFeature.STREAM

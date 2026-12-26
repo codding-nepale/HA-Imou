@@ -100,18 +100,31 @@ async def async_setup_entry(
         ):
             registry.async_remove(old)
 
+    # All four are registered on the whole camera platform, and the debug
+    # camera sits on that platform without being able to do any of them.
+    # `required_features` is what tells them apart: the cameras for use
+    # carry STREAM, the debug one carries nothing. Named outright it is
+    # refused in words; aimed at every camera at once it is passed by and
+    # the rest of the call still goes through. Without this, Home Assistant
+    # reaches for a method that is not there and the automation stops on an
+    # AttributeError.
+    for_use = [CameraEntityFeature.STREAM]
+
     # Preparing belongs to the camera, not to a button beside it: it is the
     # same peephole, the same pipeline, and a dashboard card for a camera is
     # bound to the camera. So it is an action on this entity.
     entity_platform.async_get_current_platform().async_register_entity_service(
-        SERVICE_PREPARE, None, "async_prepare"
+        SERVICE_PREPARE, None, "async_prepare", required_features=for_use
     )
     # Recording is an action on the camera as well, for the same reason.
     entity_platform.async_get_current_platform().async_register_entity_service(
-        SERVICE_RECORD, RECORD_SCHEMA, "async_record"
+        SERVICE_RECORD, RECORD_SCHEMA, "async_record", required_features=for_use
     )
     entity_platform.async_get_current_platform().async_register_entity_service(
-        SERVICE_STOP_RECORD, None, "async_stop_record"
+        SERVICE_STOP_RECORD,
+        None,
+        "async_stop_record",
+        required_features=for_use,
     )
     # Not an action on the peephole at all: it asks the cloud what this
     # model says it can do, and hands the answer back. It exists because a
@@ -120,6 +133,7 @@ async def async_setup_entry(
         SERVICE_CAPABILITIES,
         None,
         "async_capabilities",
+        required_features=for_use,
         supports_response=SupportsResponse.ONLY,
     )
 
