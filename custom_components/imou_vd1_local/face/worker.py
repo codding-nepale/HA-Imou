@@ -425,7 +425,15 @@ def _one_identity(engine, stretch):
     if stretch.crowded:
         return None
     count = len(stretch.frames)
-    picked = sorted({0, count // 2, count - 1})
+    # The frames liveness was scored on, and both ends of the run besides.
+    # Identity has to be checked on the very frames the other half of the
+    # sentence was measured over -- a sample that misses them leaves a gap
+    # between "they were alive" and "it was them" for a face to be swapped
+    # into.
+    picked = sorted(
+        {0, count - 1}
+        | {at * count // SINGLE_FRAMES for at in range(SINGLE_FRAMES)}
+    )
     namer = engine.open_namer()
     vectors = [namer.vector(stretch.frames[at], stretch.faces[at]) for at in picked]
     for at in range(1, len(vectors)):

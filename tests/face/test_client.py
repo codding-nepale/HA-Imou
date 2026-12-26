@@ -1184,5 +1184,10 @@ def test_the_identity_is_measured_across_the_run_and_not_on_one_frame():
         stretch,
     )
 
-    # Its first, its middle and its last: the span liveness was judged on.
-    assert asked == [0, 4, 8]
+    # Both ends of the run, and every frame liveness was scored on. A
+    # sample that missed those would leave a gap between "they were
+    # alive" and "it was them" for a face to be swapped into.
+    module = _load_worker()
+    assert asked == sorted(
+        {0, 8} | {at * 9 // module.SINGLE_FRAMES for at in range(module.SINGLE_FRAMES)}
+    )

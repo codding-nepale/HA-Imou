@@ -692,11 +692,55 @@ async def test_a_sure_match_is_published_as_who_it_was(
     monkeypatch.setattr(naming, "closest", sure)
     worker.answer_with = dataclasses.replace(SEEN, vector=(1.0, 0.0))
 
+    # The engine must have called them living, too: `ANSWER` is
+    # undetermined, so a sure match alone is not enough.
+    worker.answer_with = dataclasses.replace(
+        SEEN,
+        verdict=dataclasses.replace(ANSWER, name="live"),
+        vector=(1.0, 0.0),
+    )
+
     verdict = await face.look(hass, entry)
 
+    assert verdict.conditions["outcome"] == "known_live"
     assert verdict.conditions["person"] == "maman"
     assert verdict.conditions["maybe_person"] is None
     assert verdict.conditions["certain"] is True
+
+
+async def test_a_photograph_of_somebody_known_is_never_published_as_them(
+    hass, entry, source, worker, decoder, fetched, monkeypatch
+):
+    """The attack, at the one field an automation reads.
+
+    A picture of the person who lives here matches as surely as they do --
+    that is what a picture is. Publishing "person: maman, certain: true"
+    about it would hand the door to whoever is holding it.
+    """
+    from custom_components.imou_vd1_local.face import naming
+
+    monkeypatch.setattr(
+        naming,
+        "closest",
+        lambda vector, enrolled, certain, doubt: (
+            naming.Named("maman", 0.99, certain=True),
+            0.99,
+        ),
+    )
+    worker.answer_with = dataclasses.replace(
+        SEEN,
+        verdict=dataclasses.replace(ANSWER, name="spoof"),
+        vector=(1.0, 0.0),
+    )
+
+    verdict = await face.look(hass, entry)
+
+    assert verdict.conditions["outcome"] == "known_spoof"
+    assert verdict.conditions["person"] is None
+    assert verdict.conditions["certain"] is False
+    # Still said, because somebody reading it should know who it looked
+    # like -- under a name that says it is not a fact to act on.
+    assert verdict.conditions["maybe_person"] == "maman"
 
 
 async def test_the_age_is_counted_from_the_take_and_not_from_the_answer(
@@ -723,3 +767,51 @@ async def test_the_age_is_counted_from_the_take_and_not_from_the_answer(
     # The first reading of the clock in the run: taken when the frames
     # were, before anything was asked of the engine.
     assert captured == pytest.approx(1.0)
+
+
+async def test_the_name_drawn_follows_the_same_rule_as_the_one_published(
+    hass, entry, source, worker, decoder, fetched, debug_camera, monkeypatch
+):
+    # A name written over a face reads as a fact to everyone who glances
+    # at it, and a glance is all a picture ever gets.
+    from custom_components.imou_vd1_local.face import naming
+
+    monkeypatch.setattr(
+        naming,
+        "closest",
+        lambda vector, enrolled, certain, doubt: (
+            naming.Named("maman", 0.99, certain=True),
+            0.99,
+        ),
+    )
+    worker.answer_with = dataclasses.replace(
+        SEEN,
+        verdict=dataclasses.replace(ANSWER, name="spoof"),
+        vector=(1.0, 0.0),
+    )
+
+    await face.look(hass, entry)
+
+    [(_faces, _verdict, name, _width, _captured)] = debug_camera.sightings
+    assert name is None
+
+
+async def test_a_drawing_that_fails_never_takes_the_place_of_the_verdict(
+    hass, entry, source, worker, decoder, fetched, debug_camera
+):
+    """A picture for debugging is the least important thing here.
+
+    Whatever goes wrong drawing one -- a camera removed between the run
+    starting and ending, a model that will not open -- the answer still
+    stands.
+    """
+
+    def throw(*args, **options):
+        raise RuntimeError("no canvas")
+
+    debug_camera.show_sighting = throw
+
+    verdict = await face.look(hass, entry)
+
+    assert "refused" not in verdict.conditions
+    assert verdict.conditions["outcome"] == "stranger_undetermined"

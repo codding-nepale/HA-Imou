@@ -270,13 +270,19 @@ async def _name_and_show(
         except Exception:  # noqa: BLE001
             _LOGGER.debug("VD1: nobody could be compared against", exc_info=True)
 
-    sure = named is not None and named.certain
     outcome = naming.outcome(
         named,
         verdict.name,
         judged=bool(sighting.boxes),
         crowded=int(verdict.conditions.get("crowded") or 0),
     )
+    # **Who it was is only actionable if they were really there.** A
+    # photograph of the person who lives here, held up to the peephole,
+    # matches as surely as they do -- that is what a photograph is. Saying
+    # "person: maman, certain: true" about it would hand the one field an
+    # automation acts on to whoever is holding the picture, and the
+    # liveness layer would have done its work for nothing.
+    sure = outcome == naming.KNOWN_LIVE
     verdict = dataclasses.replace(
         verdict,
         conditions={
@@ -287,14 +293,22 @@ async def _name_and_show(
             # says so, because an automation reading "person" will act on
             # it and "probably maman" is not a fact to act on.
             "person": named.person_id if sure else None,
+            # Who the face resembled, when that is not a fact to act on:
+            # a doubtful match, or a sure one the engine would not call
+            # living. The name is still worth showing a person.
             "maybe_person": None if sure or named is None else named.person_id,
             "certain": sure,
             "resembles": round(float(best), 4),
         },
     )
-    await _show(
-        hass, entry, runtime, sighting, verdict, named, pictures, captured
-    )
+    try:
+        await _show(
+            hass, entry, runtime, sighting, verdict, named, pictures, captured
+        )
+    # A picture for debugging must never be able to take the place of the
+    # answer. Whatever goes wrong drawing one, the verdict still stands.
+    except Exception:  # noqa: BLE001
+        _LOGGER.debug("VD1: nothing could be drawn for debugging", exc_info=True)
     return verdict
 
 
@@ -349,7 +363,7 @@ def _debug_camera(hass: HomeAssistant, runtime: Any) -> Any:
 
 async def _person_called(hass: HomeAssistant, person_id: str) -> str | None:
     people_ = await _import(hass, "..people")
-    store = await people_.async_people_store(hass)
+    store = await people_.async_store(hass)
     person = store.person(person_id)
     return None if person is None else person.get("name")
 
