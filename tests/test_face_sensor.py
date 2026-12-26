@@ -188,3 +188,20 @@ async def test_nothing_enormous_is_kept_for_as_long_as_the_history(hass):
     assert "why" not in said and "words" not in said and "signals" not in said
     # And what was ordinary came through.
     assert said["outcome"] == "stranger_live"
+
+
+def test_who_was_at_the_door_is_not_written_to_the_database():
+    """The state is history worth keeping. Who it was is not.
+
+    A row per sighting saying which person is a record of a household's
+    comings and goings, kept for as long as the owner keeps their
+    history and readable by every account on this instance. It stays on
+    the entity, where the page and an automation read it now, and goes
+    no further.
+    """
+    assert {"person", "maybe_person", "certain", "resembles"} <= (
+        VD1FaceSensor._unrecorded_attributes
+    )
+    # And the verdict itself is recorded: how often this door reads a
+    # spoof is exactly the history worth having.
+    assert "why" not in VD1FaceSensor._unrecorded_attributes

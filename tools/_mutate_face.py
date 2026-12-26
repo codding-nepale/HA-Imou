@@ -715,6 +715,9 @@ MUTATIONS += [
      "                ):",
      "                if value is not None:",
      "tests/test_face_sensor.py", "new"),
+    ("sighting: who it was is not written to the database", SENSOR,
+     '        {"person", "maybe_person", "certain", "resembles", "outcome", "face_px"}',
+     "        set()", "tests/test_face_sensor.py", "audit"),
     ("sighting: nothing enormous is kept for ever", SENSOR,
      "                kept = _bounded(value)\n"
      "                if kept is not None:\n"

@@ -240,6 +240,20 @@ class VD1FaceSensor(VD1Entity, SensorEntity):
     Those are two different questions, and this keeps them two.
     """
 
+    #: **Who was at the door is not written to the database.** The state
+    #: -- live, spoof, undetermined -- is history worth keeping, and so
+    #: is how often this door reads a spoof. A row per sighting saying
+    #: *which person* is a record of a household's comings and goings,
+    #: kept for as long as the owner keeps their history and readable by
+    #: every account on this instance. It stays on the entity, where the
+    #: page and an automation can read it now, and goes no further.
+    #:
+    #: The identifiers are opaque either way: the bus carries the id a
+    #: person was given here, never their name.
+    _unrecorded_attributes = frozenset(
+        {"person", "maybe_person", "certain", "resembles", "outcome", "face_px"}
+    )
+
     _attr_translation_key = "face_last"
     _attr_icon = "mdi:face-recognition"
     _attr_entity_category = EntityCategory.DIAGNOSTIC
