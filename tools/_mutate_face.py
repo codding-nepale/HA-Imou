@@ -316,6 +316,8 @@ T_TRIGGER = "tests/test_trigger.py"
 T_DISTANCE = "tests/face/test_distance.py"
 NAMING = "custom_components/imou_vd1_local/face/naming.py"
 T_NAMING = "tests/face/test_naming.py"
+REPLAY = "custom_components/imou_vd1_local/face/replay.py"
+T_REPLAY = "tests/face/test_replay.py"
 PANEL_PY = "custom_components/imou_vd1_local/panel.py"
 FACE_INIT = "custom_components/imou_vd1_local/face/__init__.py"
 T_WIZARD = "tests/face/test_wizard.py"
@@ -524,6 +526,21 @@ MUTATIONS += [
      "    store = await people_.async_store(hass)\n    person = store.person(person_id)",
      "    store = await people_.async_people_store(hass)\n"
      "    person = store.person(person_id)", T_FACE, "audit"),
+    ("audit4: the drawn name uses the same gate", ASKING,
+     "    if sure and named is not None:", "    if named is not None and named.certain:",
+     T_FACE, "audit"),
+    ("replay: the size is asked for, not inferred", REPLAY,
+     "    found = _SIZE.search(complaint)\n    if found is None:",
+     "    found = _SIZE.search(complaint)\n    if False:", T_REPLAY, "audit"),
+    ("replay: bytes that are not whole pictures", REPLAY,
+     "    if len(raw) % block or not 1 <= len(raw) // block <= most:",
+     "    if False:", T_REPLAY, "audit"),
+    ("replay: a decode that will not end is killed", REPLAY,
+     "        process.kill()\n        await process.wait()", "        pass",
+     T_REPLAY, "audit"),
+    ("replay: the frames are spread over the clip", REPLAY,
+     "    rate = max(most / max(seconds, 1.0), 0.01)", "    rate = 25.0",
+     T_REPLAY, "audit"),
     ("wizard: unloading forgets a half measurement", FACE_INIT,
      "        wizard.forget(hass, entry.entry_id)", "        pass",
      T_WIZARD, "new"),

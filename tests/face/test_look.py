@@ -769,6 +769,19 @@ async def test_the_age_is_counted_from_the_take_and_not_from_the_answer(
     assert captured == pytest.approx(1.0)
 
 
+async def _enrolled(hass, name: str = "Maman") -> str:
+    """Somebody really in the store, so a name can really be found.
+
+    Without this the drawing test passes for the wrong reason: a person
+    nobody enrolled has no name to look up, and the assertion that no
+    name was drawn holds whether the gate is there or not.
+    """
+    from custom_components.imou_vd1_local.people import async_store
+
+    store = await async_store(hass)
+    return (await store.async_add_person(name))["id"]
+
+
 async def test_the_name_drawn_follows_the_same_rule_as_the_one_published(
     hass, entry, source, worker, decoder, fetched, debug_camera, monkeypatch
 ):
@@ -776,11 +789,12 @@ async def test_the_name_drawn_follows_the_same_rule_as_the_one_published(
     # at it, and a glance is all a picture ever gets.
     from custom_components.imou_vd1_local.face import naming
 
+    person_id = await _enrolled(hass)
     monkeypatch.setattr(
         naming,
         "closest",
         lambda vector, enrolled, certain, doubt: (
-            naming.Named("maman", 0.99, certain=True),
+            naming.Named(person_id, 0.99, certain=True),
             0.99,
         ),
     )
@@ -815,3 +829,34 @@ async def test_a_drawing_that_fails_never_takes_the_place_of_the_verdict(
 
     assert "refused" not in verdict.conditions
     assert verdict.conditions["outcome"] == "stranger_undetermined"
+
+
+async def test_a_name_really_is_drawn_when_they_really_were_there(
+    hass, entry, source, worker, decoder, fetched, debug_camera, monkeypatch
+):
+    """The other half of the rule, and the half that can fail silently.
+
+    A test that only ever asserts "no name" passes just as well when no
+    name could have been found at all.
+    """
+    from custom_components.imou_vd1_local.face import naming
+
+    person_id = await _enrolled(hass, "Maman")
+    monkeypatch.setattr(
+        naming,
+        "closest",
+        lambda vector, enrolled, certain, doubt: (
+            naming.Named(person_id, 0.99, certain=True),
+            0.99,
+        ),
+    )
+    worker.answer_with = dataclasses.replace(
+        SEEN,
+        verdict=dataclasses.replace(ANSWER, name="live"),
+        vector=(1.0, 0.0),
+    )
+
+    await face.look(hass, entry)
+
+    [(_faces, _verdict, name, _width, _captured)] = debug_camera.sightings
+    assert name == "Maman"

@@ -302,8 +302,12 @@ async def _name_and_show(
         },
     )
     try:
+        # `sure` itself, not a second reading of the same question. Two
+        # gates for one decision drift, and these two already had: the
+        # drawing would have written a name over a photograph.
         await _show(
-            hass, entry, runtime, sighting, verdict, named, pictures, captured
+            hass, entry, runtime, sighting, verdict, named, pictures,
+            captured, sure,
         )
     # A picture for debugging must never be able to take the place of the
     # answer. Whatever goes wrong drawing one, the verdict still stands.
@@ -321,6 +325,7 @@ async def _show(
     named: Any,
     pictures: Any,
     captured: float,
+    sure: bool,
 ) -> None:
     """Put what was seen on the camera meant for debugging, if there is one.
 
@@ -328,9 +333,11 @@ async def _show(
     built on stands: the cameras for use are incapable of carrying a
     drawn name, not merely configured not to.
 
-    A name is drawn only for a match the engine was sure of. "Probably
-    maman" written over a face reads as "maman" to everyone who glances
-    at it, and a glance is all a picture ever gets.
+    A name is drawn on exactly the same terms it is published on --
+    ``sure`` is handed in rather than worked out again. "Probably maman"
+    written over a face reads as "maman" to everyone who glances at it,
+    and a glance is all a picture ever gets; so does a name written over
+    a photograph of her.
     """
     camera = _debug_camera(hass, runtime)
     if camera is None or not sighting.boxes:
@@ -345,7 +352,7 @@ async def _show(
         for box, marks in zip(sighting.boxes, sighting.landmarks)
     ]
     name = None
-    if named is not None and named.certain:
+    if sure and named is not None:
         name = await _person_called(hass, named.person_id)
     # The width the boxes are in. The camera works the scale out from it
     # against the still it is about to draw on -- said, never guessed.

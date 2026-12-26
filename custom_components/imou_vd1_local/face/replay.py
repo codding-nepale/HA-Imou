@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from pathlib import Path
 from typing import Sequence
 
@@ -48,9 +49,17 @@ TIMEOUT = 120.0
 #: refusal of the clip.
 LONGEST = 3600.0
 
-#: The tallest picture this will read back. A bound on the search below,
-#: so that bytes of the wrong length cannot make it look for ever.
+#: The tallest picture this will read back, as a sanity bound on what
+#: ffmpeg says it produced.
 TALLEST = 4320
+
+#: How ffmpeg's ``showinfo`` states the size of a frame it passed on. The
+#: size is **read from this** and never worked out from how many bytes
+#: came back: that arithmetic has more than one answer -- five pictures of
+#: one height are also one picture of five times it -- and the wrong
+#: answer is not an error, it is a picture of nothing that the engine then
+#: studies in earnest.
+_SIZE = re.compile(rb"\bs:(\d+)x(\d+)\b")
 
 
 class ReplayError(Exception):
@@ -66,9 +75,9 @@ def command(path: Path, most: int, seconds: float) -> tuple[str, ...]:
     """
     rate = max(most / max(seconds, 1.0), 0.01)
     return (
-        "ffmpeg", "-hide_banner", "-nostats", "-loglevel", "error",
+        "ffmpeg", "-hide_banner", "-nostats", "-loglevel", "info",
         "-i", str(path), "-an",
-        "-vf", f"fps={rate:.6f},scale={FACE_TAP_WIDTH}:-2",
+        "-vf", f"fps={rate:.6f},scale={FACE_TAP_WIDTH}:-2,showinfo",
         "-frames:v", str(most),
         "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1",
     )
@@ -106,26 +115,40 @@ async def frames_of(
         raise ReplayError(
             f"the clip could not be read: {said[-1][:200] if said else 'no reason given'}"
         )
-    return split(raw, width, most, seconds)
+    return split(raw, _said_size(complaint), most, seconds)
+
+
+def _said_size(complaint: bytes) -> tuple[int, int]:
+    """The size ffmpeg said it passed on, or ``ReplayError``.
+
+    Asked for rather than inferred. The width is checked too, even though
+    this is the one that asked for it: a filter graph that quietly did
+    something else is exactly the case this is here to catch.
+    """
+    found = _SIZE.search(complaint)
+    if found is None:
+        raise ReplayError("the clip did not say what size its pictures are")
+    width, height = int(found.group(1)), int(found.group(2))
+    if width != FACE_TAP_WIDTH or not 1 <= height <= TALLEST:
+        raise ReplayError(f"the clip's pictures are {width}x{height}")
+    return width, height
 
 
 def split(
-    raw: bytes, width: int, most: int, seconds: float
+    raw: bytes, size: tuple[int, int], most: int, seconds: float
 ) -> tuple[list[np.ndarray], list[float]]:
-    """Raw BGR bytes into frames, with a time for each.
+    """Raw BGR bytes into frames of ``size``, with a time for each.
 
-    The height is worked out from how many bytes came back rather than
-    assumed: ``scale=W:-2`` keeps the clip's own shape, and a peephole is
-    not obliged to be sixteen by nine.
+    ``size`` is what ffmpeg said it produced, not what these bytes could
+    be read as. Bytes that do not divide into whole pictures of that size
+    are a decode cut off partway, and are refused rather than rounded
+    down to the part that fits.
     """
+    width, height = size
     if not raw:
         raise ReplayError("the clip held no pictures")
-    row = width * 3
-    for height in range(1, TALLEST + 1):
-        block = row * height
-        if len(raw) % block == 0 and 1 <= len(raw) // block <= most:
-            break
-    else:
+    block = width * height * 3
+    if len(raw) % block or not 1 <= len(raw) // block <= most:
         raise ReplayError("the clip's pictures are not a shape this can read")
     count = len(raw) // block
     frames = []
