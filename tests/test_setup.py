@@ -469,3 +469,70 @@ def test_a_region_we_cannot_place_falls_back_to_the_first(stored):
 def test_every_old_label_names_a_region_that_exists():
     """A rename that points nowhere would be worse than no table at all."""
     assert set(RENAMED_CLOUD_HOSTS.values()) <= set(CLOUD_HOSTS)
+
+
+# -- the models, fetched on setting up and never opened ----------------------
+
+
+def _watch_fetch(monkeypatch, tmp_path, fail=None):
+    """What the fetch is asked for, with no network behind it.
+
+    Put in place **before** the entry is set up, because the background
+    task starts there: a failure arranged afterwards would arrive after
+    the download it was meant to break.
+    """
+    from custom_components.imou_vd1_local.vision import fetch
+
+    seen = SimpleNamespace(asked=[])
+
+    async def fetched(hass_, name):
+        seen.asked.append(name)
+        if fail is not None:
+            raise fail
+        return tmp_path / name
+
+    monkeypatch.setattr(fetch, "async_fetch_model", fetched)
+    return seen
+
+
+@pytest.fixture
+def fetches(monkeypatch, tmp_path):
+    return _watch_fetch(monkeypatch, tmp_path)
+
+
+@pytest.fixture
+def fetches_refused(monkeypatch, tmp_path):
+    from custom_components.imou_vd1_local.vision.fetch import VisionDownloadError
+
+    return _watch_fetch(
+        monkeypatch, tmp_path, fail=VisionDownloadError("no network")
+    )
+
+
+async def test_setting_up_fetches_every_recognition_model(
+    hass, fetches, installed
+):
+    """Downloaded at install and at update, and never opened.
+
+    The digests live in `const.MODELS`, so a release recording a newer
+    model no longer matches what is on disk and the bundle is replaced --
+    which is what makes this an update path and not only an install one.
+    """
+    from custom_components.imou_vd1_local.const import FACE_MODELS
+
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert tuple(fetches.asked) == FACE_MODELS
+    assert installed.state is ConfigEntryState.LOADED
+
+
+async def test_a_model_that_cannot_be_fetched_never_refuses_the_peephole(
+    hass, fetches_refused, installed
+):
+    # Not having them refuses a photograph and a run at the door, in words
+    # of their own. Neither is a reason to refuse the camera.
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert fetches_refused.asked  # it really was tried
+    assert installed.state is ConfigEntryState.LOADED
+    assert hass.states.async_entity_ids("camera")

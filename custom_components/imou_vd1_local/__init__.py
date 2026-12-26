@@ -20,6 +20,7 @@ from .const import (
     CLOUD_HOSTS,
     cloud_region,
     CONF_APP_ID,
+    FACE_MODELS,
     CONF_APP_SECRET,
     CONF_COOLDOWN,
     CONF_MAX_WAKES_PER_HOUR,
@@ -214,10 +215,48 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_reload))
+    _fetch_the_models(hass, entry)
     # Setup worked: point the owner at the page, once in the life of this
     # instance, and say there that nothing is recorded until they choose.
     await async_announce(hass)
     return True
+
+
+def _fetch_the_models(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Fetch the recognition bundles, and do not open one.
+
+    **Downloaded, never loaded.** `async_fetch_model` writes files and
+    checks their digests; nothing here imports numpy or opens a model, so
+    an installation that never uses face recognition pays disk and one
+    download and no memory at all.
+
+    It runs at every setup, which is what makes an update fetch again: the
+    digests live in `const.MODELS`, so a release that records a newer
+    model no longer matches what is on disk and the bundle is replaced.
+    Reading and hashing tens of megabytes is why this is off the event
+    loop and off Home Assistant's task list -- a startup that waited for
+    it would be a startup that waited on a network.
+
+    A failure is logged and nothing more. The models are wanted for a
+    photograph offered on the faces page and for a run at the door; not
+    having them refuses those two in words of their own, and neither is a
+    reason to refuse the peephole.
+    """
+
+    async def fetch() -> None:
+        from .vision.fetch import async_fetch_model
+
+        for name in FACE_MODELS:
+            try:
+                await async_fetch_model(hass, name)
+            except Exception as error:  # noqa: BLE001
+                _LOGGER.debug("VD1: %s was not fetched: %s", name, error)
+                return
+        _LOGGER.debug("VD1: the recognition models are in place")
+
+    entry.async_create_background_task(
+        hass, fetch(), f"{DOMAIN}-models-{entry.entry_id}"
+    )
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

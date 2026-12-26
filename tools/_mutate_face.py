@@ -310,6 +310,8 @@ WIZARD = "custom_components/imou_vd1_local/face/wizard.py"
 ASKING = "custom_components/imou_vd1_local/face/asking.py"
 DISTANCE = "custom_components/imou_vd1_local/face/distance.py"
 TRIGGER = "custom_components/imou_vd1_local/trigger.py"
+INIT = "custom_components/imou_vd1_local/__init__.py"
+T_SETUP2 = "tests/test_setup.py"
 T_TRIGGER = "tests/test_trigger.py"
 T_DISTANCE = "tests/face/test_distance.py"
 PANEL_PY = "custom_components/imou_vd1_local/panel.py"
@@ -433,6 +435,14 @@ MUTATIONS += [
      "        if self._looking is not None:\n            self._looking.cancel()\n"
      "            self._looking = None",
      "        pass", T_TRIGGER, "new"),
+    ("models: fetched when the entry is set up", INIT,
+     "    _fetch_the_models(hass, entry)", "    pass", T_SETUP2, "new"),
+    ("models: a failure never refuses the peephole", INIT,
+     "            except Exception as error:  # noqa: BLE001",
+     "            except ZeroDivisionError as error:", T_SETUP2, "new"),
+    ("models: every one of them, not the first", INIT,
+     "        for name in FACE_MODELS:", "        for name in FACE_MODELS[:1]:",
+     T_SETUP2, "new"),
     ("wizard: unloading forgets a half measurement", FACE_INIT,
      "        wizard.forget(hass, entry.entry_id)", "        pass",
      T_WIZARD, "new"),
