@@ -299,6 +299,21 @@
     "cal_threshold": "Próg",
     "cal_size": "Rozmiar wejścia",
     "cal_size_note": "{size} px. Mniejszy kosztuje ćwierć większego i podaje rozpoznawaniu tę samą twarz, bo obraz, z którego jest wycinana, jest tym w pełnym rozmiarze.",
-    "cal_edit_warn": "Przesunięcie tego ręcznie kasuje pomiar, który za tym stał."
+    "cal_edit_warn": "Przesunięcie tego ręcznie kasuje pomiar, który za tym stał.",
+    "try_face": "Przetestuj rozpoznawanie",
+    "try_title": "Co rozpoznawanie zrobiło z tym nagraniem",
+    "try_working": "Całe rozpoznawanie przechodzi przez to nagranie. Kilka sekund.",
+    "try_close": "Zamknij",
+    "try_outcome_known_live": "{name} — znana, i żywy człowiek.",
+    "try_outcome_known_spoof": "Obraz {name}, a nie {name}. Nie żywy człowiek.",
+    "try_outcome_known_undetermined": "{name} — znana. Czy naprawdę tam była, nie dało się rozstrzygnąć.",
+    "try_outcome_stranger_live": "Żywy człowiek, którego nikt tu nie zna.",
+    "try_outcome_stranger_spoof": "Obraz kogoś, kogo nikt tu nie zna.",
+    "try_outcome_stranger_undetermined": "Nikt tu ich nie zna, i czy tam byli, nie dało się rozstrzygnąć.",
+    "try_outcome_several": "Byli ludzie, ale nigdy jedna osoba do osądzenia.",
+    "try_outcome_nobody": "Żadnej twarzy w tym nagraniu.",
+    "try_resembles": "Najbliższa zapisana twarz: {score}.",
+    "try_detail": "Zważono {frames} obrazów. {spread}.",
+    "try_failed": "Tego nagrania nie dało się przetestować: {why}"
   }
 }

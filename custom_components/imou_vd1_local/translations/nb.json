@@ -299,6 +299,21 @@
     "cal_threshold": "Terskel",
     "cal_size": "Inngangsstørrelse",
     "cal_size_note": "{size} px. Den mindre koster en fjerdedel av den større og gir gjenkjenningen det samme ansiktet, fordi bildet det klippes ut av, er det i full størrelse.",
-    "cal_edit_warn": "Å flytte dette for hånd sletter målingen som lå bak."
+    "cal_edit_warn": "Å flytte dette for hånd sletter målingen som lå bak.",
+    "try_face": "Prøv gjenkjenningen",
+    "try_title": "Hva gjenkjenningen gjorde av dette opptaket",
+    "try_working": "Hele gjenkjenningen kjører over dette opptaket. Noen sekunder.",
+    "try_close": "Lukk",
+    "try_outcome_known_live": "{name} — kjent, og et levende menneske.",
+    "try_outcome_known_spoof": "Et bilde av {name}, ikke {name}. Ikke et levende menneske.",
+    "try_outcome_known_undetermined": "{name} — kjent. Om hun virkelig var der, lot seg ikke avgjøre.",
+    "try_outcome_stranger_live": "Et levende menneske som ingen her kjenner.",
+    "try_outcome_stranger_spoof": "Et bilde av noen som ingen her kjenner.",
+    "try_outcome_stranger_undetermined": "Ingen her kjenner dem, og om de var der lot seg ikke avgjøre.",
+    "try_outcome_several": "Det var folk der, men aldri én alene å bedømme.",
+    "try_outcome_nobody": "Ingen ansikter i dette opptaket.",
+    "try_resembles": "Nærmeste innskrevne ansikt: {score}.",
+    "try_detail": "{frames} bilder veid. {spread}.",
+    "try_failed": "Dette opptaket lot seg ikke prøve: {why}"
   }
 }

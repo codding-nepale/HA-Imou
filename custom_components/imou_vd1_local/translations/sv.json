@@ -299,6 +299,21 @@
     "cal_threshold": "Tröskel",
     "cal_size": "Instorlek",
     "cal_size_note": "{size} px. Den mindre kostar en fjärdedel av den större och ger igenkänningen samma ansikte, eftersom bilden det klipps ur är den i full storlek.",
-    "cal_edit_warn": "Att flytta det här för hand raderar mätningen som låg bakom."
+    "cal_edit_warn": "Att flytta det här för hand raderar mätningen som låg bakom.",
+    "try_face": "Testa igenkänningen",
+    "try_title": "Vad igenkänningen gjorde av den här inspelningen",
+    "try_working": "Hela igenkänningen körs över den här inspelningen. Några sekunder.",
+    "try_close": "Stäng",
+    "try_outcome_known_live": "{name} — känd, och en levande människa.",
+    "try_outcome_known_spoof": "En bild av {name}, inte {name}. Ingen levande människa.",
+    "try_outcome_known_undetermined": "{name} — känd. Om hon verkligen var där gick inte att avgöra.",
+    "try_outcome_stranger_live": "En levande människa som ingen här känner.",
+    "try_outcome_stranger_spoof": "En bild av någon som ingen här känner.",
+    "try_outcome_stranger_undetermined": "Ingen här känner dem, och om de var där gick inte att avgöra.",
+    "try_outcome_several": "Det fanns folk, men aldrig en ensam att bedöma.",
+    "try_outcome_nobody": "Inget ansikte i den här inspelningen.",
+    "try_resembles": "Närmaste inskrivna ansikte: {score}.",
+    "try_detail": "{frames} bilder vägda. {spread}.",
+    "try_failed": "Den här inspelningen gick inte att testa: {why}"
   }
 }

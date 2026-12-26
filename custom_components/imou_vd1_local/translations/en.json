@@ -299,6 +299,21 @@
     "cal_threshold": "Threshold",
     "cal_size": "Input size",
     "cal_size_note": "{size} px. The smaller costs a quarter of the larger and hands the recogniser the same face, because the picture it is cut from is the full-size one.",
-    "cal_edit_warn": "Moving this by hand clears the measurement behind it."
+    "cal_edit_warn": "Moving this by hand clears the measurement behind it.",
+    "try_face": "Test the recogniser",
+    "try_title": "What the recogniser made of this clip",
+    "try_working": "Running the whole recogniser over this clip. A few seconds.",
+    "try_close": "Close",
+    "try_outcome_known_live": "{name} — known, and a living person.",
+    "try_outcome_known_spoof": "A picture of {name}, not {name}. Not a living person.",
+    "try_outcome_known_undetermined": "{name} — known. Whether they were really there could not be decided.",
+    "try_outcome_stranger_live": "A living person nobody here knows.",
+    "try_outcome_stranger_spoof": "A picture of somebody nobody here knows.",
+    "try_outcome_stranger_undetermined": "Nobody here knows them, and whether they were there could not be decided.",
+    "try_outcome_several": "People were there, but never one alone to be judged.",
+    "try_outcome_nobody": "No face in this clip.",
+    "try_resembles": "Closest enrolled face: {score}.",
+    "try_detail": "{frames} pictures weighed. {spread}.",
+    "try_failed": "This clip could not be tried: {why}"
   }
 }

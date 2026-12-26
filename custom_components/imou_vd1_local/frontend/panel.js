@@ -258,6 +258,21 @@
     "cal_size": "Input size",
     "cal_size_note": "{size} px. The smaller costs a quarter of the larger and hands the recogniser the same face, because the picture it is cut from is the full-size one.",
     "cal_edit_warn": "Moving this by hand clears the measurement behind it.",
+    "try_face": "Test the recogniser",
+    "try_title": "What the recogniser made of this clip",
+    "try_working": "Running the whole recogniser over this clip. A few seconds.",
+    "try_close": "Close",
+    "try_outcome_known_live": "{name} — known, and a living person.",
+    "try_outcome_known_spoof": "A picture of {name}, not {name}. Not a living person.",
+    "try_outcome_known_undetermined": "{name} — known. Whether they were really there could not be decided.",
+    "try_outcome_stranger_live": "A living person nobody here knows.",
+    "try_outcome_stranger_spoof": "A picture of somebody nobody here knows.",
+    "try_outcome_stranger_undetermined": "Nobody here knows them, and whether they were there could not be decided.",
+    "try_outcome_several": "People were there, but never one alone to be judged.",
+    "try_outcome_nobody": "No face in this clip.",
+    "try_resembles": "Closest enrolled face: {score}.",
+    "try_detail": "{frames} pictures weighed. {spread}.",
+    "try_failed": "This clip could not be tried: {why}",
     "faces_models_ready": "The models are installed, so a photograph offered here is measured before it is kept.",
     "faces_models_missing": "The recognition models are not installed on this machine yet, so a photograph cannot be checked — and an unchecked photograph is not kept.",
     "faces_models_unreadable": "The recognition models are installed but cannot be opened, so a photograph cannot be checked — and an unchecked photograph is not kept.",
@@ -532,6 +547,92 @@
     if (sure) panel.clipAction("delete", { name: clip.name });
   }
 
+  /* -- the recogniser, tried on a clip --------------------------------------
+   *
+   * The debug camera's other half. That one draws what the engine makes of
+   * somebody at the door; this draws what it would have made of somebody in
+   * a recording -- the same engine, the same drawing, from the same module,
+   * so that one algorithm is never looked at through two pictures.
+   */
+  async function tryFace(panel, clip) {
+    const { h, t } = panel;
+    const body = h("div", { className: "try-body" });
+    body.append(h("div", { className: "cal-line", textContent: t("try_working") }));
+    const close = h("ha-button", {}, t("try_close"));
+    const dialog = h(
+      "ha-dialog",
+      { open: true, heading: t("try_title") },
+      body,
+      Object.assign(close, { slot: "primaryAction" }),
+    );
+    close.addEventListener("click", () => dialog.parentNode && dialog.remove());
+    dialog.addEventListener("closed", () => dialog.parentNode && dialog.remove());
+    document.body.append(dialog);
+
+    let found = null;
+    let problem = null;
+    try {
+      found = await panel._hass.callWS({
+        type: `${DOMAIN}/face/try`,
+        entry_id: panel.entry.entry_id,
+        name: clip.name,
+      });
+    } catch (err) {
+      problem = (err && err.message) || String(err);
+    }
+    if (!dialog.parentNode) return; // closed while it ran
+    body.textContent = "";
+    if (problem) {
+      body.append(
+        h("ha-alert", { alertType: "error", textContent: t("try_failed", { why: problem }) }),
+      );
+      return;
+    }
+    body.append(...tryResult(panel, found));
+  }
+
+  // What the answer looks like, laid out. The outcome first and in its own
+  // words -- "a picture of maman, not maman" must never read like "maman".
+  function tryResult(panel, found) {
+    const { h, t } = panel;
+    const shown = [];
+    if (found.picture) {
+      shown.push(
+        h("img", {
+          className: "try-shot",
+          alt: "",
+          src: `data:image/jpeg;base64,${found.picture}`,
+        }),
+      );
+    }
+    const name = found.person || found.maybe_person || "";
+    shown.push(
+      h("div", {
+        className: found.outcome === "known_spoof" ? "try-outcome alarming" : "try-outcome",
+        textContent: t(`try_outcome_${found.outcome}`, { name }),
+      }),
+      h("div", {
+        className: "cal-note",
+        textContent: t("try_resembles", { score: panel.num(found.resembles, 2) }),
+      }),
+      h("div", {
+        className: "cal-note",
+        textContent: t("try_detail", {
+          frames: panel.num(found.frames, 0),
+          spread: found.spread || "",
+        }),
+      }),
+      // Said every time. The one thing nobody must conclude from a clip is
+      // that the liveness layer is broken.
+      h("ha-alert", { alertType: "info", textContent: found.caveat || "" }),
+      h("div", { className: "cal-note", textContent: found.why || "" }),
+    );
+    for (const [what, said] of Object.entries(found.words || {})) {
+      shown.push(h("div", { className: "cal-note", textContent: `${what}: ${said}` }));
+    }
+    return shown;
+  }
+
   function clipRow(panel, clip, watch, slot) {
     const { h, t } = panel;
     const when = h("div", { className: "clip-when" });
@@ -583,6 +684,18 @@
           disabled: !panel.isAdmin,
           onClick: () => askDelete(panel, panel.clipNow(clip)),
         }),
+        // Only while the debug camera is on. It is the same switch, because
+        // it is the same thing being asked for: show me what the recogniser
+        // sees. One of them does it live, the other on a recording.
+        ...(panel.settings && panel.settings.face_debug && panel.isAdmin
+          ? [
+              actionButton(panel, {
+                icon: "mdi:face-recognition",
+                label: t("try_face"),
+                onClick: () => tryFace(panel, panel.clipNow(clip)),
+              }),
+            ]
+          : []),
       ),
     );
     row._clip = clip;
@@ -1774,6 +1887,12 @@
     @media (prefers-reduced-motion: reduce) {
       .face-remove { transition: none; }
     }
+    .try-body { display: grid; gap: 10px; max-inline-size: 42em; }
+    .try-shot { inline-size: 100%; block-size: auto; border-radius: 8px; }
+    .try-outcome { font-size: 1.1em; line-height: 1.4; }
+    /* A picture of somebody known is the attack this whole layer is for.
+       It never shares a colour with that person walking up. */
+    .try-outcome.alarming { color: var(--error-color, #db4437); font-weight: 500; }
     .cal-body { display: grid; gap: 10px; }
     .cal-line { line-height: 1.5; }
     .cal-note { color: var(--secondary-text-color); font-size: 0.9em;

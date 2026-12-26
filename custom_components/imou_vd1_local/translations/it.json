@@ -299,6 +299,21 @@
     "cal_threshold": "Soglia",
     "cal_size": "Dimensione d'ingresso",
     "cal_size_note": "{size} px. La più piccola costa un quarto della più grande e consegna al riconoscitore lo stesso volto, perché l'immagine da cui viene ritagliato è quella a grandezza piena.",
-    "cal_edit_warn": "Spostarlo a mano cancella la misura che lo giustificava."
+    "cal_edit_warn": "Spostarlo a mano cancella la misura che lo giustificava.",
+    "try_face": "Prova il riconoscimento",
+    "try_title": "Che cosa il riconoscimento ha fatto di questa registrazione",
+    "try_working": "Il riconoscimento completo sta girando su questa registrazione. Qualche secondo.",
+    "try_close": "Chiudi",
+    "try_outcome_known_live": "{name} — conosciuta, e una persona viva.",
+    "try_outcome_known_spoof": "Un'immagine di {name}, non {name}. Non una persona viva.",
+    "try_outcome_known_undetermined": "{name} — conosciuta. Se fosse davvero lì non si è potuto decidere.",
+    "try_outcome_stranger_live": "Una persona viva che qui nessuno conosce.",
+    "try_outcome_stranger_spoof": "Un'immagine di qualcuno che qui nessuno conosce.",
+    "try_outcome_stranger_undetermined": "Qui nessuno la conosce, e se fosse lì non si è potuto decidere.",
+    "try_outcome_several": "C'era gente, ma mai una sola persona da giudicare.",
+    "try_outcome_nobody": "Nessun volto in questa registrazione.",
+    "try_resembles": "Volto iscritto più vicino: {score}.",
+    "try_detail": "{frames} immagini pesate. {spread}.",
+    "try_failed": "Questa registrazione non si è potuta provare: {why}"
   }
 }

@@ -299,6 +299,21 @@
     "cal_threshold": "Práh",
     "cal_size": "Velikost vstupu",
     "cal_size_note": "{size} px. Menší stojí čtvrtinu většího a předá rozpoznávání tutéž tvář, protože obraz, ze kterého se vyřezává, je ten v plné velikosti.",
-    "cal_edit_warn": "Posunout to ručně znamená smazat měření, které za tím stálo."
+    "cal_edit_warn": "Posunout to ručně znamená smazat měření, které za tím stálo.",
+    "try_face": "Vyzkoušet rozpoznávání",
+    "try_title": "Co rozpoznávání udělalo s touto nahrávkou",
+    "try_working": "Celé rozpoznávání běží přes tuto nahrávku. Pár sekund.",
+    "try_close": "Zavřít",
+    "try_outcome_known_live": "{name} — známá, a živý člověk.",
+    "try_outcome_known_spoof": "Obraz {name}, nikoli {name}. Ne živý člověk.",
+    "try_outcome_known_undetermined": "{name} — známá. Zda tam opravdu byla, nešlo rozhodnout.",
+    "try_outcome_stranger_live": "Živý člověk, kterého tu nikdo nezná.",
+    "try_outcome_stranger_spoof": "Obraz někoho, koho tu nikdo nezná.",
+    "try_outcome_stranger_undetermined": "Nikdo je tu nezná, a zda tam byli, nešlo rozhodnout.",
+    "try_outcome_several": "Byli tam lidé, ale nikdy jeden sám k posouzení.",
+    "try_outcome_nobody": "Na této nahrávce žádná tvář.",
+    "try_resembles": "Nejbližší zapsaná tvář: {score}.",
+    "try_detail": "Zváženo {frames} obrazů. {spread}.",
+    "try_failed": "Tuto nahrávku nešlo vyzkoušet: {why}"
   }
 }

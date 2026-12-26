@@ -299,6 +299,21 @@
     "cal_threshold": "Tærskel",
     "cal_size": "Indgangsstørrelse",
     "cal_size_note": "{size} px. Den mindre koster en fjerdedel af den større og giver genkendelsen det samme ansigt, fordi det billede, det klippes ud af, er det i fuld størrelse.",
-    "cal_edit_warn": "At flytte dette i hånden sletter den måling, der lå bag."
+    "cal_edit_warn": "At flytte dette i hånden sletter den måling, der lå bag.",
+    "try_face": "Afprøv genkendelsen",
+    "try_title": "Hvad genkendelsen gjorde af denne optagelse",
+    "try_working": "Hele genkendelsen kører over denne optagelse. Et par sekunder.",
+    "try_close": "Luk",
+    "try_outcome_known_live": "{name} — kendt, og et levende menneske.",
+    "try_outcome_known_spoof": "Et billede af {name}, ikke {name}. Ikke et levende menneske.",
+    "try_outcome_known_undetermined": "{name} — kendt. Om hun virkelig var der, kunne ikke afgøres.",
+    "try_outcome_stranger_live": "Et levende menneske, som ingen her kender.",
+    "try_outcome_stranger_spoof": "Et billede af nogen, som ingen her kender.",
+    "try_outcome_stranger_undetermined": "Ingen her kender dem, og om de var der kunne ikke afgøres.",
+    "try_outcome_several": "Der var folk, men aldrig én alene at bedømme.",
+    "try_outcome_nobody": "Intet ansigt i denne optagelse.",
+    "try_resembles": "Nærmeste indskrevne ansigt: {score}.",
+    "try_detail": "{frames} billeder vejet. {spread}.",
+    "try_failed": "Denne optagelse kunne ikke afprøves: {why}"
   }
 }

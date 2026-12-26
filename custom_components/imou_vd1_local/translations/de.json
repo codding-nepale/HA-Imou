@@ -299,6 +299,21 @@
     "cal_threshold": "Schwelle",
     "cal_size": "Eingabegröße",
     "cal_size_note": "{size} px. Die kleinere kostet ein Viertel der größeren und reicht der Erkennung dasselbe Gesicht, denn das Bild, aus dem es geschnitten wird, ist das in voller Größe.",
-    "cal_edit_warn": "Wer das von Hand verschiebt, löscht die Messung, die dahinterstand."
+    "cal_edit_warn": "Wer das von Hand verschiebt, löscht die Messung, die dahinterstand.",
+    "try_face": "Die Erkennung testen",
+    "try_title": "Was die Erkennung aus dieser Aufnahme gemacht hat",
+    "try_working": "Die ganze Erkennung läuft über diese Aufnahme. Ein paar Sekunden.",
+    "try_close": "Schließen",
+    "try_outcome_known_live": "{name} — bekannt, und ein lebender Mensch.",
+    "try_outcome_known_spoof": "Ein Bild von {name}, nicht {name}. Kein lebender Mensch.",
+    "try_outcome_known_undetermined": "{name} — bekannt. Ob sie wirklich da war, ließ sich nicht entscheiden.",
+    "try_outcome_stranger_live": "Ein lebender Mensch, den hier niemand kennt.",
+    "try_outcome_stranger_spoof": "Ein Bild von jemandem, den hier niemand kennt.",
+    "try_outcome_stranger_undetermined": "Hier kennt sie niemand, und ob sie da war, ließ sich nicht entscheiden.",
+    "try_outcome_several": "Es waren Leute da, aber nie eine allein zu beurteilen.",
+    "try_outcome_nobody": "Kein Gesicht in dieser Aufnahme.",
+    "try_resembles": "Nächstes eingetragenes Gesicht: {score}.",
+    "try_detail": "{frames} Bilder gewogen. {spread}.",
+    "try_failed": "Diese Aufnahme ließ sich nicht testen: {why}"
   }
 }

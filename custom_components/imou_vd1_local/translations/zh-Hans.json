@@ -299,6 +299,21 @@
     "cal_threshold": "阈值",
     "cal_size": "输入尺寸",
     "cal_size_note": "{size} 像素。较小的那个只花较大者四分之一的代价，而交给识别的是同一张脸，因为裁下它的那幅画面是全尺寸的。",
-    "cal_edit_warn": "手动移动它，会抹掉它背后的那次测量。"
+    "cal_edit_warn": "手动移动它，会抹掉它背后的那次测量。",
+    "try_face": "测试识别",
+    "try_title": "识别从这段录像里读出了什么",
+    "try_working": "整套识别正在这段录像上跑。几秒钟。",
+    "try_close": "关闭",
+    "try_outcome_known_live": "{name}——认识，而且是活人。",
+    "try_outcome_known_spoof": "是{name}的影像，不是{name}本人。不是活人。",
+    "try_outcome_known_undetermined": "{name}——认识。是否真的在场，无法判定。",
+    "try_outcome_stranger_live": "一个活人，这里没人认识。",
+    "try_outcome_stranger_spoof": "某个这里没人认识的人的影像。",
+    "try_outcome_stranger_undetermined": "这里没人认识他们，是否在场也无法判定。",
+    "try_outcome_several": "有人在，但始终没有单独一个人可供判断。",
+    "try_outcome_nobody": "这段录像里没有人脸。",
+    "try_resembles": "最接近的已录入人脸：{score}。",
+    "try_detail": "已衡量 {frames} 幅画面。{spread}。",
+    "try_failed": "这段录像无法测试：{why}"
   }
 }

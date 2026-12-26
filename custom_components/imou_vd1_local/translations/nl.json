@@ -299,6 +299,21 @@
     "cal_threshold": "Drempel",
     "cal_size": "Invoergrootte",
     "cal_size_note": "{size} px. De kleinste kost een kwart van de grootste en geeft de herkenner hetzelfde gezicht, want het beeld waaruit het wordt gesneden is dat op volle grootte.",
-    "cal_edit_warn": "Wie dit met de hand verschuift, wist de meting die erachter stond."
+    "cal_edit_warn": "Wie dit met de hand verschuift, wist de meting die erachter stond.",
+    "try_face": "De herkenning testen",
+    "try_title": "Wat de herkenning van deze opname maakte",
+    "try_working": "De hele herkenning loopt over deze opname. Een paar seconden.",
+    "try_close": "Sluiten",
+    "try_outcome_known_live": "{name} — bekend, en een levend mens.",
+    "try_outcome_known_spoof": "Een afbeelding van {name}, niet {name}. Geen levend mens.",
+    "try_outcome_known_undetermined": "{name} — bekend. Of zij er werkelijk was, viel niet te beslissen.",
+    "try_outcome_stranger_live": "Een levend mens die hier niemand kent.",
+    "try_outcome_stranger_spoof": "Een afbeelding van iemand die hier niemand kent.",
+    "try_outcome_stranger_undetermined": "Niemand hier kent hen, en of zij er waren viel niet te beslissen.",
+    "try_outcome_several": "Er waren mensen, maar nooit één alleen om te beoordelen.",
+    "try_outcome_nobody": "Geen gezicht in deze opname.",
+    "try_resembles": "Dichtstbijzijnde ingeschreven gezicht: {score}.",
+    "try_detail": "{frames} beelden gewogen. {spread}.",
+    "try_failed": "Deze opname kon niet worden getest: {why}"
   }
 }

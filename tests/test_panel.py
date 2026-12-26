@@ -1343,8 +1343,8 @@ def test_the_page_and_the_version_the_browser_caches_it_by_move_together():
     """
     digest = hashlib.sha256(PAGE.read_bytes()).hexdigest()
     assert (panel_module.PANEL_VERSION, digest) == (
-        "10",
-        "a1e5717ad383aeb284f61de08b21c025e7cae58236dc222db730c1ad0fb4cabf",
+        "11",
+        "3b49d88afc47c67b88fc1071ee81d4e6491903a62e4b7f566c558c2020842864",
     ), "panel.js changed: bump PANEL_VERSION and pin the new digest here"
 
 

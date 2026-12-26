@@ -299,6 +299,21 @@
     "cal_threshold": "Umbral",
     "cal_size": "Tamaño de entrada",
     "cal_size_note": "{size} px. El menor cuesta la cuarta parte del mayor y entrega al reconocedor el mismo rostro, porque la imagen de la que se recorta es la de tamaño completo.",
-    "cal_edit_warn": "Mover esto a mano borra la medición que lo respaldaba."
+    "cal_edit_warn": "Mover esto a mano borra la medición que lo respaldaba.",
+    "try_face": "Probar el reconocimiento",
+    "try_title": "Lo que el reconocimiento ha hecho de esta grabación",
+    "try_working": "El reconocimiento completo está corriendo sobre esta grabación. Unos segundos.",
+    "try_close": "Cerrar",
+    "try_outcome_known_live": "{name} — conocida, y una persona viva.",
+    "try_outcome_known_spoof": "Una imagen de {name}, no {name}. No una persona viva.",
+    "try_outcome_known_undetermined": "{name} — conocida. No se pudo decidir si estaba realmente allí.",
+    "try_outcome_stranger_live": "Una persona viva que nadie aquí conoce.",
+    "try_outcome_stranger_spoof": "Una imagen de alguien que nadie aquí conoce.",
+    "try_outcome_stranger_undetermined": "Nadie aquí la conoce, y no se pudo decidir si estaba allí.",
+    "try_outcome_several": "Había gente, pero nunca una sola persona a la que juzgar.",
+    "try_outcome_nobody": "Ningún rostro en esta grabación.",
+    "try_resembles": "Rostro inscrito más cercano: {score}.",
+    "try_detail": "{frames} imágenes pesadas. {spread}.",
+    "try_failed": "Esta grabación no se pudo probar: {why}"
   }
 }

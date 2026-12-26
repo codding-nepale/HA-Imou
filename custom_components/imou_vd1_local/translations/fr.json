@@ -299,6 +299,21 @@
     "cal_threshold": "Seuil",
     "cal_size": "Taille d'entrée",
     "cal_size_note": "{size} px. La plus petite coûte le quart de la grande et donne à la reconnaissance le même visage, car l'image dans laquelle il est découpé est celle en pleine taille.",
-    "cal_edit_warn": "Déplacer ce curseur à la main efface la mesure qui le justifiait."
+    "cal_edit_warn": "Déplacer ce curseur à la main efface la mesure qui le justifiait.",
+    "try_face": "Tester la reconnaissance",
+    "try_title": "Ce que la reconnaissance a fait de ce clip",
+    "try_working": "La reconnaissance complète tourne sur ce clip. Quelques secondes.",
+    "try_close": "Fermer",
+    "try_outcome_known_live": "{name} — connue, et bien une personne vivante.",
+    "try_outcome_known_spoof": "Une image de {name}, pas {name}. Pas une personne vivante.",
+    "try_outcome_known_undetermined": "{name} — connue. Impossible de trancher si elle était vraiment là.",
+    "try_outcome_stranger_live": "Une personne vivante que personne ici ne connaît.",
+    "try_outcome_stranger_spoof": "Une image de quelqu'un que personne ici ne connaît.",
+    "try_outcome_stranger_undetermined": "Personne ici ne la connaît, et impossible de trancher si elle était là.",
+    "try_outcome_several": "Il y avait du monde, mais jamais une seule personne à juger.",
+    "try_outcome_nobody": "Aucun visage dans ce clip.",
+    "try_resembles": "Visage enregistré le plus proche : {score}.",
+    "try_detail": "{frames} images pesées. {spread}.",
+    "try_failed": "Ce clip n'a pas pu être testé : {why}"
   }
 }
