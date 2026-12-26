@@ -1077,8 +1077,15 @@ TRANSLATIONS = INTEGRATION / "translations"
 # English and French are written by the people who wrote the integration. The
 # other thirteen belong to whoever speaks them, and are left alone: a machine
 # translation nobody can read is worse than the English they fall back to.
-FILLED = ("en", "fr")
-UNFILLED = ("cs", "da", "de", "es", "it", "nb", "nl", "pl", "pt", "ru", "sk", "sv", "zh-Hans")
+# English and French are the two the integration was written in. The owner
+# asked for the other thirteen to be filled in as well, against the earlier
+# rule that an unread translation is worse than the English behind it -- so
+# they are now held to the same standard rather than left alone: every key
+# English has, none English has not, nothing blank, and the same {holes}.
+FILLED = (
+    "en", "fr", "cs", "da", "de", "es", "it", "nb", "nl", "pl", "pt", "ru",
+    "sk", "sv", "zh-Hans",
+)
 # What Home Assistant flattens a section's keys to before the browser sees them.
 PREFIX = f"component.{DOMAIN}.panel."
 
@@ -1288,23 +1295,40 @@ def test_the_french_wording_stays_french():
     assert not leaks, leaks
 
 
-def test_the_thirteen_other_languages_are_left_as_they_were():
-    """Untouched, and never filled in by a machine.
+def test_every_language_says_everything_and_says_it_with_the_same_holes():
+    """No language may be short a word, carry one nobody can read, or
+    quietly drop a ``{placeholder}``.
 
-    Each still parses, still carries the four sections it had, and has no
-    panel section of its own: a blank or a guess there would be shown in
-    preference to the English that is otherwise served in its place.
+    A missing key still falls back to English, so the first of those is
+    only untidy. The other two are not: a key English has not got is one
+    nobody can fall back from, and a sentence that loses its hole prints a
+    blank where a time, a count or a name should have been.
     """
     english = json.loads((TRANSLATIONS / "en.json").read_text(encoding="utf-8"))
-    for language in UNFILLED:
-        words = json.loads((TRANSLATIONS / f"{language}.json").read_text(encoding="utf-8"))
-        assert set(words) == {"config", "options", "entity", "services"}, language
-        assert "panel" not in words, language
-        # Never a key English has not got, at any depth: a key with no
-        # English behind it is one nobody can read and nobody can fall back
-        # from. They are allowed to have fewer -- these thirteen already lag
-        # on the TURN options, and those fall back to English today.
-        assert _keys(words) <= _keys(english), sorted(_keys(words) - _keys(english))
+    holes = lambda text: set(re.findall(r"\{(\w+)\}", text))
+    flat_english = _flat(english)
+    for language in FILLED:
+        words = json.loads(
+            (TRANSLATIONS / f"{language}.json").read_text(encoding="utf-8")
+        )
+        assert set(words) == {"config", "options", "entity", "services", "panel"}, language
+        flat = _flat(words)
+        assert set(flat) == set(flat_english), language
+        for key, text in flat.items():
+            assert str(text).strip(), f"{language}: {key} is blank"
+            assert holes(str(text)) == holes(str(flat_english[key])), (
+                f"{language}: {key}"
+            )
+
+
+def _flat(tree, prefix=""):
+    out = {}
+    for key, value in tree.items():
+        if isinstance(value, dict):
+            out.update(_flat(value, f"{prefix}{key}."))
+        else:
+            out[f"{prefix}{key}"] = value
+    return out
 
 
 def test_the_page_and_the_version_the_browser_caches_it_by_move_together():
@@ -1376,11 +1400,19 @@ async def test_home_assistant_serves_the_panel_section_to_the_page(
     assert len(words) == len(french)
 
 
-async def test_a_language_nobody_has_translated_is_answered_in_english(hass):
-    """German has no panel section: the page must read English, not keys."""
+async def test_a_language_that_has_been_translated_is_answered_in_itself(hass):
+    """German now has a panel section, so the page must read German.
+
+    This used to assert the opposite -- that German came back as English,
+    because nobody had translated it. The owner asked for the thirteen to
+    be filled in, so the claim is turned over rather than deleted: what is
+    served must now be the language asked for, and not a key anywhere.
+    """
     words = await async_get_translations(hass, "de", "panel", [DOMAIN])
-    assert words, "German was answered with nothing at all"
-    assert words == {f"{PREFIX}{key}": text for key, text in _panel_words("en").items()}
+    english = _panel_words("en")
+    assert set(words) == {f"{PREFIX}{key}" for key in english}
+    assert words[f"{PREFIX}tab_recordings"] != english["tab_recordings"]
+    assert all(text.strip() for text in words.values())
 
 
 async def test_a_language_translated_in_part_keeps_english_for_the_rest(hass):
