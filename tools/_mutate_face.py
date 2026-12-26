@@ -213,6 +213,31 @@ MUTATIONS += [
 ]
 
 
+CALIB = "custom_components/imou_vd1_local/face/calibrate.py"
+T_CALIB = "tests/face/test_calibrate.py"
+
+# Task 18: the rule that chooses a threshold, and refuses.
+MUTATIONS += [
+    ("calib: the seen-often-enough floor", CALIB,
+     "    if seen < LEAST_SEEN:", "    if False:", T_CALIB, "new"),
+    ("calib: the face-big-enough floor", CALIB,
+     "    if face < SMALLEST_FACE:", "    if False:", T_CALIB, "new"),
+    ("calib: the margin under the threshold", CALIB,
+     "threshold = min(max((far_max + middle) / 2, bar), ceiling)",
+     "threshold = min((far_max + middle) / 2, ceiling)", T_CALIB, "new"),
+    ("calib: the ceiling over the threshold", CALIB,
+     "threshold = min(max((far_max + middle) / 2, bar), ceiling)",
+     "threshold = max((far_max + middle) / 2, bar)", T_CALIB, "new"),
+    ("calib: the cheapest size first", CALIB,
+     "for size in sorted(set(near) | set(far))",
+     "for size in sorted(set(near) | set(far), reverse=True)",
+     T_CALIB, "new"),
+    ("calib: a refusal names no threshold", CALIB,
+     "        if found[\"threshold\"] is not None:", "        if True:",
+     T_CALIB, "new"),
+]
+
+
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
