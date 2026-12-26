@@ -1,0 +1,190 @@
+"""The last thing the recogniser made of somebody at the door.
+
+Task 23 put the answer on the bus and stopped there. A bus event is gone
+the moment it is fired: it can be acted on, and it cannot be looked at.
+This is the entity that can -- what the engine last said, and why.
+
+Wired directly rather than through a platform, like the distance sensor
+beside it: what is pinned here is what it says and when it says it.
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+from homeassistant.const import EntityCategory
+
+from custom_components.imou_vd1_local.const import FACE_EVENT
+from custom_components.imou_vd1_local.sensor import VD1FaceSensor
+
+ENTRY_ID = "entry-1"
+WHERE = "sensor.vd1_last_sighting"
+
+
+def _sensor(hass):
+    coordinator = SimpleNamespace(
+        device_id="DEV1",
+        data=SimpleNamespace(device_name="Door", model="VD1", swversion="1"),
+        last_update_success=True,
+        async_add_listener=lambda *_a, **_k: (lambda: None),
+    )
+    made = VD1FaceSensor(coordinator, ENTRY_ID)
+    made.hass = hass
+    made.entity_id = WHERE
+    made.wrote = []
+    made.async_write_ha_state = lambda: made.wrote.append(made.native_value)
+    return made
+
+
+async def _said(hass, **data):
+    hass.bus.async_fire(FACE_EVENT, {"entry_id": ENTRY_ID, **data})
+    await hass.async_block_till_done()
+
+
+async def test_the_sensor_is_unknown_before_anything_has_been_seen(hass):
+    made = _sensor(hass)
+    await made.async_added_to_hass()
+
+    assert made.native_value is None
+    assert made.extra_state_attributes == {}
+    assert made.entity_category is EntityCategory.DIAGNOSTIC
+
+
+async def test_the_sensor_shows_the_last_sighting_and_why(hass):
+    made = _sensor(hass)
+    await made.async_added_to_hass()
+
+    await _said(
+        hass,
+        name="spoof",
+        why="the face showed a panel's grid",
+        score=0.81,
+        frames=44,
+        seconds=7.7,
+        signals={"moire": 0.9},
+        words={"moire": "a screen's grid, plainly"},
+        conditions={
+            "outcome": "known_spoof",
+            "person": None,
+            "maybe_person": "p1",
+            "certain": False,
+            "resembles": 0.78,
+            "face_px": 61,
+        },
+    )
+
+    assert made.native_value == "spoof"
+    said = made.extra_state_attributes
+    assert said["why"] == "the face showed a panel's grid"
+    assert said["score"] == 0.81
+    assert said["frames"] == 44
+    assert said["words"] == {"moire": "a screen's grid, plainly"}
+    # The two fields a household reads first, and they are not the same
+    # question: who it resembled, and whether that is a fact to act on.
+    assert said["outcome"] == "known_spoof"
+    assert said["maybe_person"] == "p1"
+    assert said["certain"] is False
+    assert made.wrote == ["spoof"]
+
+
+async def test_another_door_is_another_sensor(hass):
+    made = _sensor(hass)
+    await made.async_added_to_hass()
+
+    hass.bus.async_fire(
+        FACE_EVENT, {"entry_id": "somebody-elses-door", "name": "live"}
+    )
+    await hass.async_block_till_done()
+
+    assert made.native_value is None and made.wrote == []
+
+
+@pytest.mark.parametrize("name", ["live", "spoof", "undetermined"])
+async def test_the_three_answers_the_engine_can_give(hass, name):
+    made = _sensor(hass)
+    await made.async_added_to_hass()
+
+    await _said(hass, name=name)
+
+    assert made.native_value == name
+
+
+async def test_an_answer_the_engine_cannot_give_is_not_shown_as_one(hass):
+    """The bus is a public place: anything at all may be fired on it.
+
+    A state this does not recognise, shown as though the engine had said
+    it, would be a lie wearing the engine's clothes -- and the thing
+    reading it is a household deciding whether to open a door.
+    """
+    made = _sensor(hass)
+    await made.async_added_to_hass()
+
+    await _said(hass, name="definitely-maman", score=1.0)
+
+    assert made.native_value is None and made.wrote == []
+
+
+async def test_a_run_with_nothing_to_say_leaves_the_last_one_alone(hass):
+    made = _sensor(hass)
+    await made.async_added_to_hass()
+
+    await _said(hass, name="live", why="a pulse")
+    await _said(hass, name="not-a-verdict", why="")
+
+    assert made.native_value == "live"
+    assert made.extra_state_attributes["why"] == "a pulse"
+
+
+async def test_what_it_says_is_only_ever_what_arrived(hass):
+    """Typed and bounded, because the bus is not a trusted source.
+
+    Numbers that are not numbers, words that are not words, and a
+    `conditions` that is not a mapping are all things anybody on this
+    instance may fire. None of them become attributes.
+    """
+    made = _sensor(hass)
+    await made.async_added_to_hass()
+
+    await _said(
+        hass,
+        name="live",
+        why=["not", "a", "sentence"],
+        score="high",
+        frames=None,
+        words="not a mapping",
+        conditions=["neither"],
+    )
+
+    said = made.extra_state_attributes
+    assert made.native_value == "live"
+    assert "why" not in said and "score" not in said
+    assert "frames" not in said and "words" not in said
+    assert "outcome" not in said
+
+
+async def test_nothing_enormous_is_kept_for_as_long_as_the_history(hass):
+    """An attribute is written to the recorder's database.
+
+    A sentence of a megabyte, or a mapping of ten thousand entries, fired
+    by anybody on this instance, would be kept for as long as the owner
+    keeps their history. The verdict beside it still stands: what is
+    refused is the field, never the answer.
+    """
+    made = _sensor(hass)
+    await made.async_added_to_hass()
+
+    await _said(
+        hass,
+        name="live",
+        why="x" * 50_000,
+        words={f"k{at}": "a" for at in range(5_000)},
+        signals={"moire": "x" * 50_000},
+        conditions={"outcome": "stranger_live"},
+    )
+
+    said = made.extra_state_attributes
+    assert made.native_value == "live"
+    assert "why" not in said and "words" not in said and "signals" not in said
+    # And what was ordinary came through.
+    assert said["outcome"] == "stranger_live"

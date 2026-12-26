@@ -78,6 +78,9 @@
       },
       "face_distance": {
         "name": "Avstånd"
+      },
+      "face_last": {
+        "name": "Senaste observation"
       }
     },
     "binary_sensor": {

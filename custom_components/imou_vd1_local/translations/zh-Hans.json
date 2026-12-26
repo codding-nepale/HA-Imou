@@ -78,6 +78,9 @@
       },
       "face_distance": {
         "name": "距离"
+      },
+      "face_last": {
+        "name": "最近一次辨认"
       }
     },
     "binary_sensor": {

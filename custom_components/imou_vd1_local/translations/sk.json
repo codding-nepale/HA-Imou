@@ -78,6 +78,9 @@
       },
       "face_distance": {
         "name": "Vzdialenosť"
+      },
+      "face_last": {
+        "name": "Posledné pozorovanie"
       }
     },
     "binary_sensor": {

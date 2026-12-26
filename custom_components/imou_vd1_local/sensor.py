@@ -53,6 +53,7 @@ async def async_setup_entry(
         # and an entity that appears and disappears with a setting is one
         # whose history is full of holes.
         VD1DistanceSensor(coordinator, recorder.store, entry.entry_id),
+        VD1FaceSensor(coordinator, entry.entry_id),
     ]
     if device is not None:
         for key in sorted(device.sensors):
@@ -183,6 +184,147 @@ def _metres_of(said: Any) -> float | None:
     if not 0.0 < said <= FACE_FURTHEST_STAND:
         return None
     return round(said, 1)
+
+
+#: The three things the engine is able to conclude. Anything else that
+#: arrives on the bus under this event is not one of its answers, and is
+#: not shown as though it were: the bus is a public place, and the thing
+#: reading this is a household deciding whether to open a door.
+VERDICTS = ("live", "spoof", "undetermined")
+
+#: What is carried across from a run, and the type each has to be. The
+#: bus is not a trusted source -- anything at all may be fired on it --
+#: so a field that did not arrive as what it claims simply is not shown.
+FROM_RUN: dict[str, type | tuple[type, ...]] = {
+    "why": str,
+    "score": (int, float),
+    "frames": int,
+    "seconds": (int, float),
+    "signals": dict,
+    "words": dict,
+}
+
+#: The longest sentence kept from a run, and the most entries kept from
+#: one of its mappings. **Attributes are written to the recorder's
+#: database**, so whatever lands here is kept for as long as the owner
+#: keeps their history -- and the bus is a public place. The engine's own
+#: `why` is already truncated to 500 characters where it is made, and it
+#: measures five things; these are above both and finite.
+LONGEST_WORD = 500
+MOST_WORDS = 16
+
+#: And the same from the run's conditions, which is where naming rides.
+FROM_CONDITIONS: dict[str, type | tuple[type, ...]] = {
+    "outcome": str,
+    "person": str,
+    "maybe_person": str,
+    "certain": bool,
+    "resembles": (int, float),
+    "face_px": int,
+    "metres": (int, float),
+}
+
+
+class VD1FaceSensor(VD1Entity, SensorEntity):
+    """What the recogniser last made of somebody at the door, and why.
+
+    The verdict is already fired on the bus, where an automation can act
+    on it. **An event is gone the moment it is fired**: it cannot be
+    looked at, graphed, or asked about an hour later by somebody who
+    heard the doorbell and was out. This is the entity that can.
+
+    Diagnostic, and deliberately not a control: nothing here opens
+    anything. The state is the engine's own word -- live, spoof or
+    undetermined -- and the reasons are the attributes, including who the
+    face resembled and whether that resemblance is a fact to act on.
+    Those are two different questions, and this keeps them two.
+    """
+
+    _attr_translation_key = "face_last"
+    _attr_icon = "mdi:face-recognition"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = list(VERDICTS)
+
+    def __init__(self, coordinator: VD1Coordinator, entry_id: str) -> None:
+        super().__init__(coordinator)
+        self._entry_id = entry_id
+        self._said: str | None = None
+        self._why: dict[str, Any] = {}
+        self._attr_unique_id = f"{coordinator.device_id}_face_last"
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self.hass.bus.async_listen(FACE_EVENT, self._face_said)
+        )
+
+    @property
+    def native_value(self) -> str | None:
+        return self._said
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return dict(self._why)
+
+    @callback
+    def _face_said(self, event: Event) -> None:
+        data = event.data
+        if data.get("entry_id") != self._entry_id:
+            return
+        name = data.get("name")
+        # A run that did not reach one of the three answers leaves the last
+        # one standing. Showing "nothing" for it would lose the sighting
+        # somebody is looking for, and showing the word itself would put a
+        # stranger's text where the engine's answer goes.
+        if name not in VERDICTS:
+            return
+        said: dict[str, Any] = {}
+        conditions = data.get("conditions")
+        for where, wanted in (
+            (data, FROM_RUN),
+            (conditions if isinstance(conditions, dict) else {}, FROM_CONDITIONS),
+        ):
+            for key, kind in wanted.items():
+                value = where.get(key)
+                # `type(...) is` rather than `isinstance`: True is an int,
+                # and `certain: True` arriving as a score is the kind of
+                # confusion this exists to refuse.
+                if value is None or not (
+                    type(value) is kind
+                    if isinstance(kind, type)
+                    else type(value) in kind
+                ):
+                    continue
+                kept = _bounded(value)
+                if kept is not None:
+                    said[key] = kept
+        self._said, self._why = name, said
+        self.async_write_ha_state()
+
+
+def _bounded(value: Any) -> Any | None:
+    """``value`` if it is small enough to keep for ever, else nothing.
+
+    An attribute is written to the recorder's database and kept for as
+    long as the owner keeps their history. A sentence of a megabyte, or a
+    mapping of ten thousand entries, fired by anybody on this instance,
+    would be kept exactly that long.
+    """
+    if type(value) is str:
+        return value if len(value) <= LONGEST_WORD else None
+    if type(value) is dict:
+        if len(value) > MOST_WORDS:
+            return None
+        for key, inside in value.items():
+            if type(key) is not str or len(key) > LONGEST_WORD:
+                return None
+            if type(inside) not in (str, int, float, bool):
+                return None
+            if type(inside) is str and len(inside) > LONGEST_WORD:
+                return None
+        return dict(value)
+    return value
 
 
 class VD1WakeSensor(VD1Entity, SensorEntity):

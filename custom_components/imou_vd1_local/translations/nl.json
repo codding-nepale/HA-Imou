@@ -78,6 +78,9 @@
       },
       "face_distance": {
         "name": "Afstand"
+      },
+      "face_last": {
+        "name": "Laatste waarneming"
       }
     },
     "binary_sensor": {

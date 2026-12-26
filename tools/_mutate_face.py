@@ -704,6 +704,28 @@ MUTATIONS += [
     ("distance: a face at the fisheye's edge is refused", DISTANCE,
      "    if eyes_px < SMALLEST_SPACING or out_of_middle > FURTHEST_OUT:",
      "    if eyes_px < SMALLEST_SPACING:", T_FAR, "new"),
+    ("sighting: only an answer the engine can give is shown", SENSOR,
+     "        if name not in VERDICTS:", "        if False:",
+     "tests/test_face_sensor.py", "new"),
+    ("sighting: a field is what it claims or it is not shown", SENSOR,
+     "                if value is not None and (\n"
+     "                    type(value) is kind\n"
+     "                    if isinstance(kind, type)\n"
+     "                    else type(value) in kind\n"
+     "                ):",
+     "                if value is not None:",
+     "tests/test_face_sensor.py", "new"),
+    ("sighting: nothing enormous is kept for ever", SENSOR,
+     "                kept = _bounded(value)\n"
+     "                if kept is not None:\n"
+     "                    said[key] = kept",
+     "                said[key] = value",
+     "tests/test_face_sensor.py", "audit"),
+    ("sighting: another door is another sensor", SENSOR,
+     '        if data.get("entry_id") != self._entry_id:\n            return\n'
+     '        name = data.get("name")',
+     '        name = data.get("name")',
+     "tests/test_face_sensor.py", "new"),
     ("sensor: nothing is reported with no fit behind it", SENSOR,
      "        return super().available and self._fit() is not None",
      "        return super().available", T_SENSOR, "new"),
