@@ -300,10 +300,18 @@ def seen_from_header(data: Any) -> dict:
         )
     ):
         raise ProtocolError(f"not eye spacings: {spacings!r:.80}")
+    # Absent is not vouched. The two sides ship together, so an absence
+    # here is a worker that did not answer the question rather than an
+    # older one that never heard it -- and the one thing neither of those
+    # is, is a pass.
+    vouched = data.get("vouched", False)
+    if not isinstance(vouched, bool):
+        raise ProtocolError(f"not a vouch: {vouched!r:.80}")
     return {
         "boxes": boxes,
         "landmarks": kept_marks,
         "vector": vector,
+        "vouched": vouched,
         "at": None if when is None else float(when),
         "spacings": [float(one) for one in spacings],
     }

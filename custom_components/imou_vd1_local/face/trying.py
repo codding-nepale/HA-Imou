@@ -120,6 +120,7 @@ async def on_clip(
         verdict.name,
         judged=bool(sighting.boxes),
         crowded=int(verdict.conditions.get("crowded") or 0),
+        vouched=sighting.vouched,
     )
     # The same gate the live path uses, for the same reason: a photograph
     # of whoever lives here matches as surely as they do.
@@ -178,7 +179,15 @@ async def _held(
     try:
         still = await replay.still_at(path, sighting.at)
         return sightings.keep(
-            hass, entry.entry_id, still, outcome, sighting.vector
+            hass,
+            entry.entry_id,
+            still,
+            outcome,
+            # Nothing vouched for the frame the vector was read off, so
+            # there is nothing here worth keeping as somebody's face --
+            # the same answer as a run that bound no identity at all,
+            # for the same reason.
+            sighting.vector if sighting.vouched else None,
         )
     except Exception:  # noqa: BLE001
         _LOGGER.debug("VD1: a clip's own frame could not be kept", exc_info=True)

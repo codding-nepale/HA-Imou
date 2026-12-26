@@ -128,7 +128,11 @@ _BY_LIFE = {
 
 
 def outcome(
-    named: Named | None, liveness: str, judged: bool = True, crowded: int = 0
+    named: Named | None,
+    liveness: str,
+    judged: bool = True,
+    crowded: int = 0,
+    vouched: bool = True,
 ) -> str:
     """One answer out of who they are and whether they were there.
 
@@ -146,10 +150,27 @@ def outcome(
     certainty -- counts as **not known** here. This answer is read by
     things that act; "probably maman" is a sentence for a person to weigh,
     not a state for a door to be opened on.
+
+    ``vouched`` is whether the single frame the name was read off passed
+    the spoof model on its own account. **It can lower an answer and
+    never raise one.** A run whose frames measured a living person over
+    their whole length, but whose one named frame nothing would vouch
+    for, is not a certainty -- and it is not a stranger either, which is
+    what refusing the name outright used to make of it. An accusation
+    survives it untouched: "a picture of maman is at your door" is the
+    one sentence an attack in progress gives, and softening it to
+    "somebody unknown" would throw that away.
     """
     if not judged:
         return SEVERAL if crowded else NOBODY
     known = named is not None and named.certain
+    # Only where there *is* a name. The geometric refusals -- two people,
+    # a hole in the track, a picture repeated -- withhold the vector and
+    # leave nothing vouched for, and reading that as a doubt about the
+    # run would quietly stop "a real person nobody knows is at the door"
+    # from ever being said again whenever two people are on the step.
+    if named is not None and not vouched and liveness == "live":
+        liveness = "undetermined"
     pair = _BY_LIFE.get(liveness)
     if pair is None:
         # A liveness this does not know is not treated as the safest of the

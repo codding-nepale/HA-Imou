@@ -1312,15 +1312,16 @@ def test_the_frame_a_name_is_read_from_must_look_live_by_itself():
     faces = _walking_up()
     alive = _Alive(module.LIVE_ENOUGH - 0.01)
 
-    assert module._one_identity(_engine()[0], _stretch(faces), alive) is None
+    vector, vouched = module._one_identity(_engine()[0], _stretch(faces), alive)
+    # The name still travels -- it is the one warning an attack gives --
+    # but nothing vouches for the frame it came off.
+    assert vector is not None and vouched is False
     assert alive.asked == [len(faces) - 1]  # the frame it named from
 
-    assert (
-        module._one_identity(
-            _engine()[0], _stretch(faces), _Alive(module.LIVE_ENOUGH)
-        )
-        is not None
+    vector, vouched = module._one_identity(
+        _engine()[0], _stretch(faces), _Alive(module.LIVE_ENOUGH)
     )
+    assert vector is not None and vouched is True
 
 
 def test_a_liveness_model_that_throws_withholds_the_name():
@@ -1330,6 +1331,10 @@ def test_a_liveness_model_that_throws_withholds_the_name():
         def score(self, frame, face):
             raise RuntimeError("no model")
 
+    # **No name at all**, which is not what a model that looked and
+    # refused gives. One has something to say about this face; the other
+    # has nothing to say about anything, and a resident's name published
+    # on the strength of a broken model is noise, not a warning.
     assert (
         module._one_identity(_engine()[0], _stretch(_walking_up()), Broken())
         is None
@@ -1399,3 +1404,24 @@ def test_the_run_reports_how_far_apart_the_eyes_were_in_every_frame():
     seen = module._seen(_engine()[0], (), take, judged=False, liveness=_LIVE)
 
     assert seen["spacings"] == apart
+
+
+def test_the_reply_says_whether_the_named_frame_was_vouched_for():
+    """It travels because the Home Assistant side decides what it means.
+
+    The worker measures; it does not get to quietly call a name certain.
+    """
+    module = _load_worker()
+    take = SimpleNamespace(settled_part=_stretch(_walking_up()))
+
+    vouched = module._seen(
+        _engine()[0], (), take, judged=True, liveness=_LIVE
+    )
+    assert vouched["vector"] is not None and vouched["vouched"] is True
+
+    doubted = module._seen(
+        _engine()[0], (), take, judged=True,
+        liveness=_Alive(module.LIVE_ENOUGH - 0.01),
+    )
+    # The name still travels; nothing vouches for the frame it came off.
+    assert doubted["vector"] is not None and doubted["vouched"] is False

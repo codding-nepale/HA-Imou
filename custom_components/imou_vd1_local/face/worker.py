@@ -420,7 +420,7 @@ def _seen(engine, models, take, judged, liveness) -> dict:
     if not stretch.frames:
         return {
             "boxes": [], "landmarks": [], "vector": None,
-            "at": None, "spacings": [],
+            "at": None, "spacings": [], "vouched": False,
         }
     # The frame showing the face largest, and **the same one** the vector
     # is taken from: a box drawn over one frame while the name came off
@@ -433,10 +433,12 @@ def _seen(engine, models, take, judged, liveness) -> dict:
     face = stretch.faces[at]
     boxes = [[float(one) for one in face.box]]
     marks = [[[float(x), float(y)] for x, y in face.landmarks]]
-    vector = None
+    vector, vouched = None, False
     if judged:
         try:
-            vector = _one_identity(engine, stretch, liveness)
+            named = _one_identity(engine, stretch, liveness)
+            if named is not None:
+                vector, vouched = named
         except Exception as error:  # noqa: BLE001
             # Not having a name is an answer; refusing the whole run over
             # it would throw away the liveness nobody else can give.
@@ -445,6 +447,12 @@ def _seen(engine, models, take, judged, liveness) -> dict:
         "boxes": boxes[:MOST_FACES],
         "landmarks": marks[:MOST_FACES],
         "vector": vector,
+        # Whether the single frame that vector was read off passed the
+        # spoof model on its own account. Sent rather than acted on here:
+        # a name nothing vouches for is still the warning that a
+        # photograph of somebody who lives here is at the door, and
+        # throwing it away left that attack looking like a stranger.
+        "vouched": bool(vouched),
         # When, on the run's own clock. It is what lets a clip be read
         # again at its full size for the one frame that matters, instead
         # of enrolling somebody from the narrow copy the engine saw.
@@ -504,12 +512,14 @@ def _one_identity(engine, stretch, liveness):
     # single pair leaves: the one frame identity is read from is also a
     # frame the spoof model was willing to vouch for.
     try:
-        if liveness.score(stretch.frames[best], faces[best]) < LIVE_ENOUGH:
-            return None
+        vouched = liveness.score(stretch.frames[best], faces[best]) >= LIVE_ENOUGH
     except Exception as error:  # noqa: BLE001
-        # Not optional, and not defaulted either: a caller that forgot the
-        # model would otherwise get a vector with nothing vouching for the
-        # frame it came off, silently.
+        # **A model that could not be run gives no name at all**, which is
+        # not what a model that looked and refused gives. One of them has
+        # something to say about the face and the other has nothing about
+        # anything -- and putting a resident's name on the bus on the
+        # strength of a broken model is not a warning, it is noise. It
+        # also saves the 427 ms the namer would cost to say it.
         print(f"face worker: the named frame was not scored: {error}",
               file=sys.stderr)
         return None
@@ -522,7 +532,7 @@ def _one_identity(engine, stretch, liveness):
         vector, namer.vector(stretch.frames[beside], faces[beside])
     ) < BESIDE_ITSELF:
         return None
-    return [float(one) for one in vector]
+    return [float(one) for one in vector], vouched
 
 
 def _beside(engine, stretch, best: int):

@@ -50,6 +50,10 @@ SEEN = client.Sighting(
     boxes=((10.0, 20.0, 80.0, 100.0),),
     landmarks=((((0.0, 0.0),) * 5),),
     vector=None,
+    # The frame the name would come off passed the spoof model on its own
+    # account. Without it every answer here would be "undetermined", which
+    # is a different test.
+    vouched=True,
 )
 # What `look` gives back once it has had a chance to name the face: the
 # same verdict with the outcome written into its conditions.

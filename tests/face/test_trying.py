@@ -42,12 +42,18 @@ def verdict_of(name: str = "live", **conditions) -> Verdict:
     )
 
 
-def seen(name: str = "live", at: float | None = 1.75, **conditions) -> Sighting:
+def seen(
+    name: str = "live",
+    at: float | None = 1.75,
+    vouched: bool = True,
+    **conditions,
+) -> Sighting:
     return Sighting(
         verdict=verdict_of(name, **conditions),
         boxes=((10.0, 20.0, 80.0, 100.0),),
         landmarks=((((0.0, 0.0),) * 5),),
         vector=(1.0, 0.0),
+        vouched=vouched,
         at=at,
     )
 
@@ -309,3 +315,32 @@ async def test_a_clip_with_no_face_claims_no_size(hass, clip):
     got = await trying.on_clip(hass, clip.entry, CLIP, seconds=30.0)
 
     assert got["face_px"] is None
+
+
+async def test_a_name_nothing_vouched_for_is_not_offered_to_be_kept(hass, clip):
+    """The warning stands; the sample does not.
+
+    The run still says who it resembles -- that is the one thing an
+    attack in progress tells you -- but the frame the name came off is a
+    frame the spoof model would not vouch for, and keeping it as
+    somebody's face would compare every later visit against it.
+    """
+    clip.answer = seen("live", vouched=False)
+    clip.named = (naming.Named("maman", 0.95, certain=True), 0.95)
+
+    got = await trying.on_clip(hass, clip.entry, CLIP, seconds=30.0)
+
+    # The frame is still held -- the page is entitled to be told why it
+    # cannot be kept, rather than to find the offer quietly missing --
+    # and naming anybody from it is refused, in the same words as a run
+    # that bound no identity at all.
+    from custom_components.imou_vd1_local.face import sightings
+
+    held = sightings.take(hass, got["sighting"], clip.entry.entry_id)
+    assert held is not None and held.vector is None
+    assert sightings.refusal(held) == "unbound"
+    # Still said to resemble her -- that is the whole point of keeping
+    # the name -- and not called a living person.
+    assert got["outcome"] == naming.KNOWN_UNSURE
+    assert got["maybe_person"] == "maman" and got["person"] is None
+    assert got["certain"] is False

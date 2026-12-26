@@ -259,6 +259,7 @@ async def _name_and_show(
         verdict.name,
         judged=bool(sighting.boxes),
         crowded=int(verdict.conditions.get("crowded") or 0),
+        vouched=sighting.vouched,
     )
     # **Who it was is only actionable if they were really there.** A
     # photograph of the person who lives here, held up to the peephole,

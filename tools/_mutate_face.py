@@ -559,6 +559,19 @@ MUTATIONS += [
      "    return _inside(root, path) and path.is_file()",
      "def _clip_exists(root: Path, name: str) -> bool:\n    path = root / name\n"
      "    return path.is_file()", T_PANEL, "new"),
+    ("name: a doubt lowers an answer and never raises one", NAMING,
+     '    if not vouched and liveness == "live":\n'
+     '        liveness = "undetermined"',
+     "    pass", T_FACE, "new"),
+    ("reply: whether the named frame was vouched for", WORKER,
+     '        "vouched": bool(vouched),', '        "vouched": True,',
+     T_FACE, "new"),
+    ("reply: a vouch is a yes or a no", PROTOCOL,
+     "    if not isinstance(vouched, bool):", "    if False:",
+     T_FACE, "new"),
+    ("clip: an unvouched frame is not kept as anybody", TRYING,
+     "            sighting.vector if sighting.vouched else None,",
+     "            sighting.vector,", T_TRYING, "new"),
     ("clip: the score says what size it came off", TRYING,
      '        "face_px": naming.face_px(sighting),', '        "face_px": None,',
      T_TRYING, "new"),
@@ -754,6 +767,48 @@ MUTATIONS += [
     ("clip: a moment that is not a moment is refused", REPLAY_PY,
      "    if not 0.0 <= when <= LONGEST or when != when:", "    if False:",
      T_REPLAY_PY, "new"),
+]
+
+
+VERDICT = "custom_components/imou_vd1_local/vision/verdict.py"
+FOLLOW = "custom_components/imou_vd1_local/vision/follow.py"
+TAKE = "custom_components/imou_vd1_local/vision/take.py"
+T_F = "tests/vision/test_follow.py"
+T_T = "tests/vision/test_take.py"
+T_B = "tests/vision/test_follow.py tests/vision/test_take.py"
+
+MUTATIONS += [
+    ("carry: a sliver is not a face", FOLLOW,
+     "        if max(box[2], box[3]) / min(box[2], box[3]) > WIDEST_SHAPE:",
+     "        if False:", T_F, "audit"),
+    ("read: the landmark measures get the detections", VERDICT,
+     "        \"micro_motion\": micro_motion(spot.faces, spot.times),\n"
+     "        \"parallax\": parallax(spot.faces, spot.times),",
+     "        \"micro_motion\": micro_motion(take.faces, take.times),\n"
+     "        \"parallax\": parallax(take.faces, take.times),",
+     "tests/vision/test_verdict.py", "audit"),
+    ("name: a run with no name is not doubted", NAMING,
+     "    if named is not None and not vouched", "    if not vouched",
+     T_FACE, "audit"),
+    ("carry: the appearance bar", FOLLOW,
+     "found.held < HOLDS", "found.held < -2.0", T_B, "new"),
+    ("carry: the wall of the search", FOLLOW,
+     "or found.at_the_wall:", "or False:", T_F, "new"),
+    ("carry: the way back", FOLLOW,
+     "if returned > RETURNS:", "if False:", T_B, "new"),
+    ("carry: the reach in frames", FOLLOW,
+     "if self._since > REACH:", "if False:", T_B, "new"),
+    ("carry: the reach on the clock", FOLLOW,
+     "if not self._when <= float(when) <= self._when + SINCE:",
+     "if False:", T_F, "new"),
+    ("carry: no track on the every-frame path", TAKE,
+     "if face is not None and every > 1",
+     "if face is not None and every > 0",
+     "tests/vision/test_take.py tests/face/test_client.py", "new"),
+    ("carry: every must be at least one", TAKE,
+     "if every < 1:", "if False:", T_T, "new"),
+    ("carry: landmarks get only the detections", TAKE,
+     "if not isinstance(face, Carried)", "if True", T_T, "new"),
 ]
 
 

@@ -101,6 +101,11 @@ class Sighting:
     boxes: tuple[tuple[float, ...], ...] = ()
     landmarks: tuple[tuple[tuple[float, float], ...], ...] = ()
     vector: tuple[float, ...] | None = None
+    #: Whether the one frame ``vector`` was read off passed the spoof
+    #: model on its own account. A vector without it is still worth
+    #: comparing -- "a picture of maman is at your door" is the warning
+    #: an attack gives -- but it is never a certainty.
+    vouched: bool = False
     #: When, on the run's own clock, the described frame was taken.
     at: float | None = None
     #: How far apart the eyes were, frame by frame, in the pixels of the
@@ -384,6 +389,7 @@ class Worker:
                         for one in seen["landmarks"]
                     ),
                     vector=None if seen["vector"] is None else tuple(seen["vector"]),
+                    vouched=seen["vouched"],
                     at=seen["at"],
                     spacings=tuple(seen["spacings"]),
                 )

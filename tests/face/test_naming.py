@@ -192,3 +192,52 @@ def test_a_liveness_nobody_recognises_is_undecided_not_safe():
     # is a word it cannot weigh.
     assert naming.outcome(known(), "excellent") == naming.KNOWN_UNSURE
     assert naming.outcome(None, "") == naming.STRANGER_UNSURE
+
+
+# -- a name the spoof model would not vouch for -------------------------------
+
+
+def test_a_name_nothing_vouched_for_is_never_called_living():
+    """The warning worth keeping, without the certainty that is not there.
+
+    The frame a name is read off is scored on its own account. When it
+    fails that, the run may still have measured a living person over its
+    whole length -- so refusing the name outright announced a resident as
+    a stranger, and announced a photograph of a resident as a stranger
+    too. Both are worse answers than the truth: somebody who looks like
+    this person, and a frame nothing would vouch for.
+    """
+    her = naming.Named(person_id="p1", similarity=0.9, certain=True)
+
+    assert naming.outcome(her, "live", vouched=False) == naming.KNOWN_UNSURE
+    assert naming.outcome(her, "live") == naming.KNOWN_LIVE
+
+
+def test_an_accusation_survives_the_doubt_it_is_made_of():
+    """"A picture of maman is at your door" is the sentence that matters.
+
+    Degrading it to "somebody unknown" would throw away the one warning
+    an attack in progress gives.
+    """
+    her = naming.Named(person_id="p1", similarity=0.9, certain=True)
+
+    assert naming.outcome(her, "spoof", vouched=False) == naming.KNOWN_SPOOF
+
+
+def test_a_run_with_no_name_is_not_doubted_for_the_name_it_has_not_got():
+    """The doubt is about one frame, and only a name comes off one frame.
+
+    A run refused an identity on geometry -- two people, a hole in the
+    track, a picture repeated -- vouches for nothing because it never
+    named anybody. Reading that as doubt about the *run* would quietly
+    stop "a real person nobody knows is at the door" from being said
+    whenever two people stand on the step.
+    """
+    assert naming.outcome(None, "live", vouched=False) == naming.STRANGER_LIVE
+    assert naming.outcome(None, "undetermined", vouched=False) == (
+        naming.STRANGER_UNSURE
+    )
+    # And a doubt still cannot lift one.
+    assert naming.outcome(None, "spoof", vouched=False) == (
+        naming.STRANGER_SPOOF
+    )

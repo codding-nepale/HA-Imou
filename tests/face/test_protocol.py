@@ -559,3 +559,19 @@ def test_spacings_that_are_not_spacings_are_refused(spacings):
 
 def test_no_spacings_at_all_is_not_a_fault():
     assert protocol.seen_from_header(_seen())["spacings"] == []
+
+
+def test_a_vouch_is_a_yes_or_a_no_and_nothing_else():
+    assert protocol.seen_from_header(_seen(vouched=True))["vouched"] is True
+    assert protocol.seen_from_header(_seen(vouched=False))["vouched"] is False
+
+
+@pytest.mark.parametrize("vouched", [1, "true", [], {"vouched": True}, 1.0])
+def test_a_vouch_that_is_not_a_yes_or_a_no_is_refused(vouched):
+    with pytest.raises(protocol.ProtocolError, match="not a vouch"):
+        protocol.seen_from_header(_seen(vouched=vouched))
+
+
+def test_a_reply_that_says_nothing_vouches_for_nothing():
+    """Absent is not a pass. The two sides ship together."""
+    assert protocol.seen_from_header(_seen())["vouched"] is False
