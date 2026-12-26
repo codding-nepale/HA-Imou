@@ -8,6 +8,7 @@ refusal writes nothing.
 
 from __future__ import annotations
 
+import dataclasses
 import types
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -330,3 +331,48 @@ async def test_a_calibration_that_fails_does_not_block_the_next_one(hass, door):
 
     door.frames = 20
     assert await wizard.measure(hass, ENTRY, "near")
+
+
+async def test_a_peephole_reloaded_mid_measurement_writes_nothing(hass, door):
+    # The take and the scoring are a minute or more together. A near phase
+    # written down after a reload would later be weighed against a far
+    # phase of a different runtime -- two runs told apart by nothing.
+    door.rule = _seen
+
+    class _Swapping(_Worker):
+        async def score(self, frames, sizes):
+            hass.data[DOMAIN] = {ENTRY.entry_id: SimpleNamespace(stream=object())}
+            return await _Worker.score(self, frames, sizes)
+
+    door.worker = _Swapping(door)
+
+    with pytest.raises(wizard.CalibrationError, match="reloaded"):
+        await wizard.measure(hass, ENTRY, "near")
+
+
+async def test_a_peephole_that_leaves_always_on_video_mid_measurement(hass, door):
+    door.rule = _seen
+
+    class _Dozing(_Worker):
+        async def score(self, frames, sizes):
+            hass.data[POWER_MODE_DATA] = {ENTRY.entry_id: 0}
+            return await _Worker.score(self, frames, sizes)
+
+    door.worker = _Dozing(door)
+
+    with pytest.raises(wizard.CalibrationError, match="left always-on video"):
+        await wizard.measure(hass, ENTRY, "near")
+
+
+async def test_a_threshold_outside_what_may_be_set_is_never_written(hass, door):
+    # The calibration is the one writer that does not pass through the
+    # page's validation, so it carries the same bound itself.
+    await _measured(hass, door)
+    held = hass.data[wizard.FACE_CALIBRATION_DATA][ENTRY.entry_id]
+    held.choice = dataclasses.replace(held.choice, threshold=0.05)
+    recorder = SimpleNamespace(store=_Store())
+
+    with pytest.raises(wizard.CalibrationError, match="outside what may be set"):
+        await wizard.accept(hass, ENTRY, recorder)
+
+    assert recorder.store.written == {}

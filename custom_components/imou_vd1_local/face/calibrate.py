@@ -90,7 +90,10 @@ class Choice:
 
 
 def _weigh(
-    near: Sequence[Reading], far: Sequence[Reading], ceiling: float
+    near: Sequence[Reading],
+    far: Sequence[Reading],
+    ceiling: float,
+    floor: float,
 ) -> dict[str, Any]:
     """One size, weighed on its own. Always returns its evidence."""
     far_max = max((r.score for r in far), default=0.0)
@@ -121,11 +124,24 @@ def _weigh(
     found["near_median"] = round(middle, 4)
     # Halfway between the worst the scene offered and the ordinary sighting
     # of a face: as low as it can go without nearing the one, as high as it
-    # can without losing the other.
-    threshold = min(max((far_max + middle) / 2, bar), ceiling)
-    found["threshold"] = round(threshold, 3)
+    # can without losing the other. Then held inside the bounds the caller
+    # sets -- never under the floor, never over what the model shipped with.
+    threshold = round(min(max((far_max + middle) / 2, bar, floor), ceiling), 3)
+    found["threshold"] = threshold
     found["seen_at_threshold"] = sum(1 for r in near if r.score >= threshold)
     found["false_alarms_at_threshold"] = sum(1 for r in far if r.score >= threshold)
+    # **The clamps can disagree with the measurement, and then the
+    # measurement wins.** `min` runs last, so a ceiling below `far_max +
+    # MARGIN` drags the bar back down to where the scene reaches it: a door
+    # whose radiator scores 0.90, against a model shipped at 0.90, would
+    # come out "measured" while the page said nothing was raised at a
+    # distance and something was. Counted rather than reasoned about,
+    # because the count is the claim being made.
+    if found["false_alarms_at_threshold"]:
+        found["threshold"] = None
+        found["refused"] = (
+            "no bar both sees the face and ignores what stands at a distance"
+        )
     return found
 
 
@@ -133,6 +149,7 @@ def choose(
     near: dict[int, Sequence[Reading]],
     far: dict[int, Sequence[Reading]],
     ceiling: float,
+    floor: float,
 ) -> Choice:
     """The size and threshold to use at this door, or a refusal.
 
@@ -140,16 +157,22 @@ def choose(
     input size, both phases having been scored from the same frames.
     ``ceiling`` is the bundle's own ``score_threshold``: a measurement may
     lower the bar, never raise it above what the model was shipped with.
+    ``floor`` is how far down it may go: below it the detector starts
+    answering about the corridor rather than about a face, and that is the
+    same bound the settings page enforces by hand. Both writers share it,
+    so neither can set what the other would have refused.
 
     **The cheapest size that separates wins.** The smaller is a quarter of
     the work for the same face, so it is tried first and the larger one is
     the fallback rather than the default.
     """
     weighed = {
-        size: _weigh(near.get(size, ()), far.get(size, ()), ceiling)
+        size: _weigh(near.get(size, ()), far.get(size, ()), ceiling, floor)
         for size in sorted(set(near) | set(far))
     }
-    evidence: dict[str, Any] = {"by_size": weighed, "ceiling": ceiling}
+    evidence: dict[str, Any] = {
+        "by_size": weighed, "ceiling": ceiling, "floor": floor,
+    }
     for size, found in weighed.items():  # sorted, so the cheapest first
         if found["threshold"] is not None:
             share = found["seen_at_threshold"] / found["near_frames"]

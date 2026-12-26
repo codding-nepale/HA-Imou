@@ -43,6 +43,7 @@ from ..const import (
     FACE_MODELS,
     FACE_SCORE_BATCH,
     FACE_SCORE_SIZES,
+    FACE_THRESHOLD_FLOOR,
     POWER_MODE_AOV,
 )
 from .asking import _Faces, _import, _mode
@@ -149,6 +150,18 @@ async def _measure(
 
     readings = await _score_in_batches(hass, client, pictures)
 
+    # The take and the scoring together are a minute or more, and the
+    # peephole can be reloaded or taken out of always-on video inside it.
+    # A near phase written down then would be weighed, later, against a far
+    # phase of a different peephole or a different power mode -- two runs
+    # told apart by nothing.
+    if hass.data.get(DOMAIN, {}).get(entry.entry_id) is not runtime:
+        raise CalibrationError("the peephole was reloaded during the measurement")
+    if _mode(hass, entry) != POWER_MODE_AOV:
+        raise CalibrationError(
+            "the peephole left always-on video during the measurement"
+        )
+
     if phase == NEAR:
         held[entry.entry_id] = _Calibration(
             near=readings, near_frames=len(pictures)
@@ -166,7 +179,7 @@ async def _measure(
     state.far_frames = len(pictures)
     ceiling = await _ceiling(hass, bundles[DETECTOR])
     state.choice = await hass.async_add_executor_job(
-        calibrate.choose, state.near, readings, ceiling
+        calibrate.choose, state.near, readings, ceiling, FACE_THRESHOLD_FLOOR
     )
     return {
         "phase": FAR,
@@ -190,6 +203,14 @@ async def accept(hass: HomeAssistant, entry: ConfigEntry, recorder: Any) -> dict
     if choice.threshold is None:
         raise CalibrationError(
             f"nothing was measured that could be used: {choice.why}"
+        )
+    # Checked again here, and not because `choose` is doubted: this is the
+    # one writer that does not pass through the page's own validation, and
+    # two writers that disagree about a bound is how one of them ends up
+    # setting what the other would have refused.
+    if not FACE_THRESHOLD_FLOOR <= choice.threshold <= 1.0:
+        raise CalibrationError(
+            f"a threshold of {choice.threshold} is outside what may be set"
         )
     written = await recorder.store.async_set(
         entry.entry_id,
