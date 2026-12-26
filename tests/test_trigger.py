@@ -3,6 +3,8 @@ what it holds awake -- never for longer than it was asked to."""
 
 from __future__ import annotations
 
+import dataclasses
+
 import asyncio
 import sys
 import types
@@ -11,6 +13,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.components import persistent_notification as pn
 from homeassistant.components.stream.const import (
     ATTR_STREAMS,
@@ -23,6 +26,8 @@ from custom_components.imou_vd1_local import trigger as trigger_module
 from custom_components.imou_vd1_local.const import (
     DOMAIN,
     FACE_EVENT,
+    FACE_PRIVATE,
+    FACE_SIGNAL,
     PREWARM_GRACE,
 )
 from custom_components.imou_vd1_local.panel import PANEL_URL_PATH
@@ -1236,6 +1241,67 @@ async def test_what_was_seen_is_said_on_the_bus(hass, made, entry, asked):
     assert said["entry_id"] == entry.entry_id
     assert said["name"] == "live" and said["why"] == "a face"
     assert said["frames"] == 12 and said["seconds"] == 7.7
+
+
+async def test_who_it_was_never_reaches_the_bus(hass, made, entry, asked):
+    """Home Assistant's recorder listens to the whole bus.
+
+    `MATCH_ALL`, every event not explicitly excluded, with its data,
+    written to the database and kept for as long as the owner keeps
+    their history. So a timestamped row per sighting naming a person
+    would be a record of a household's comings and goings, made by
+    default, that nobody asked for.
+
+    The event says what happened. The entity beside it says who, in
+    process, where the recorder is not listening.
+    """
+    asked.answer = dataclasses.replace(
+        asked.answer,
+        conditions={
+            "outcome": "known_live",
+            "person": "a" * 32,
+            "maybe_person": None,
+            "certain": True,
+            "resembles": 0.91,
+            "face_px": 71,
+            # Not identity, and the sensor beside this needs it.
+            "metres": 1.2,
+        },
+    ) if dataclasses.is_dataclass(asked.answer) else SimpleNamespace(
+        **{
+            **vars(asked.answer),
+            "conditions": {
+                "outcome": "known_live",
+                "person": "a" * 32,
+                "maybe_person": None,
+                "certain": True,
+                "resembles": 0.91,
+                "face_px": 71,
+                "metres": 1.2,
+            },
+        }
+    )
+    events: list = []
+    handed: list = []
+    hass.bus.async_listen(FACE_EVENT, lambda event: events.append(event.data))
+    async_dispatcher_connect(
+        hass, f"{FACE_SIGNAL}_{entry.entry_id}", handed.append
+    )
+    await chosen(made.store, entry, face_enabled=True)
+    made.listen()
+
+    await arrive(hass, MOTION, "on")
+    await hass.async_block_till_done()
+
+    [said] = events
+    assert not FACE_PRIVATE & set(said["conditions"]), said["conditions"]
+    # What happened still travels, and so does the distance.
+    assert said["name"] == "live"
+    assert said["conditions"]["metres"] == 1.2
+    # And this integration's own entities were handed the whole of it.
+    [whole] = handed
+    assert whole["conditions"]["person"] == "a" * 32
+    assert whole["conditions"]["outcome"] == "known_live"
 
 
 async def test_nothing_is_said_when_the_recogniser_failed(

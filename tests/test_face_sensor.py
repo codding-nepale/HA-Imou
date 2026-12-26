@@ -15,7 +15,13 @@ from types import SimpleNamespace
 import pytest
 from homeassistant.const import EntityCategory
 
-from custom_components.imou_vd1_local.const import FACE_EVENT
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+
+from custom_components.imou_vd1_local.const import (
+    FACE_EVENT,
+    FACE_PRIVATE,
+    FACE_SIGNAL,
+)
 from custom_components.imou_vd1_local.sensor import VD1FaceSensor
 
 ENTRY_ID = "entry-1"
@@ -37,8 +43,15 @@ def _sensor(hass):
     return made
 
 
-async def _said(hass, **data):
-    hass.bus.async_fire(FACE_EVENT, {"entry_id": ENTRY_ID, **data})
+async def _said(hass, entry_id: str = ENTRY_ID, **data):
+    """One run, handed to the entities the way the trigger hands it.
+
+    In process, never through the bus: the recorder listens to the whole
+    bus, and a run carries who was at the door.
+    """
+    async_dispatcher_send(
+        hass, f"{FACE_SIGNAL}_{entry_id}", {"entry_id": entry_id, **data}
+    )
     await hass.async_block_till_done()
 
 
@@ -92,10 +105,7 @@ async def test_another_door_is_another_sensor(hass):
     made = _sensor(hass)
     await made.async_added_to_hass()
 
-    hass.bus.async_fire(
-        FACE_EVENT, {"entry_id": "somebody-elses-door", "name": "live"}
-    )
-    await hass.async_block_till_done()
+    await _said(hass, entry_id="somebody-elses-door", name="live")
 
     assert made.native_value is None and made.wrote == []
 
@@ -205,3 +215,6 @@ def test_who_was_at_the_door_is_not_written_to_the_database():
     # And the verdict itself is recorded: how often this door reads a
     # spoof is exactly the history worth having.
     assert "why" not in VD1FaceSensor._unrecorded_attributes
+    # One list, so the entity and the bus cannot come to disagree about
+    # what counts as who.
+    assert VD1FaceSensor._unrecorded_attributes is FACE_PRIVATE

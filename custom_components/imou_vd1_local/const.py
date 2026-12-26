@@ -732,6 +732,26 @@ FACE_CALIBRATION_DATA = f"{DOMAIN}_face_calibration"
 # then act on "a living person arrived" without this integration having
 # to guess what anyone would want done about it.
 FACE_EVENT = f"{DOMAIN}_face"
+
+#: Where a run is handed to this integration's own entities: in process,
+#: and never through the bus. **Home Assistant's recorder listens to the
+#: whole bus** -- `MATCH_ALL`, every event not explicitly excluded, with
+#: its data, into the database -- so anything fired there is kept for as
+#: long as the owner keeps their history.
+FACE_SIGNAL = f"{DOMAIN}_face_seen"
+
+#: What the bus never carries. The event says **what happened**: a living
+#: person, a photograph, nothing decided. It does not say **who**, because
+#: a timestamped row per sighting naming a person is a record of a
+#: household's comings and goings, and nobody asked for one.
+#:
+#: Nothing is lost by it. The entity beside it carries all of this live,
+#: so an automation triggers on the state and reads who from the
+#: attributes in the same breath -- which is the ordinary way to write
+#: one in Home Assistant anyway.
+FACE_PRIVATE = frozenset(
+    {"outcome", "person", "maybe_person", "certain", "resembles", "face_px"}
+)
 # Where the face debug camera puts itself while it exists, by device, so
 # that a run can hand it what it saw. Empty whenever the option is off:
 # the entity is then not there at all, and nothing has anywhere to draw.

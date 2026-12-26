@@ -32,10 +32,17 @@ from typing import Any
 from homeassistant.components import persistent_notification
 from homeassistant.const import EVENT_STATE_CHANGED
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 
-from .const import DOMAIN, FACE_EVENT, PREWARM_GRACE
+from .const import (
+    DOMAIN,
+    FACE_EVENT,
+    FACE_PRIVATE,
+    FACE_SIGNAL,
+    PREWARM_GRACE,
+)
 from .panel import PANEL_URL_PATH
 from .store import VD1Store
 
@@ -227,16 +234,31 @@ class VD1Trigger:
         except Exception:  # noqa: BLE001
             _LOGGER.debug("VD1: the recogniser could not be asked", exc_info=True)
             return
+        said = {
+            "entry_id": self._entry_id,
+            **{
+                field: getattr(verdict, field)
+                for field in (
+                    "name", "score", "why", "signals", "words",
+                    "conditions", "frames", "seconds",
+                )
+            },
+        }
+        # This integration's own entities, in process: they are handed the
+        # whole run, including who it was.
+        async_dispatcher_send(
+            self._hass, f"{FACE_SIGNAL}_{self._entry_id}", said
+        )
+        # And the bus, which the recorder writes down whole. The same run
+        # with the identity taken out of it: what happened, never who.
         self._hass.bus.async_fire(
             FACE_EVENT,
             {
-                "entry_id": self._entry_id,
-                **{
-                    field: getattr(verdict, field)
-                    for field in (
-                        "name", "score", "why", "signals", "words",
-                        "conditions", "frames", "seconds",
-                    )
+                **said,
+                "conditions": {
+                    key: value
+                    for key, value in (said.get("conditions") or {}).items()
+                    if key not in FACE_PRIVATE
                 },
             },
         )

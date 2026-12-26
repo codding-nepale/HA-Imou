@@ -23,8 +23,12 @@ from .const import (
     DOMAIN,
     FACE_EVENT,
     FACE_FURTHEST_STAND,
+    FACE_PRIVATE,
+    FACE_SIGNAL,
     NAMED_CAPABILITIES,
 )
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+
 from .coordinator import STATE, VD1Coordinator
 from .entity import VD1Entity
 from .recorder import async_recorder_for
@@ -250,9 +254,7 @@ class VD1FaceSensor(VD1Entity, SensorEntity):
     #:
     #: The identifiers are opaque either way: the bus carries the id a
     #: person was given here, never their name.
-    _unrecorded_attributes = frozenset(
-        {"person", "maybe_person", "certain", "resembles", "outcome", "face_px"}
-    )
+    _unrecorded_attributes = FACE_PRIVATE
 
     _attr_translation_key = "face_last"
     _attr_icon = "mdi:face-recognition"
@@ -269,8 +271,13 @@ class VD1FaceSensor(VD1Entity, SensorEntity):
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
+        # The dispatcher and not the bus: the run reaches this entity
+        # whole, including who it was, without that passing through the
+        # place the recorder writes down.
         self.async_on_remove(
-            self.hass.bus.async_listen(FACE_EVENT, self._face_said)
+            async_dispatcher_connect(
+                self.hass, f"{FACE_SIGNAL}_{self._entry_id}", self._face_said
+            )
         )
 
     @property
@@ -282,8 +289,7 @@ class VD1FaceSensor(VD1Entity, SensorEntity):
         return dict(self._why)
 
     @callback
-    def _face_said(self, event: Event) -> None:
-        data = event.data
+    def _face_said(self, data: dict[str, Any]) -> None:
         if data.get("entry_id") != self._entry_id:
             return
         name = data.get("name")
