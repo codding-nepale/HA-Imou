@@ -270,7 +270,23 @@ def seen_from_header(data: Any) -> dict:
         ):
             raise ProtocolError(f"not an identity vector: {vector!r:.80}")
         vector = [float(one) for one in vector]
-    return {"boxes": boxes, "landmarks": kept_marks, "vector": vector}
+    when = data.get("at")
+    # A number, and nothing more than that. The run's clock counts from
+    # its own first frame, and this integration's ffmpeg clocks **can go
+    # backwards** -- a reconnect, a stream discontinuity -- which puts a
+    # later frame before the first one and makes this negative. Refusing
+    # a negative here would throw away the whole reply, liveness and all,
+    # and stop the worker, on a run where nothing was wrong but a clock.
+    # Whoever reads this to seek into a recording checks it against that
+    # recording, which is the only place the range is known.
+    if when is not None and not _number(when):
+        raise ProtocolError(f"not a time: {when!r:.80}")
+    return {
+        "boxes": boxes,
+        "landmarks": kept_marks,
+        "vector": vector,
+        "at": None if when is None else float(when),
+    }
 
 
 def _rows(

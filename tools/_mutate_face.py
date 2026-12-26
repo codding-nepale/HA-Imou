@@ -583,6 +583,28 @@ MUTATIONS += [
     ("panel: a size is an int and one of ours", PANEL_PY,
      "                type(value) is not int or value not in FACE_SCORE_SIZES",
      "                value not in FACE_SCORE_SIZES", T_PANEL, "new"),
+    ("name: the frame it is read from looks live by itself", WORKER,
+     "        if liveness.score(stretch.frames[best], faces[best]) "
+     "< LIVE_ENOUGH:\n            return None",
+     "        liveness.score(stretch.frames[best], faces[best])",
+     T_FACE, "new"),
+    ("name: a model that throws withholds the name", WORKER,
+     '        print(f"face worker: the named frame was not scored:'
+     ' {error}",\n              file=sys.stderr)\n        return None',
+     '        print(f"face worker: the named frame was not scored:'
+     ' {error}",\n              file=sys.stderr)', T_FACE, "new"),
+    ("protocol: a time is a number and nothing else", PROTOCOL,
+     "    if when is not None and not _number(when):", "    if False:",
+     T_FACE, "audit"),
+    ("name: the face and not the frame is what must differ", WORKER,
+     "    here = _face_of(stretch, best)", "    here = stretch.frames[best]",
+     T_FACE, "audit"),
+    ("name: never checked against a copy of itself", WORKER,
+     "    beside = _beside(engine, stretch, best)\n"
+     "    if beside is None:\n        return None",
+     "    beside = min(best + 1, len(stretch.frames) - 1)", T_FACE, "new"),
+    ("name: a clock saying nothing fails closed", WORKER,
+     "    if not step:", "    if False:", T_FACE, "new"),
 ]
 
 

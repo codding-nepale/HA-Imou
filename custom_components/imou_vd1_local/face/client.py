@@ -79,11 +79,18 @@ class _Refusal(Exception):
 class Sighting:
     """What one run came back with: the verdict, and what was seen.
 
-    ``boxes`` and ``landmarks`` describe the **last** kept frame, which is
-    the one closest to now -- a box drawn over an older frame would be a
-    box in the wrong place. ``vector`` is the identity of the one face the
-    run was about, and ``None`` when there was not exactly one: a name put
-    to the wrong one of two is worse than no name.
+    ``boxes`` and ``landmarks`` describe the frame that showed the face
+    **largest**, which is the one a name has the best chance of being
+    read off, and ``at`` says when in the run that was. All three
+    describe the same frame on purpose: a box about one picture and a
+    name about another are two answers, and whoever reads them together
+    is entitled to assume they belong together. What that costs is that
+    the frame may not be the newest one, so anything drawing these says
+    how old they are rather than implying they are now.
+
+    ``vector`` is the identity of the one face the run was about, and
+    ``None`` when there was not exactly one: a name put to the wrong one
+    of two is worse than no name.
 
     The vector never leaves this process for anywhere but the comparison
     against the people enrolled here. It is not put on the bus, not drawn
@@ -94,6 +101,8 @@ class Sighting:
     boxes: tuple[tuple[float, ...], ...] = ()
     landmarks: tuple[tuple[tuple[float, float], ...], ...] = ()
     vector: tuple[float, ...] | None = None
+    #: When, on the run's own clock, the described frame was taken.
+    at: float | None = None
 
 
 class ScoringFailed(Exception):
@@ -371,6 +380,7 @@ class Worker:
                         for one in seen["landmarks"]
                     ),
                     vector=None if seen["vector"] is None else tuple(seen["vector"]),
+                    at=seen["at"],
                 )
         except BaseException:
             await self._stop()

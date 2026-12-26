@@ -8,6 +8,7 @@ mid-write is a real thing to find on a disk.
 from __future__ import annotations
 
 import asyncio
+import io
 import shutil
 import subprocess
 from pathlib import Path
@@ -188,3 +189,111 @@ def test_a_clip_that_said_nothing_about_its_size_is_refused():
 def test_a_size_that_is_not_what_was_asked_for_is_refused(said):
     with pytest.raises(replay.ReplayError, match="pictures are"):
         replay._said_size(said)
+
+
+# -- one frame, at full size, from the moment a name was read off it ---------
+
+
+def test_the_still_is_asked_for_at_the_moment_the_name_came_from():
+    """The seek is before the input, and one frame comes back.
+
+    ``-ss`` in front of ``-i`` seeks by keyframe before decoding, which
+    is what makes a still out of a half-hour recording cost no more than
+    a still out of a four-second one.
+    """
+    argv = replay.still_command(Path("/clips/arrival.mp4"), 12.5)
+
+    assert argv[:1] == ("ffmpeg",)
+    assert "-ss" in argv and argv.index("-ss") < argv.index("-i")
+    assert argv[argv.index("-ss") + 1] == "12.500"
+    assert argv[argv.index("-frames:v") + 1] == "1"
+    # No scale filter at all: the point of this frame is the pixels the
+    # engine's own copy threw away.
+    assert "-vf" not in argv
+    assert "mjpeg" in argv
+
+
+@pytest.mark.parametrize("when", [-0.5, float("nan"), float("inf"), 1e9, "soon"])
+def test_a_moment_that_is_not_a_moment_is_refused(when):
+    with pytest.raises(replay.ReplayError, match="not a moment"):
+        replay.still_command(Path("/clips/arrival.mp4"), when)
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg is not here")
+async def test_a_real_still_comes_back_as_a_picture(tmp_path):
+    clip = tmp_path / "made-here.mp4"
+    subprocess.run(
+        [
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "testsrc=size=640x360:rate=10:duration=4",
+            "-pix_fmt", "yuv420p", str(clip),
+        ],
+        check=True,
+    )
+
+    data = await replay.still_at(clip, 2.0)
+
+    # A JPEG, at the clip's own size and not the tap's narrow copy.
+    assert data[:2] == b"\xff\xd8"
+    from PIL import Image
+
+    assert Image.open(io.BytesIO(data)).size == (640, 360)
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg is not here")
+async def test_a_still_from_a_file_that_is_not_video_says_why(tmp_path):
+    not_a_clip = tmp_path / "notes.mp4"
+    not_a_clip.write_text("this is not a recording")
+
+    with pytest.raises(replay.ReplayError, match="could not be read"):
+        await replay.still_at(not_a_clip, 1.0)
+
+
+async def test_a_still_larger_than_the_cap_is_refused(monkeypatch):
+    """A bound on what comes back, not a guess about what should.
+
+    Whatever ffmpeg is pointed at, what it hands back is read into memory
+    in one piece, so the size of that piece is this side's business.
+    """
+
+    async def huge(*argv, **kwargs):
+        class Big:
+            returncode = 0
+
+            async def communicate(self):
+                return b"\xff\xd8" + b"0" * (replay.BIGGEST_STILL + 1), b""
+
+            def kill(self):
+                pass
+
+            async def wait(self):
+                return 0
+
+        return Big()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", huge)
+
+    with pytest.raises(replay.ReplayError, match="too large"):
+        await replay.still_at(Path("/clips/arrival.mp4"), 1.0)
+
+
+async def test_a_still_that_is_not_a_picture_is_refused(monkeypatch):
+    async def rubbish(*argv, **kwargs):
+        class Odd:
+            returncode = 0
+
+            async def communicate(self):
+                return b"not a jpeg at all", b""
+
+            def kill(self):
+                pass
+
+            async def wait(self):
+                return 0
+
+        return Odd()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", rubbish)
+
+    with pytest.raises(replay.ReplayError, match="no picture"):
+        await replay.still_at(Path("/clips/arrival.mp4"), 1.0)

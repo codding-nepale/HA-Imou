@@ -53,6 +53,17 @@ LONGEST = 3600.0
 #: ffmpeg says it produced.
 TALLEST = 4320
 
+#: The most a single full-size still may weigh. It is read into memory in
+#: one piece, so the bound belongs on this side rather than in a hope
+#: about what ffmpeg will produce. Eight megabytes is several times what
+#: a 2880-wide JPEG of a corridor comes to.
+BIGGEST_STILL = 8 << 20
+
+#: How long one still is given. Seeking by keyframe and decoding a single
+#: frame is a fraction of a second even on a long recording; this is here
+#: for the decode that never ends, not for the one that is slow.
+STILL_TIMEOUT = 30.0
+
 #: How ffmpeg's ``showinfo`` states the size of a frame it passed on. The
 #: size is **read from this** and never worked out from how many bytes
 #: came back: that arithmetic has more than one answer -- five pictures of
@@ -81,6 +92,77 @@ def command(path: Path, most: int, seconds: float) -> tuple[str, ...]:
         "-frames:v", str(most),
         "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1",
     )
+
+
+def still_command(path: Path, when: float) -> tuple[str, ...]:
+    """ffmpeg, told to hand back the single frame at ``when`` as a JPEG.
+
+    **At the clip's own size**, which is the whole point of asking for it:
+    the engine reads a clip at the tap's width, where the face at this
+    door measures 22 to 97 px, and a face is not kept as a sample of
+    anybody below 112. The pixels to enrol from were in the file all
+    along; this is the one frame of them that is worth going back for.
+
+    ``-ss`` goes **before** ``-i``, so ffmpeg seeks by keyframe rather
+    than decoding its way to the moment. The cost of a still out of a
+    half-hour recording is then the same as out of a four-second one --
+    and the frame can land on the keyframe before ``when`` rather than on
+    ``when`` exactly, which for a face walking up a corridor is a
+    fortieth of a second's difference and not a different person.
+    """
+    if not isinstance(when, (int, float)) or isinstance(when, bool):
+        raise ReplayError("that is not a moment in a clip")
+    when = float(when)
+    if not 0.0 <= when <= LONGEST or when != when:
+        raise ReplayError("that is not a moment in a clip")
+    return (
+        "ffmpeg", "-hide_banner", "-nostats", "-loglevel", "error",
+        "-ss", f"{when:.3f}",
+        "-i", str(path), "-an",
+        "-frames:v", "1",
+        "-c:v", "mjpeg", "-q:v", "2",
+        "-f", "image2pipe", "pipe:1",
+    )
+
+
+async def still_at(path: Path, when: float) -> bytes:
+    """The frame at ``when``, full size, as JPEG bytes.
+
+    Bytes and not an array on purpose: what this is for is to be handed
+    to the same gate a file uploaded from a phone goes through, and that
+    gate takes bytes. One path in, one set of checks, one answer about
+    whether a face is good enough to be kept as somebody's.
+
+    Raises ``ReplayError`` for everything, including a reply that is not
+    a picture: ffmpeg returning 0 and writing rubbish is a thing that
+    happens with a clip cut off mid-write.
+    """
+    process = await asyncio.create_subprocess_exec(
+        *still_command(path, when),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        async with asyncio.timeout(STILL_TIMEOUT):
+            raw, complaint = await process.communicate()
+    except TimeoutError as error:
+        process.kill()
+        await process.wait()
+        raise ReplayError("the clip took too long to read") from error
+    if process.returncode:
+        said = complaint.decode(errors="replace").strip().splitlines()
+        raise ReplayError(
+            "the clip could not be read: "
+            f"{said[-1][:200] if said else 'no reason given'}"
+        )
+    if len(raw) > BIGGEST_STILL:
+        raise ReplayError("the frame is too large to read")
+    # Only that it is a JPEG at all. What it is a picture *of*, and
+    # whether it may be decoded at that size, is the gate's business and
+    # is asked a second time there -- this is the cheap half.
+    if not raw.startswith(b"\xff\xd8"):
+        raise ReplayError("the clip gave back no picture at that moment")
+    return raw
 
 
 async def frames_of(

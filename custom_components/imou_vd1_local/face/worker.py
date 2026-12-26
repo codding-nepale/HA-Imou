@@ -108,6 +108,8 @@ def main(argv: list[str]) -> int:
     sys.modules[spec.name] = protocol
     spec.loader.exec_module(protocol)
 
+    import numpy as np
+
     from vision.alive import Liveness
     from vision.detect import Detector
     from vision.embed import Embedder, similarity
@@ -124,6 +126,10 @@ def main(argv: list[str]) -> int:
             Liveness({name: Engine.open(Path(models) / name) for name in LIVENESS}),
             found,
         )
+
+    def same_picture(one, other) -> bool:
+        """Whether two frames are the very same picture, pixel for pixel."""
+        return bool(np.array_equal(one, other))
 
     def open_namer():
         """SFace, opened the first time somebody asks who, and not before.
@@ -145,6 +151,7 @@ def main(argv: list[str]) -> int:
         Detector=Detector,
         open_namer=open_namer,
         similarity=similarity,
+        same_picture=same_picture,
     )
     return asyncio.run(
         _serve(protocol, socket_path, confinement, engine, open_models)
@@ -374,6 +381,12 @@ MOST_FACES = 6
 #: to be remarkably well aimed to stay under.
 FURTHEST_JUMP = 0.5
 
+#: How live the one frame a name is read from has to look on its own.
+#: The single-frame model's own bar, from the provisional set, and it
+#: costs 30 ms where another vector costs 427 -- which is why this check
+#: is here and a check on every frame is not.
+LIVE_ENOUGH = 0.70
+
 #: How much the frame a name is taken from must resemble the one beside
 #: it. Measured over a real arrival, neighbouring frames agree to a
 #: median of 0.851 and at worst 0.266; a different person's face scores
@@ -389,11 +402,15 @@ BESIDE_ITSELF = 0.15
 HOLE_FRAMES = 3
 
 
-def _seen(engine, models, take, judged) -> dict:
+def _seen(engine, models, take, judged, liveness) -> dict:
     """What the engine saw, for the debug camera to draw and for naming.
 
-    The **last** kept frame, because that is the one closest to now, and
-    a box drawn over an older frame would be a box in the wrong place.
+    **The frame showing the face largest**, which is the one a name has
+    the best chance of being read off, and the one the box and the
+    landmarks are then taken from as well -- a box describing one frame
+    while the name came off another is two answers about two pictures.
+    ``at`` says which moment that was, so that whoever draws it can say
+    how old it is rather than imply it is now.
 
     The vector is only computed when exactly one face was there to judge:
     with two, there is no *one* face this run was about, and a name put
@@ -401,14 +418,22 @@ def _seen(engine, models, take, judged) -> dict:
     """
     stretch = take.settled_part
     if not stretch.frames:
-        return {"boxes": [], "landmarks": [], "vector": None}
-    face = stretch.faces[-1]
+        return {"boxes": [], "landmarks": [], "vector": None, "at": None}
+    # The frame showing the face largest, and **the same one** the vector
+    # is taken from: a box drawn over one frame while the name came off
+    # another is two answers about two pictures, and whoever looks at it
+    # is entitled to assume they belong together.
+    at = max(
+        range(len(stretch.faces)),
+        key=lambda one: max(stretch.faces[one].box[2], stretch.faces[one].box[3]),
+    )
+    face = stretch.faces[at]
     boxes = [[float(one) for one in face.box]]
     marks = [[[float(x), float(y)] for x, y in face.landmarks]]
     vector = None
     if judged:
         try:
-            vector = _one_identity(engine, stretch)
+            vector = _one_identity(engine, stretch, liveness)
         except Exception as error:  # noqa: BLE001
             # Not having a name is an answer; refusing the whole run over
             # it would throw away the liveness nobody else can give.
@@ -417,10 +442,14 @@ def _seen(engine, models, take, judged) -> dict:
         "boxes": boxes[:MOST_FACES],
         "landmarks": marks[:MOST_FACES],
         "vector": vector,
+        # When, on the run's own clock. It is what lets a clip be read
+        # again at its full size for the one frame that matters, instead
+        # of enrolling somebody from the narrow copy the engine saw.
+        "at": float(stretch.times[at]),
     }
 
 
-def _one_identity(engine, stretch):
+def _one_identity(engine, stretch, liveness):
     """One identity for the whole run, or none at all.
 
     **Identity has to be bound to the frames liveness was measured over.**
@@ -462,15 +491,73 @@ def _one_identity(engine, stretch):
     best = max(
         range(len(faces)), key=lambda at: max(faces[at].box[2], faces[at].box[3])
     )
-    beside = best - 1 if best else best + 1
+    # The frame the name comes off has to look live by itself. It costs
+    # 30 ms where another vector costs 427, and it closes the gap a
+    # single pair leaves: the one frame identity is read from is also a
+    # frame the spoof model was willing to vouch for.
+    try:
+        if liveness.score(stretch.frames[best], faces[best]) < LIVE_ENOUGH:
+            return None
+    except Exception as error:  # noqa: BLE001
+        # Not optional, and not defaulted either: a caller that forgot the
+        # model would otherwise get a vector with nothing vouching for the
+        # frame it came off, silently.
+        print(f"face worker: the named frame was not scored: {error}",
+              file=sys.stderr)
+        return None
+    beside = _beside(engine, stretch, best)
+    if beside is None:
+        return None
     namer = engine.open_namer()
     vector = namer.vector(stretch.frames[best], faces[best])
-    if 0 <= beside < len(faces):
-        if engine.similarity(
-            vector, namer.vector(stretch.frames[beside], faces[beside])
-        ) < BESIDE_ITSELF:
-            return None
+    if engine.similarity(
+        vector, namer.vector(stretch.frames[beside], faces[beside])
+    ) < BESIDE_ITSELF:
+        return None
     return [float(one) for one in vector]
+
+
+def _beside(engine, stretch, best: int):
+    """The nearest frame to ``best`` whose **face** is not a copy of it.
+
+    A stream that sends the same picture twice would otherwise be
+    compared against itself, which agrees perfectly and proves nothing --
+    the check would pass on exactly the runs where it was least able to
+    see anything. ``None`` when every face in the stretch is the same
+    pixels, because then there is nothing to check against at all.
+
+    **The face and not the frame**, because the face is all the namer is
+    ever handed. A repeated picture with a clock burnt into its corner
+    differs as a frame and is identical as a face, and that is precisely
+    the case this exists to catch.
+    """
+    here = _face_of(stretch, best)
+    # A box that fell entirely outside its frame leaves nothing to
+    # compare, and nothing to name from either: the namer would be
+    # handed the same emptiness.
+    if not here.size:
+        return None
+    for step in range(1, len(stretch.frames)):
+        for at in (best - step, best + step):
+            if 0 <= at < len(stretch.frames) and not engine.same_picture(
+                here, _face_of(stretch, at)
+            ):
+                return at
+    return None
+
+
+def _face_of(stretch, at: int):
+    """The pixels of the face in frame ``at``: what the namer will read.
+
+    Sliced, not copied, and clipped to the frame: a box reaching past an
+    edge is ordinary at a doorstep, where somebody stands half out of
+    shot.
+    """
+    frame = stretch.frames[at]
+    left, top, wide, tall = (int(one) for one in stretch.faces[at].box)
+    return frame[
+        max(0, top) : max(0, top + tall), max(0, left) : max(0, left + wide)
+    ]
 
 
 def _unbroken(faces, times, step) -> bool:
@@ -482,10 +569,16 @@ def _unbroken(faces, times, step) -> bool:
     worth -- because a detector blinking once on a hard frame is ordinary,
     and a hole long enough to swap a face in is not.
     """
-    longest = (step or 0.0) * HOLE_FRAMES
+    if not step:
+        # A clock that repeats or goes backwards gives no step, and
+        # without one there is no telling a blink from a gap long enough
+        # to change a face. Closed rather than open: the cost is a name
+        # withheld, and the cost of the other way is a name invented.
+        return False
+    longest = step * HOLE_FRAMES
     for at in range(1, len(faces)):
         before, after = faces[at - 1], faces[at]
-        if longest and times[at] - times[at - 1] > longest:
+        if times[at] - times[at - 1] > longest:
             return False
         size = max(before.box[2], before.box[3], after.box[2], after.box[3], 1)
         across = (
@@ -521,7 +614,7 @@ def answer(engine, models, header: dict, frames: list):
     # With no face at all the run is refused as thin, whatever this says.
     single = scores[len(scores) // 2] if scores else 0.0
     verdict = engine.judge(take, single, header["light"], bars)
-    return verdict, _seen(engine, models, take, judged=bool(count))
+    return verdict, _seen(engine, models, take, bool(count), liveness)
 
 
 if __name__ == "__main__":

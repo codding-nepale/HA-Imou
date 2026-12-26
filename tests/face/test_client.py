@@ -717,7 +717,15 @@ def test_the_single_frame_score_is_the_median_over_a_few_kept_frames():
     given = {}
 
     def judge(run, single_frame, light, bars):
-        given.update(run=run, single=single_frame, light=light, bars=bars)
+        given.update(
+            run=run,
+            single=single_frame,
+            light=light,
+            bars=bars,
+            # The run's own frames, before the named frame is scored on
+            # its own account afterwards.
+            scored=list(scored),
+        )
         return "judged"
 
     frames = [np.full((8, 8, 3), at, np.uint8) for at in range(21)]
@@ -735,8 +743,10 @@ def test_the_single_frame_score_is_the_median_over_a_few_kept_frames():
     assert seen["vector"] is None
     # The level holds from frame 8 on: the frames of the light still
     # settling are not shown to the model.
-    assert scored == [8, 10, 13, 15, 18]
-    assert given["single"] == sorted(scored)[2] / 100
+    assert given["scored"] == [8, 10, 13, 15, 18]
+    assert given["single"] == sorted(given["scored"])[2] / 100
+    # And once more afterwards, on the frame a name would have come off.
+    assert scored == [*given["scored"], 8]
     assert given["light"] == "infrared"
     assert given["bars"] == BARS
     assert given["run"].times == tuple(times)
@@ -1101,15 +1111,45 @@ def _face(x, y, side):
     return SimpleNamespace(box=(x, y, side, side), landmarks=[(0.0, 0.0)] * 5)
 
 
-def _stretch(faces, crowded=0, times=None, step=0.1):  # noqa: D401
-    """A settled stretch of a take, as `_one_identity` reads one."""
+def _stretch(faces, crowded=0, times=None, step=0.1, same=False):
+    """A settled stretch of a take, as `_one_identity` reads one.
+
+    ``same`` makes every frame the identical picture, which is what a
+    stream repeating itself looks like from here.
+    """
+    if same:
+        # One picture sent over and over gives one detection over and
+        # over: the box does not creep when the pixels do not.
+        faces = [faces[0]] * len(faces)
     return SimpleNamespace(
-        frames=[np.full((8, 8, 3), at, np.uint8) for at in range(len(faces))],
+        # Big enough to hold the boxes below: the face's own pixels are
+        # what the check compares, so a frame smaller than its box would
+        # be testing nothing.
+        frames=[
+            np.full((200, 200, 3), 0 if same else at, np.uint8)
+            for at in range(len(faces))
+        ],
         faces=list(faces),
         crowded=crowded,
         times=times or [at * (step or 0.1) for at in range(len(faces))],
         step=step,
     )
+
+
+class _Vouched:
+    """A liveness model that vouches for whatever frame it is shown.
+
+    The frame a name is read off is scored on its own account now, so a
+    test about the geometry has to say something about liveness or it
+    would be testing liveness instead. This says yes, and the geometry
+    stays what the test turns on.
+    """
+
+    def score(self, frame, face):
+        return 1.0
+
+
+_LIVE = _Vouched()
 
 
 def _engine(seen=None, agree=1.0):
@@ -1123,7 +1163,9 @@ def _engine(seen=None, agree=1.0):
 
     return (
         SimpleNamespace(
-            open_namer=lambda: Namer(), similarity=lambda a, b: agree
+            open_namer=lambda: Namer(),
+            similarity=lambda a, b: agree,
+            same_picture=lambda one, other: bool(np.array_equal(one, other)),
         ),
         seen,
     )
@@ -1144,7 +1186,7 @@ def test_a_face_walking_up_gives_an_identity():
     module = _load_worker()
     engine, _seen = _engine()
 
-    assert module._one_identity(engine, _stretch(_walking_up())) is not None
+    assert module._one_identity(engine, _stretch(_walking_up()), _LIVE) is not None
 
 
 def test_the_vector_is_taken_where_the_face_is_largest():
@@ -1155,7 +1197,7 @@ def test_the_vector_is_taken_where_the_face_is_largest():
     engine, seen = _engine()
     faces = _walking_up()
 
-    module._one_identity(engine, _stretch(faces))
+    module._one_identity(engine, _stretch(faces), _LIVE)
 
     assert [one[0] for one in seen] == [len(faces) - 1, len(faces) - 2]
 
@@ -1172,7 +1214,7 @@ def test_a_face_put_in_anothers_place_gives_no_identity():
     # One frame where the face is suddenly somewhere else entirely.
     faces[4] = _face(500, 400, 60)
 
-    assert module._one_identity(_engine()[0], _stretch(faces)) is None
+    assert module._one_identity(_engine()[0], _stretch(faces), _LIVE) is None
 
 
 def test_a_face_that_changes_size_at_a_stroke_gives_no_identity():
@@ -1180,7 +1222,7 @@ def test_a_face_that_changes_size_at_a_stroke_gives_no_identity():
     faces = _walking_up()
     faces[5] = _face(faces[5].box[0], faces[5].box[1], 400)
 
-    assert module._one_identity(_engine()[0], _stretch(faces)) is None
+    assert module._one_identity(_engine()[0], _stretch(faces), _LIVE) is None
 
 
 def test_a_jump_right_on_the_bar_is_still_one_face():
@@ -1190,7 +1232,7 @@ def test_a_jump_right_on_the_bar_is_still_one_face():
     moved = int(side * module.FURTHEST_JUMP)
     faces = [_face(0, 0, side), _face(moved, 0, side)]
 
-    assert module._one_identity(_engine()[0], _stretch(faces)) is not None
+    assert module._one_identity(_engine()[0], _stretch(faces), _LIVE) is not None
 
 
 def test_a_second_person_in_shot_gives_no_identity():
@@ -1199,7 +1241,7 @@ def test_a_second_person_in_shot_gives_no_identity():
     # how one face is made to answer for another.
     module = _load_worker()
 
-    assert module._one_identity(_engine()[0], _stretch(_walking_up(), crowded=2)) is None
+    assert module._one_identity(_engine()[0], _stretch(_walking_up(), crowded=2), _LIVE) is None
 
 
 def test_a_frame_that_does_not_resemble_the_one_beside_it_gives_no_name():
@@ -1212,14 +1254,14 @@ def test_a_frame_that_does_not_resemble_the_one_beside_it_gives_no_name():
     module = _load_worker()
     engine, _seen = _engine(agree=module.BESIDE_ITSELF - 0.01)
 
-    assert module._one_identity(engine, _stretch(_walking_up())) is None
+    assert module._one_identity(engine, _stretch(_walking_up()), _LIVE) is None
 
 
 def test_a_neighbour_right_on_the_bar_is_still_the_same_face():
     module = _load_worker()
     engine, _seen = _engine(agree=module.BESIDE_ITSELF)
 
-    assert module._one_identity(engine, _stretch(_walking_up())) is not None
+    assert module._one_identity(engine, _stretch(_walking_up()), _LIVE) is not None
 
 
 def test_a_hole_in_the_track_gives_no_name():
@@ -1235,21 +1277,92 @@ def test_a_hole_in_the_track_gives_no_name():
     times[5:] = [one + 0.1 * (module.HOLE_FRAMES - 1) for one in times[5:]]
 
     assert (
-        module._one_identity(_engine()[0], _stretch(faces, times=times))
+        module._one_identity(_engine()[0], _stretch(faces, times=times), _LIVE)
         is not None
     )
 
     # And one frame longer than that: not.
     times[5:] = [one + 0.1 for one in times[5:]]
-    assert module._one_identity(_engine()[0], _stretch(faces, times=times)) is None
+    assert module._one_identity(_engine()[0], _stretch(faces, times=times), _LIVE) is None
 
 
-def test_a_clock_that_says_nothing_does_not_refuse_every_run():
-    # `step` is None wherever the clock repeats or goes back. That is a
-    # fault of the clock, and the geometry still has something to say.
+
+
+class _Alive:
+    """The single-frame liveness model, saying what the test wants."""
+
+    def __init__(self, score=1.0):
+        self._score = score
+        self.asked = []
+
+    def score(self, frame, face):
+        self.asked.append(int(frame[0, 0, 0]))
+        return self._score
+
+
+def test_the_frame_a_name_is_read_from_must_look_live_by_itself():
+    """The gap one pair of frames leaves.
+
+    Checking every frame would be right and costs nine seconds a
+    doorbell. Scoring the one frame the name comes off costs 30 ms, and
+    says that the picture identity was read from is one the spoof model
+    was willing to vouch for.
+    """
+    module = _load_worker()
+    faces = _walking_up()
+    alive = _Alive(module.LIVE_ENOUGH - 0.01)
+
+    assert module._one_identity(_engine()[0], _stretch(faces), alive) is None
+    assert alive.asked == [len(faces) - 1]  # the frame it named from
+
+    assert (
+        module._one_identity(
+            _engine()[0], _stretch(faces), _Alive(module.LIVE_ENOUGH)
+        )
+        is not None
+    )
+
+
+def test_a_liveness_model_that_throws_withholds_the_name():
+    module = _load_worker()
+
+    class Broken:
+        def score(self, frame, face):
+            raise RuntimeError("no model")
+
+    assert (
+        module._one_identity(_engine()[0], _stretch(_walking_up()), Broken())
+        is None
+    )
+
+
+def test_a_stream_sending_one_picture_twice_is_not_checked_against_itself():
+    """Otherwise the check passes exactly where it sees least.
+
+    A frame compared with a copy of itself agrees perfectly and proves
+    nothing at all.
+    """
+    module = _load_worker()
+    engine, seen = _engine()
+    faces = _walking_up()
+
+    # Every frame the same picture: there is nothing to check against.
+    assert (
+        module._one_identity(engine, _stretch(faces, same=True), _LIVE) is None
+    )
+    assert seen == []
+
+
+def test_a_clock_that_says_nothing_withholds_the_name():
+    """Closed rather than open.
+
+    Without a step there is no telling a detector blinking from a gap
+    long enough to change a face. The cost of closing is a name withheld;
+    the cost of opening is a name invented.
+    """
     module = _load_worker()
 
     assert (
-        module._one_identity(_engine()[0], _stretch(_walking_up(), step=None))
-        is not None
+        module._one_identity(_engine()[0], _stretch(_walking_up(), step=None), _LIVE)
+        is None
     )

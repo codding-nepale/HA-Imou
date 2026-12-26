@@ -495,3 +495,35 @@ def test_a_question_with_no_measurement_still_says_so_in_full():
     header = protocol.request("daylight", Thresholds(**PROVISIONAL_FACE_BARS))
 
     assert header["detect"] == {"threshold": None, "size": None}
+
+
+# -- when the worker says it saw it ------------------------------------------
+
+
+def _seen(**extra):
+    return {"boxes": [[1.0, 2.0, 3.0, 4.0]],
+            "landmarks": [[[0.0, 0.0]] * 5], **extra}
+
+
+def test_a_clock_that_went_backwards_still_gives_a_time():
+    """The run's clock counts from its own first frame, not from a wall.
+
+    This integration's ffmpeg clocks can go backwards -- a reconnect, a
+    stream discontinuity -- which puts a later frame before the first one
+    and makes this negative. Refusing it here would throw away the whole
+    reply, the liveness verdict with it, and stop the worker, over a run
+    where nothing was wrong but a clock.
+    """
+    assert protocol.seen_from_header(_seen(at=-0.4))["at"] == -0.4
+
+
+@pytest.mark.parametrize(
+    "when", ["soon", True, [1], {"at": 1}, float("nan"), float("inf")]
+)
+def test_a_time_that_is_not_a_number_is_refused(when):
+    with pytest.raises(protocol.ProtocolError, match="not a time"):
+        protocol.seen_from_header(_seen(at=when))
+
+
+def test_no_time_at_all_is_not_a_fault():
+    assert protocol.seen_from_header(_seen())["at"] is None
