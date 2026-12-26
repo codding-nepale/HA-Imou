@@ -84,10 +84,14 @@ async def async_setup_entry(
     primary = VD1Camera(runtime)
     async_add_entities([primary, VD1AssistantCamera(runtime, primary)])
 
-    # The debug camera exists only while its option is on. A change of option
-    # reloads the entry, which brings this back here; switching it off has to
-    # take the registry's entry too, or a dead camera stays on the device.
-    if entry.options.get(CONF_FACE_DEBUG, False):
+    # The debug camera exists only while its toggle in the panel is on; a
+    # change of it reloads the entry (panel.py), which brings this back here.
+    # This is the one setting that creates and destroys an entity, so it is
+    # the one that has to tidy up: left in the registry, the camera would stay
+    # as a name a dashboard or an automation can be pointed at and that will
+    # never answer.
+    recorder = await async_recorder_for(hass, runtime, entry.entry_id)
+    if recorder.store.settings(entry.entry_id)[CONF_FACE_DEBUG]:
         async_add_entities([VD1FaceDebugCamera(runtime, primary)])
     else:
         registry = er.async_get(hass)

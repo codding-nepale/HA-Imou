@@ -30,11 +30,8 @@ from custom_components.imou_vd1_local.const import (
     cloud_region,
 )
 from custom_components.imou_vd1_local.local_stream import VD1Stream
-from custom_components.imou_vd1_local.panel import (
-    PANEL_REGISTERED,
-    PANEL_URL_PATH,
-    _camera_of,
-)
+from custom_components.imou_vd1_local import panel
+from custom_components.imou_vd1_local.panel import PANEL_REGISTERED, PANEL_URL_PATH
 from custom_components.imou_vd1_local.trigger import (
     ARRIVAL_ID,
     WARM_DATA,
@@ -177,58 +174,80 @@ async def test_a_setting_saved_while_running_takes_effect_with_no_reload(
     assert record.await_count == 1
 
 
-async def test_the_debug_camera_is_there_only_while_its_option_is_on(
+async def save_settings(hass, entry, **changes) -> None:
+    """Writes settings the way the panel's page does."""
+    connection = Mock()
+    connection.user.is_admin = True
+    panel.ws_settings_set(
+        hass,
+        connection,
+        {
+            "id": 1,
+            "type": f"{DOMAIN}/settings/set",
+            "entry_id": entry.entry_id,
+            "changes": changes,
+        },
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    connection.send_error.assert_not_called()
+    connection.send_result.assert_called_once()
+
+
+def debug_camera(hass) -> str | None:
+    return er.async_get(hass).async_get_entity_id(
+        "camera", DOMAIN, "DEV1_camera_face_debug"
+    )
+
+
+async def test_the_debug_camera_is_there_only_while_its_toggle_is_on(
     hass, installed
 ):
-    registry = er.async_get(hass)
-
-    def debug() -> str | None:
-        return registry.async_get_entity_id(
-            "camera", DOMAIN, "DEV1_camera_face_debug"
-        )
-
     def cameras() -> int:
         return len(hass.states.async_entity_ids("camera"))
 
-    assert debug() is None
+    assert debug_camera(hass) is None
     for_use = cameras()
 
-    async def set_to(on: bool) -> None:
-        hass.config_entries.async_update_entry(
-            installed, options={**installed.options, "face_debug": on}
-        )
-        await hass.async_block_till_done()
-        assert installed.state is ConfigEntryState.LOADED
-
-    await set_to(True)
-    assert hass.states.get(debug()) is not None
+    await save_settings(hass, installed, face_debug=True)
+    assert installed.state is ConfigEntryState.LOADED
+    assert hass.states.get(debug_camera(hass)) is not None
     assert cameras() == for_use + 1
-    assert registry.async_get(debug()).entity_category == "diagnostic"
+    registry = er.async_get(hass)
+    assert registry.async_get(debug_camera(hass)).entity_category == "diagnostic"
 
     # Off again, and nothing of it is left, not even a greyed-out name.
-    await set_to(False)
-    assert debug() is None
+    await save_settings(hass, installed, face_debug=False)
+    assert installed.state is ConfigEntryState.LOADED
+    assert debug_camera(hass) is None
     assert cameras() == for_use
+
+
+async def test_only_a_change_of_the_debug_toggle_reloads(hass, installed):
+    # A reload cuts the live view: no other write may cost that.
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        await save_settings(hass, installed, steady_light=True)
+        await save_settings(hass, installed, face_debug=False)  # as it was
+        reload.assert_not_called()
+        await save_settings(hass, installed, face_debug=True)
+        reload.assert_called_once_with(installed.entry_id)
+        await save_settings(hass, installed, face_debug=True, clip_seconds=20)
+        await save_settings(hass, installed, steady_light=False)
+        reload.assert_called_once()
 
 
 async def test_the_page_never_takes_the_debug_camera_for_its_picture(
     hass, installed
 ):
-    hass.config_entries.async_update_entry(
-        installed, options={**installed.options, "face_debug": True}
-    )
-    await hass.async_block_till_done()
+    await save_settings(hass, installed, face_debug=True)
     registry = er.async_get(hass)
-    debug = registry.async_get_entity_id(
-        "camera", DOMAIN, "DEV1_camera_face_debug"
-    )
+    debug = debug_camera(hass)
     assert debug is not None
     for entity in er.async_entries_for_config_entry(registry, installed.entry_id):
         if entity.domain == "camera" and entity.entity_id != debug:
             registry.async_update_entity(
                 entity.entity_id, disabled_by=er.RegistryEntryDisabler.USER
             )
-    assert _camera_of(hass, installed.entry_id) is None
+    assert panel._camera_of(hass, installed.entry_id) is None
 
 
 async def test_setup_says_hello_once_and_never_again(hass, installed):

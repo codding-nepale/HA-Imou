@@ -39,7 +39,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN
+from .const import CONF_FACE_DEBUG, DOMAIN
 from .push import SIGNAL_MOTION, _signal
 from .recorder import MAX_CLIP_SECONDS, async_recorder_for
 from .retention import clips
@@ -50,7 +50,7 @@ PANEL_URL_PATH = "imou_vd1_recordings"
 PANEL_MODULE_PATH = "/imou_vd1_local/panel.js"
 # Bumped by hand whenever panel.js changes, like prepare.js's version, so a
 # browser that cached the previous page fetches the new one.
-PANEL_VERSION = "8"
+PANEL_VERSION = "9"
 PANEL_REGISTERED = f"{DOMAIN}_panel"
 MOTION_DATA = f"{DOMAIN}_last_motion"
 SWEEP_EVERY = timedelta(hours=1)
@@ -346,6 +346,7 @@ async def ws_settings_set(hass: HomeAssistant, connection, msg) -> None:
             {**recorder.store.settings(msg["entry_id"]), **msg["changes"]}
         )
     if problem is None:
+        debug = recorder.store.settings(msg["entry_id"])[CONF_FACE_DEBUG]
         try:
             result = await recorder.store.async_set(msg["entry_id"], msg["changes"])
         except ValueError as err:
@@ -354,6 +355,10 @@ async def ws_settings_set(hass: HomeAssistant, connection, msg) -> None:
         connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, problem)
         return
     connection.send_result(msg["id"], result)
+    # The one setting that adds or removes an entity, which takes a reload.
+    # Only when its value changes: a reload cuts the live view.
+    if result[CONF_FACE_DEBUG] != debug:
+        hass.config_entries.async_schedule_reload(msg["entry_id"])
 
 
 @websocket_api.websocket_command(
