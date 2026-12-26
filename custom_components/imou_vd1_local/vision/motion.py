@@ -317,6 +317,13 @@ _SHORTEST_RUN = 2.0
 # is and for the same reason.
 _WIDEST_STEP = _GRAIN_LAG
 
+#: The same bar under a name a caller may use. Whoever decides how often
+#: to ask the detector has to know where these two measures stop being
+#: able to read anything: thin the frames they see past this and they
+#: refuse. Refusing is honest, but it is also the loss of the only
+#: measure that spoke for a living person at this door.
+WIDEST_STEP = _WIDEST_STEP
+
 # An affine fit uses three of the points a face carries, so three landmarks
 # it fits exactly and every face would read as a flat thing moving: nothing
 # would ever be left over, and nothing would ever be refused for it either.

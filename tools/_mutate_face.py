@@ -751,6 +751,14 @@ MUTATIONS += [
      "@websocket_api.websocket_command(\n"
      '    {\n        vol.Required("type"): f"{DOMAIN}/face/calibrate/distance",',
      T_PANEL_PY, "new"),
+    ("run: a quick stream has every second box carried", WORKER,
+     "    return 2 if step * 2 <= widest else 1", "    return 1",
+     T_FACE, "new"),
+    ("run: a slow stream is asked about every frame", WORKER,
+     "    return 2 if step * 2 <= widest else 1", "    return 2",
+     T_FACE, "new"),
+    ("run: a clock that says nothing asks about every frame", WORKER,
+     "    if not step > 0:\n        return 1", "    pass", T_FACE, "new"),
     ("reply: the eyes of every frame, not just the named one", WORKER,
      '        "spacings": [round(_apart(one.landmarks), 1) '
      "for one in stretch.faces],",

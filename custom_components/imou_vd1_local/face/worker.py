@@ -111,6 +111,7 @@ def main(argv: list[str]) -> int:
     import numpy as np
 
     from vision.alive import Liveness
+    from vision.motion import WIDEST_STEP
     from vision.detect import Detector
     from vision.embed import Embedder, similarity
     from vision.take import Take
@@ -152,6 +153,7 @@ def main(argv: list[str]) -> int:
         open_namer=open_namer,
         similarity=similarity,
         same_picture=same_picture,
+        landmark_step=WIDEST_STEP,
     )
     return asyncio.run(
         _serve(protocol, socket_path, confinement, engine, open_models)
@@ -611,13 +613,48 @@ def _unbroken(faces, times, step) -> bool:
     return True
 
 
+def _every(times, widest: float) -> int:
+    """How often the detector is really asked, from this run's own clock.
+
+    **Carrying the box between detections is what makes an answer arrive
+    before the visitor does.** Measured on the numpy Home Assistant
+    actually runs, a 6.5 s take at the calibrated size costs 7.79 s every
+    frame and **4.92 s** every second frame -- 1.20 times real time
+    against 0.76. More cores buy none of that: the same measurement found
+    1.01x at two and 1.04x at four, because this is single-threaded work
+    and the extra threads are a BLAS spinning.
+
+    **What it costs is that the two measures which read landmarks see
+    only the detections**, so this may never thin them past the step they
+    refuse at. That is 0.2 s, so the frames must arrive at better than
+    ten a second before every second one may be carried. This camera
+    gives 12.6 and clears it; busy, it gives 9 and does not, and then the
+    detector is asked about every frame as it always was.
+
+    Decided from the clock the frames really came with rather than from a
+    number written down here, because the number written down would be
+    right until the day the tap slowed.
+    """
+    if len(times) < 2:
+        return 1
+    step = (times[-1] - times[0]) / (len(times) - 1)
+    if not step > 0:
+        return 1
+    return 2 if step * 2 <= widest else 1
+
+
 def answer(engine, models, header: dict, frames: list):
     """The verdict on one request's frames, at the bars it was sent with."""
     detector, liveness, *_ = models
     if len(models) > 2:
         detector = _measured(engine, models, header)
     bars = engine.Thresholds(**header["bars"])
-    take = engine.Take.of(frames, header["times"], detector)
+    take = engine.Take.of(
+        frames,
+        header["times"],
+        detector,
+        every=_every(header["times"], engine.landmark_step),
+    )
     # The model is asked about the stretch that will be judged.
     stretch = take.settled_part
     count = len(stretch.frames)

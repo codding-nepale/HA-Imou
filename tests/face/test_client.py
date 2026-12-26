@@ -707,6 +707,9 @@ def test_the_single_frame_score_is_the_median_over_a_few_kept_frames():
     # median, and a vector is only taken when a namer is there to take it.
     face.box = (0, 0, 4, 4)
     face.landmarks = [(0.0, 0.0)] * 5
+    # A detection carries one, and at this run's rate the box between two
+    # detections is carried, which reads it.
+    face.score = 0.9
 
     class Liveness:
         def score(self, frame, found):
@@ -729,10 +732,17 @@ def test_the_single_frame_score_is_the_median_over_a_few_kept_frames():
         return "judged"
 
     frames = [np.full((8, 8, 3), at, np.uint8) for at in range(21)]
-    times = [at / 10 for at in range(21)]
+    # Nine a second: the rate this camera falls to when it is busy, at
+    # which the detector is asked about every frame. This test is about
+    # the median over the frames that were kept, and a run thinning its
+    # own detections would be testing that instead.
+    times = [at / 9 for at in range(21)]
     header = {**protocol.request("infrared", BARS), "times": times}
     vision = SimpleNamespace(
-        Take=take.Take, Thresholds=verdict.Thresholds, judge=judge
+        Take=take.Take,
+        Thresholds=verdict.Thresholds,
+        judge=judge,
+        landmark_step=0.2,
     )
 
     verdict, seen = _load_worker().answer(
@@ -1425,3 +1435,52 @@ def test_the_reply_says_whether_the_named_frame_was_vouched_for():
     )
     # The name still travels; nothing vouches for the frame it came off.
     assert doubted["vector"] is not None and doubted["vouched"] is False
+
+
+# -- how often the detector is really asked ---------------------------------
+
+
+def test_a_quick_enough_stream_has_every_second_box_carried():
+    """What turns an answer that arrives after the visitor into one
+    that arrives before them.
+
+    Measured on the numpy Home Assistant runs: a 6.5 s take at the
+    calibrated size costs 7.79 s asking about every frame and 4.92 s
+    carrying every second one -- 1.20 times real time against 0.76.
+    """
+    module = _load_worker()
+    quick = [at / 12.6 for at in range(40)]
+
+    assert module._every(quick, 0.2) == 2
+
+
+def test_a_slow_stream_is_asked_about_every_frame():
+    """The two measures that read landmarks see only the detections.
+
+    Thin those past the step they refuse at and the only measure that
+    spoke for a living person at this door stops speaking. This camera
+    gives 12.6 frames a second and clears it; busy, it gives 9 and does
+    not.
+    """
+    module = _load_worker()
+    slow = [at / 9.0 for at in range(40)]
+
+    assert module._every(slow, 0.2) == 1
+
+
+def test_a_clock_that_says_nothing_asks_about_every_frame():
+    module = _load_worker()
+
+    assert module._every([], 0.2) == 1
+    assert module._every([1.0], 0.2) == 1
+    assert module._every([1.0, 1.0, 1.0], 0.2) == 1
+    assert module._every([2.0, 1.0], 0.2) == 1
+
+
+def test_the_interval_is_taken_from_the_clock_and_not_written_down():
+    """A number written down here would be right until the tap slowed."""
+    module = _load_worker()
+    at_the_bar = [at * 0.1 for at in range(20)]
+
+    assert module._every(at_the_bar, 0.2) == 2
+    assert module._every([at * 0.101 for at in range(20)], 0.2) == 1
