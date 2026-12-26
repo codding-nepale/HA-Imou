@@ -318,6 +318,8 @@ NAMING = "custom_components/imou_vd1_local/face/naming.py"
 T_NAMING = "tests/face/test_naming.py"
 REPLAY = "custom_components/imou_vd1_local/face/replay.py"
 T_REPLAY = "tests/face/test_replay.py"
+TRYING = "custom_components/imou_vd1_local/face/trying.py"
+T_TRYING = "tests/face/test_trying.py"
 PANEL_PY = "custom_components/imou_vd1_local/panel.py"
 FACE_INIT = "custom_components/imou_vd1_local/face/__init__.py"
 T_WIZARD = "tests/face/test_wizard.py"
@@ -541,6 +543,24 @@ MUTATIONS += [
     ("replay: the frames are spread over the clip", REPLAY,
      "    rate = max(most / max(seconds, 1.0), 0.01)", "    rate = 25.0",
      T_REPLAY, "audit"),
+    ("clip: the name is one of ours", PANEL_PY,
+     "    if not _well_formed(name):\n        connection.send_error(\n"
+     '            msg["id"], websocket_api.ERR_INVALID_FORMAT, "not a clip name"\n'
+     "        )\n        return\n    root = recorder.root()",
+     "    root = recorder.root()", T_PANEL, "new"),
+    ("clip: the file is under our own folder", PANEL_PY,
+     "def _clip_exists(root: Path, name: str) -> bool:\n    path = root / name\n"
+     "    return _inside(root, path) and path.is_file()",
+     "def _clip_exists(root: Path, name: str) -> bool:\n    path = root / name\n"
+     "    return path.is_file()", T_PANEL, "new"),
+    ("clip: a file never claims to be a door", TRYING,
+     '        "caveat": CAVEAT,', '        "caveat": "",', T_TRYING, "new"),
+    ("clip: the same gate as the door", TRYING,
+     "    sure = outcome == naming.KNOWN_LIVE",
+     "    sure = named is not None and named.certain", T_TRYING, "new"),
+    ("clip: a refused run is not an answer", TRYING,
+     '    if verdict.conditions.get("refused"):', "    if False:",
+     T_TRYING, "new"),
     ("wizard: unloading forgets a half measurement", FACE_INIT,
      "        wizard.forget(hass, entry.entry_id)", "        pass",
      T_WIZARD, "new"),

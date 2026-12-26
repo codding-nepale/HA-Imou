@@ -1,0 +1,211 @@
+"""The whole recogniser, run again over a clip.
+
+The engine, the decode and the models are stood in for. What is measured
+here is that a clip gets the **same** answer the door would -- the same
+gate on a name, the same outcome -- and that a file never quietly claims
+more than a file can.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from custom_components.imou_vd1_local.const import DOMAIN
+from custom_components.imou_vd1_local.face import asking, naming, trying
+from custom_components.imou_vd1_local.face.client import Sighting
+from custom_components.imou_vd1_local.vision.verdict import Verdict
+
+CLIP = Path("/clips/2026-12-24/17-18-15.mp4")
+
+
+def _coro(call):
+    async def wrapped(*args, **options):
+        return call(*args, **options)
+
+    return wrapped
+
+
+def verdict_of(name: str = "live", **conditions) -> Verdict:
+    return Verdict(
+        name=name,
+        score=0.9,
+        why="what the engine made of it",
+        signals={"pulse": 0.8},
+        words={"pulse": "a pulse was read"},
+        conditions={"crowded": 0, **conditions},
+        frames=20,
+        seconds=8.0,
+    )
+
+
+def seen(name: str = "live", **conditions) -> Sighting:
+    return Sighting(
+        verdict=verdict_of(name, **conditions),
+        boxes=((10.0, 20.0, 80.0, 100.0),),
+        landmarks=((((0.0, 0.0),) * 5),),
+        vector=(1.0, 0.0),
+    )
+
+
+@pytest.fixture
+def clip(hass, monkeypatch, tmp_path):
+    """A door, an engine and a decode, none of them real."""
+    entry = SimpleNamespace(entry_id="entry-1")
+    runtime = SimpleNamespace(coordinator=SimpleNamespace(device_id="DEV1"))
+    hass.data[DOMAIN] = {entry.entry_id: runtime}
+
+    made = SimpleNamespace(
+        entry=entry, answer=seen(), named=(None, 0.0), frames=12,
+        decode_fails=None, asked=[],
+    )
+
+    class Worker:
+        async def ask(self, frames, times, light, bars, detect=None):
+            made.asked.append((len(frames), light, detect))
+            return made.answer
+
+    asking.shared(hass).worker = Worker()
+
+    class ReplayError(Exception):
+        pass
+
+    async def frames_of(path, most, seconds):
+        if made.decode_fails is not None:
+            raise made.decode_fails
+        return (
+            [np.zeros((8, 8, 3), np.uint8) for _ in range(made.frames)],
+            [at / 4 for at in range(made.frames)],
+        )
+
+    class Bars:
+        daylight = 0.025
+
+        @staticmethod
+        def load(path):
+            return Bars()
+
+    fake = {
+        ".replay": SimpleNamespace(
+            frames_of=frames_of,
+            ReplayError=ReplayError,
+            spread=lambda times: f"{len(times)} pictures",
+        ),
+        "..vision.fetch": SimpleNamespace(
+            async_fetch_model=_coro(lambda hass_, name: tmp_path / name)
+        ),
+        "..vision.conditions": SimpleNamespace(
+            light_of=lambda frames, bar: "daylight"
+        ),
+        "..vision.verdict": SimpleNamespace(Thresholds=Bars),
+        ".naming": naming,
+        ".client": SimpleNamespace(Worker=lambda hass_: Worker()),
+    }
+    real_import = asking._import
+
+    async def fake_import(hass_, name):
+        if name in fake:
+            return fake[name]
+        return await real_import(hass_, name)
+
+    monkeypatch.setattr(asking, "_import", fake_import)
+    monkeypatch.setattr(asking, "who", _coro(lambda *args: made.named))
+    monkeypatch.setattr(asking, "called", _coro(lambda hass_, who_: "Maman"))
+    monkeypatch.setattr(asking, "_measured_at", _coro(lambda *args: None))
+    monkeypatch.setattr(trying, "_drawn", _coro(lambda *args: "a-drawn-picture"))
+    made.ReplayError = ReplayError
+    return made
+
+
+async def test_a_clip_is_judged_by_the_very_engine_the_door_uses(hass, clip):
+    got = await trying.on_clip(hass, clip.entry, CLIP, seconds=30.0)
+
+    # It really asked the worker, with the frames the decode gave.
+    assert clip.asked and clip.asked[0][0] == clip.frames
+    assert got["name"] == "live"
+    assert got["signals"] == {"pulse": 0.8}
+    assert got["frames"] == clip.frames
+    assert got["picture"] == "a-drawn-picture"
+
+
+async def test_a_known_face_in_a_clip_is_named(hass, clip):
+    clip.named = (naming.Named("maman", 0.95, certain=True), 0.95)
+
+    got = await trying.on_clip(hass, clip.entry, CLIP)
+
+    assert got["outcome"] == naming.KNOWN_LIVE
+    assert got["person"] == "maman" and got["certain"] is True
+    assert got["maybe_person"] is None
+
+
+async def test_a_photograph_of_a_known_face_in_a_clip_is_not_named(hass, clip):
+    """The same gate as the door, because it is the same gate.
+
+    A clip that said "person: maman, certain: true" about a photograph
+    would teach its owner that the liveness layer is noise.
+    """
+    clip.named = (naming.Named("maman", 0.95, certain=True), 0.95)
+    clip.answer = seen(name="spoof")
+
+    got = await trying.on_clip(hass, clip.entry, CLIP)
+
+    assert got["outcome"] == naming.KNOWN_SPOOF
+    assert got["person"] is None and got["certain"] is False
+    assert got["maybe_person"] == "maman"
+
+
+async def test_a_stranger_is_not_named_and_the_best_score_is_still_shown(
+    hass, clip
+):
+    clip.named = (None, 0.42)
+
+    got = await trying.on_clip(hass, clip.entry, CLIP)
+
+    assert got["outcome"] == naming.STRANGER_LIVE
+    assert got["person"] is None and got["maybe_person"] is None
+    assert got["resembles"] == 0.42
+
+
+async def test_every_answer_from_a_file_carries_what_a_file_cannot_say(
+    hass, clip
+):
+    """Said every time, not once in the documentation.
+
+    The one thing nobody must conclude from a clip is that the liveness
+    layer is broken: a recording flattens the colour changes a pulse is
+    read from, and undetermined here can still be live at the door.
+    """
+    got = await trying.on_clip(hass, clip.entry, CLIP)
+
+    assert got["caveat"] == trying.CAVEAT
+    assert "pulse" in got["caveat"]
+
+
+async def test_a_clip_that_cannot_be_read_says_so(hass, clip):
+    clip.decode_fails = clip.ReplayError("the clip held no pictures")
+
+    with pytest.raises(trying.TryError, match="held no pictures"):
+        await trying.on_clip(hass, clip.entry, CLIP)
+
+
+async def test_a_run_the_engine_refused_is_not_dressed_up_as_an_answer(
+    hass, clip
+):
+    clip.answer = seen(name="undetermined", refused=True)
+
+    with pytest.raises(trying.TryError):
+        await trying.on_clip(hass, clip.entry, CLIP)
+
+
+async def test_an_entry_that_is_not_set_up_is_refused_before_anything_runs(
+    hass, clip
+):
+    hass.data[DOMAIN] = {}
+
+    with pytest.raises(trying.TryError, match="not set up"):
+        await trying.on_clip(hass, clip.entry, CLIP)
+
+    assert clip.asked == []

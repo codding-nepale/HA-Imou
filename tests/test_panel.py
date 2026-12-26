@@ -1986,3 +1986,86 @@ async def test_accepting_with_nothing_measured_says_so(
     assert not reply["success"]
     assert reply["error"]["code"] == "not_allowed"
     assert "no measurement" in reply["error"]["message"]
+
+
+# -- trying the recogniser on a clip ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "../../../etc/passwd",
+        "2026-12-24/../../../etc/passwd",
+        "2026-12-24/17-18-15.mp4/../../x",
+        "notes.txt",
+        "2026-12-24/17-18-15.mkv",
+        "/2026-12-24/17-18-15.mp4",
+        "2026-12-24\\17-18-15.mp4",
+        "",
+    ],
+)
+async def test_a_name_that_is_not_one_of_our_clips_never_reaches_a_file(
+    hass, hass_ws_client, entry, media, name
+):
+    """A name off a wire that reaches a path is the oldest hole there is.
+
+    The same guard every other clip command uses, in the same order: the
+    shape of the name first, then that the file is under this recorder's
+    own folder.
+    """
+    client = await hass_ws_client(hass)
+
+    reply = await call(client, "face/try", entry_id=entry.entry_id, name=name)
+
+    assert not reply["success"]
+    assert reply["error"]["code"] == "invalid_format"
+
+
+async def test_a_clip_that_is_not_there_is_not_tried(
+    hass, hass_ws_client, entry, media
+):
+    client = await hass_ws_client(hass)
+
+    reply = await call(
+        client, "face/try", entry_id=entry.entry_id, name="2026-12-24/17-18-15.mp4"
+    )
+
+    assert not reply["success"]
+    assert reply["error"]["code"] == "not_found"
+
+
+async def test_trying_a_clip_of_an_entry_that_is_not_there_says_so(
+    hass, hass_ws_client, entry, media
+):
+    client = await hass_ws_client(hass)
+
+    reply = await call(
+        client, "face/try", entry_id="nobody", name="2026-12-24/17-18-15.mp4"
+    )
+
+    assert not reply["success"]
+    assert reply["error"]["code"] == "not_found"
+
+
+async def test_a_day_folder_that_is_a_symlink_out_is_refused(
+    hass, hass_ws_client, entry, media, tmp_path
+):
+    """The one way a well-formed name can still leave the folder.
+
+    `..` never gets past the shape of the name, so the only route out is
+    a link: a day folder pointing somewhere else, with a perfectly
+    ordinary clip name inside it. The check that catches that is the one
+    every clip command shares, so this guards all of them.
+    """
+    outside = tmp_path / "elsewhere"
+    (outside / "2026-12-25").mkdir(parents=True)
+    (outside / "2026-12-25" / "09-00-00.mp4").write_bytes(b"not ours")
+    (media / "2026-12-25").symlink_to(outside / "2026-12-25")
+    client = await hass_ws_client(hass)
+
+    reply = await call(
+        client, "face/try", entry_id=entry.entry_id, name="2026-12-25/09-00-00.mp4"
+    )
+
+    assert not reply["success"]
+    assert reply["error"]["code"] == "not_found"

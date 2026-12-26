@@ -1,0 +1,190 @@
+"""The whole recogniser, run again over a clip already recorded.
+
+Not a reduced version for files: the same detection, the same liveness,
+the same comparison against the people enrolled here, at the threshold
+this door was measured at. The point of a debug that runs on a recording
+is to see what the production path would have said, so it has to **be**
+the production path -- and the few pieces that could have been copied
+are called rather than copied, because a debug tool that disagrees with
+production is worse than no debug tool.
+
+**What a recording costs the answer** is set out in ``replay``: the
+micro-motion and parallax of a real person survive it, so this is nothing
+like filming a screen, but the compression flattens the tiny colour
+changes a pulse is read from. A clip can therefore come back undetermined
+where the live run said live. That is said beside every answer rather
+than hidden, because the one thing nobody must conclude from a clip is
+that the liveness layer is broken.
+
+What comes back includes the same picture the debug camera would have
+drawn -- boxes, verdict, name, from the same module -- so that one
+algorithm is never looked at through two different drawings.
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import logging
+from pathlib import Path
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+
+from ..const import DOMAIN, FACE_BARS_FILE, FACE_MODELS
+from . import asking
+
+_LOGGER = logging.getLogger(__name__)
+
+#: How many frames of a clip are weighed. Enough for the temporal
+#: measures to have something to read, few enough that trying a clip
+#: takes seconds rather than the minute a run at the door does.
+MOST_FRAMES = 48
+
+#: What a clip is taken to last when nothing says. The recorder's own
+#: default length.
+ASSUMED_SECONDS = 30.0
+
+#: Said with every answer from a file, every time.
+CAVEAT = (
+    "A recording is not a screen -- movement and parallax survive it -- "
+    "but the compression flattens the colour changes a pulse is read "
+    "from. Undetermined here can still be live at the door."
+)
+
+
+class TryError(Exception):
+    """Why a clip could not be tried, in words to show somebody."""
+
+
+async def on_clip(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    path: Path,
+    seconds: float | None = None,
+) -> dict[str, Any]:
+    """Run the recogniser over the clip at ``path`` and say what it made of it.
+
+    ``path`` is the caller's to have checked. **Nothing here takes a name
+    off a wire and joins it to a folder**: this is handed a file already
+    shown to be one of ours and already shown to be inside the media
+    folder, by the same two checks every other clip command uses.
+    """
+    runtime = asking.runtime_of(hass, entry)
+    if runtime is None:
+        raise TryError("the integration is not set up")
+
+    client, replay, fetch, verdict_, naming, conditions = [
+        await asking._import(hass, name)
+        for name in (
+            ".client",
+            ".replay",
+            "..vision.fetch",
+            "..vision.verdict",
+            ".naming",
+            "..vision.conditions",
+        )
+    ]
+    for name in FACE_MODELS:
+        await fetch.async_fetch_model(hass, name)
+
+    try:
+        frames, times = await replay.frames_of(
+            path, MOST_FRAMES, seconds or ASSUMED_SECONDS
+        )
+    except replay.ReplayError as refused:
+        raise TryError(str(refused)) from refused
+
+    bars = await hass.async_add_executor_job(
+        verdict_.Thresholds.load,
+        Path(hass.config.path(DOMAIN, FACE_BARS_FILE)),
+    )
+    light = await hass.async_add_executor_job(
+        conditions.light_of, frames[:: max(1, len(frames) // 8)], bars.daylight
+    )
+
+    faces = asking.shared(hass)
+    if faces.worker is None:
+        faces.worker = client.Worker(hass)
+    sighting = await faces.worker.ask(
+        frames, times, light, bars, await asking._measured_at(hass, runtime, entry)
+    )
+    verdict = sighting.verdict
+    if verdict.conditions.get("refused"):
+        raise TryError(verdict.why)
+
+    named, best = await asking.who(hass, entry, runtime, sighting)
+    outcome = naming.outcome(
+        named,
+        verdict.name,
+        judged=bool(sighting.boxes),
+        crowded=int(verdict.conditions.get("crowded") or 0),
+    )
+    # The same gate the live path uses, for the same reason: a photograph
+    # of whoever lives here matches as surely as they do.
+    sure = outcome == naming.KNOWN_LIVE
+    name = await asking.called(hass, named.person_id) if sure else None
+    return {
+        "outcome": outcome,
+        "person": named.person_id if sure else None,
+        "maybe_person": None if sure or named is None else named.person_id,
+        "certain": sure,
+        "resembles": round(float(best), 4),
+        "name": verdict.name,
+        "why": verdict.why,
+        "signals": dict(verdict.signals),
+        "words": dict(verdict.words),
+        "conditions": dict(verdict.conditions),
+        "frames": len(frames),
+        "spread": replay.spread(times),
+        "caveat": CAVEAT,
+        "picture": await _drawn(hass, frames, sighting, verdict, name),
+    }
+
+
+async def _drawn(
+    hass: HomeAssistant,
+    frames: list,
+    sighting: Any,
+    verdict: Any,
+    name: str | None,
+) -> str | None:
+    """The last weighed frame with what was found drawn on it, base64.
+
+    The same drawing the debug camera makes, from the same module. A
+    picture is the least important thing here, so whatever goes wrong
+    making one, the answer still stands.
+    """
+    if not sighting.boxes:
+        return None
+    overlay, detect = [
+        await asking._import(hass, one) for one in (".overlay", "..vision.detect")
+    ]
+
+    def draw() -> str:
+        import numpy as np
+        from PIL import Image
+
+        found = [
+            detect.Face(
+                box=tuple(int(one) for one in box),
+                score=1.0,
+                landmarks=np.asarray(marks, dtype="float32"),
+            )
+            for box, marks in zip(sighting.boxes, sighting.landmarks)
+        ]
+        # One for one: the boxes are in the pixels of these very frames,
+        # and this draws on one of them.
+        drawn = overlay.draw(
+            np.asarray(frames[-1]), found, verdict, name, 1.0, age=0.0
+        )
+        out = io.BytesIO()
+        Image.fromarray(drawn[:, :, ::-1].copy()).save(out, "JPEG", quality=85)
+        return base64.b64encode(out.getvalue()).decode()
+
+    try:
+        return await hass.async_add_executor_job(draw)
+    except Exception:  # noqa: BLE001
+        _LOGGER.debug("VD1: a clip could not be drawn", exc_info=True)
+        return None

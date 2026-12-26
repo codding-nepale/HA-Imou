@@ -128,6 +128,7 @@ async def async_register_panel(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_people_photo_remove)
     websocket_api.async_register_command(hass, ws_calibrate_phase)
     websocket_api.async_register_command(hass, ws_calibrate_accept)
+    websocket_api.async_register_command(hass, ws_face_try)
     # The flag goes up before the first await and comes back down if any of
     # this fails. Up first, because a second entry setting up at the same
     # moment would otherwise register the panel twice and Home Assistant
@@ -890,3 +891,66 @@ async def _wizard(hass: HomeAssistant):
     return await hass.async_add_import_executor_job(
         importlib.import_module, ".face.wizard", __package__
     )
+
+
+# -- trying the recogniser on a clip already recorded --------------------------
+#
+# The debug page's other half. The live debug camera shows what the engine
+# makes of somebody at the door; this shows what it would have made of
+# somebody in a recording -- the same engine, the same thresholds, the same
+# drawing, so that one algorithm is never looked at through two pictures.
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/face/try",
+        vol.Required("entry_id"): str,
+        vol.Required("name"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_face_try(hass: HomeAssistant, connection, msg) -> None:
+    """Run the whole recogniser over one clip. Seconds, not instant."""
+    entry = hass.config_entries.async_get_entry(msg["entry_id"])
+    if entry is None:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "no such entry")
+        return
+    recorder = await _recorder(hass, connection, msg)
+    if recorder is None:
+        return
+    name = msg["name"]
+    # The same two checks every other clip command makes, in the same
+    # order: the shape of the name first, then that the file it leads to
+    # is really under this recorder's own folder. A name off a wire that
+    # reaches a path is the oldest hole there is.
+    if not _well_formed(name):
+        connection.send_error(
+            msg["id"], websocket_api.ERR_INVALID_FORMAT, "not a clip name"
+        )
+        return
+    root = recorder.root()
+    # `_clip_exists`, the same one the other clip commands use: a second
+    # copy of "is this really one of ours" is a second answer waiting to
+    # disagree with the first.
+    if not await hass.async_add_executor_job(_clip_exists, root, name):
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "no such clip")
+        return
+    trying = await hass.async_add_import_executor_job(
+        importlib.import_module, ".face.trying", __package__
+    )
+    try:
+        connection.send_result(
+            msg["id"],
+            await trying.on_clip(
+                hass, entry, root / name,
+                recorder.store.settings(entry.entry_id).get(
+                    "clip_seconds"
+                )
+            ),
+        )
+    except trying.TryError as refused:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_ALLOWED, str(refused)
+        )
+

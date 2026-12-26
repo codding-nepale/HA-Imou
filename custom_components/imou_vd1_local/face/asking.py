@@ -250,25 +250,8 @@ async def _name_and_show(
     if verdict.conditions.get("refused"):
         return verdict
 
-    naming, people_ = [
-        await _import(hass, name) for name in (".naming", "..people")
-    ]
-    named, best = None, 0.0
-    if sighting.vector is not None:
-        try:
-            store = await people_.async_store(hass)
-            certain, doubt = await _bars_for_people(hass, runtime, entry)
-            named, best = naming.closest(
-                _np().asarray(sighting.vector, dtype="float32"),
-                {
-                    person["id"]: store.vectors(person["id"])
-                    for person in store.people()
-                },
-                certain,
-                doubt,
-            )
-        except Exception:  # noqa: BLE001
-            _LOGGER.debug("VD1: nobody could be compared against", exc_info=True)
+    naming = await _import(hass, ".naming")
+    named, best = await who(hass, entry, runtime, sighting)
 
     outcome = naming.outcome(
         named,
@@ -314,6 +297,57 @@ async def _name_and_show(
     except Exception:  # noqa: BLE001
         _LOGGER.debug("VD1: nothing could be drawn for debugging", exc_info=True)
     return verdict
+
+
+async def who(
+    hass: HomeAssistant, entry: ConfigEntry, runtime: Any, sighting: Any
+) -> tuple[Any, float]:
+    """Which of the enrolled people the face resembles, and how closely.
+
+    Public because two callers need the very same answer: a run at the
+    door, and a clip tried in the debug page. Two copies of this would be
+    two opinions about who lives here, and a debug tool that disagrees
+    with production is worse than none.
+
+    **The vector is compared here and goes no further** -- not on the bus,
+    not in a log, not drawn. Failing to compare is not a reason to refuse
+    a visitor: it comes back as nobody, which is what it is.
+    """
+    naming, people_ = [
+        await _import(hass, name) for name in (".naming", "..people")
+    ]
+    if sighting.vector is None:
+        return None, 0.0
+    try:
+        store = await people_.async_store(hass)
+        certain, doubt = await _bars_for_people(hass, runtime, entry)
+        return naming.closest(
+            _np().asarray(sighting.vector, dtype="float32"),
+            {person["id"]: store.vectors(person["id"]) for person in store.people()},
+            certain,
+            doubt,
+        )
+    except Exception:  # noqa: BLE001
+        _LOGGER.debug("VD1: nobody could be compared against", exc_info=True)
+        return None, 0.0
+
+
+async def called(hass: HomeAssistant, person_id: str) -> str | None:
+    """The name of an enrolled person, or None if they are not one."""
+    people_ = await _import(hass, "..people")
+    store = await people_.async_store(hass)
+    person = store.person(person_id)
+    return None if person is None else person.get("name")
+
+
+def runtime_of(hass: HomeAssistant, entry: ConfigEntry) -> Any:
+    """What this entry set up, or None when it is not set up."""
+    return hass.data.get(DOMAIN, {}).get(entry.entry_id)
+
+
+def shared(hass: HomeAssistant) -> Any:
+    """What the feature holds for the whole instance: the one worker."""
+    return hass.data.setdefault(FACE_DATA, _Faces())
 
 
 async def _show(
@@ -369,10 +403,7 @@ def _debug_camera(hass: HomeAssistant, runtime: Any) -> Any:
 
 
 async def _person_called(hass: HomeAssistant, person_id: str) -> str | None:
-    people_ = await _import(hass, "..people")
-    store = await people_.async_store(hass)
-    person = store.person(person_id)
-    return None if person is None else person.get("name")
+    return await called(hass, person_id)
 
 
 async def _bars_for_people(
