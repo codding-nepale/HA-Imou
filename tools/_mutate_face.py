@@ -94,7 +94,58 @@ SWITCH = "custom_components/imou_vd1_local/switch.py"
 MUTATIONS += [
     ("the gone flag is cleared on re-add", SWITCH,
      "self._gone = False\n        await super().async_added_to_hass()",
-     "await super().async_added_to_hass()", "tests/test_switch.py", "fixed"),
+     # Not tests/test_switch.py: there is no such file, and pytest's "no
+     # tests ran" exit code made this row report `caught` without ever
+     # running the test that really covers it.
+     "await super().async_added_to_hass()", "tests/face/test_look.py",
+     "fixed"),
+]
+
+
+CAMERA = "custom_components/imou_vd1_local/camera.py"
+OVERLAY = "custom_components/imou_vd1_local/face/overlay.py"
+PANEL = "custom_components/imou_vd1_local/panel.py"
+SERVICES = "custom_components/imou_vd1_local/services.yaml"
+
+T_SETUP = "tests/test_setup.py"
+
+# Task 7, after the owner's ruling redesigned it: the overlay is drawn on a
+# debug camera of its own and on nothing else. These are the safeguards that
+# ruling rests on -- that the entity exists only while it is asked for, that
+# it is diagnostic so the assistants pass it by, that nothing meant for use
+# is pointed at it, and that what is written on it is true.
+MUTATIONS += [
+    ("the debug camera is made only when asked", CAMERA,
+     "if recorder.store.settings(entry.entry_id)[CONF_FACE_DEBUG]:",
+     "if True:", T_SETUP, "new"),
+    ("its registry entry goes when the option does", CAMERA,
+     "registry.async_remove(old)", "pass", T_SETUP, "new"),
+    ("diagnostic, so the assistants pass it by", CAMERA,
+     "_attr_entity_category = EntityCategory.DIAGNOSTIC\n"
+     '    _attr_translation_key = "face_debug"',
+     '_attr_translation_key = "face_debug"', T_SETUP, "new"),
+    ("the actions for use refuse it", CAMERA,
+     'SERVICE_PREPARE, None, "async_prepare", required_features=for_use',
+     'SERVICE_PREPARE, None, "async_prepare"', T_SETUP, "new"),
+    ("the editor is told the same rule", SERVICES,
+     "      # The debug camera is a camera of this integration too, and can do\n"
+     "      # none of this. It has no STREAM, so this keeps the editor from\n"
+     "      # offering it an action it would only refuse.\n"
+     "      supported_features:\n"
+     "        - camera.CameraEntityFeature.STREAM\n\n# Record a clip",
+     "\n# Record a clip", T_SETUP, "new"),
+    ("the loading screen is nothing the engine saw", CAMERA,
+     "if waking or not image or self._sighting is None:",
+     "if not image or self._sighting is None:", T_FACE, "new"),
+    ("the age is counted from the capture", CAMERA,
+     "            now - captured,", "            now - shown,", T_FACE,
+     "new"),
+    ("only a face judged alone is named", OVERLAY,
+     "judged = len(faces) == 1", "judged = True", T_FACE, "new"),
+    ("a reload only when the toggle changes", PANEL,
+     "if result[CONF_FACE_DEBUG] != debug:", "if True:", T_SETUP, "new"),
+    ("the page never takes the debug camera", PANEL,
+     "            and entity.entity_category is None\n", "", T_SETUP, "new"),
 ]
 
 
@@ -102,13 +153,13 @@ def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def run(tests: str) -> tuple[bool, str]:
+def run(tests: str) -> tuple[int, str]:
     got = subprocess.run(
         [PY, "-m", "pytest", tests, "-q", "-x", "--no-header", "-p",
          "no:cacheprovider"],
         cwd=BASE, capture_output=True, text=True,
     )
-    return got.returncode == 0, (got.stdout or got.stderr).strip().splitlines()[-1]
+    return got.returncode, (got.stdout or got.stderr).strip().splitlines()[-1]
 
 
 def main() -> int:
@@ -127,22 +178,33 @@ def main() -> int:
             continue
         path.write_text(original.replace(before, after), encoding="utf-8")
         try:
-            passed, last = run(tests)
+            code, last = run(tests)
         finally:
             path.write_text(original, encoding="utf-8")
             if digest(path) != was:
                 raise SystemExit(f"RESTORE FAILED for {where} after {name}")
-        verdict = "GAP: tests still pass" if passed else "caught"
+        # A row naming tests that do not exist exits non-zero as well, and
+        # that is not a catch: pytest's 5 is "nothing collected" and 4 is a
+        # usage error. One row read `caught` for a whole task that way.
+        if code in (4, 5):
+            verdict = "BROKEN ROW: no test ran"
+        elif code == 0:
+            verdict = "GAP: tests still pass"
+        else:
+            verdict = "caught"
         rows.append((name, claim, verdict, last))
-        print(f"{'  ' if not passed else '!!'} {name}: {verdict} -- {last}",
-              flush=True)
+        print(f"{'  ' if verdict == 'caught' else '!!'} {name}: {verdict}"
+              f" -- {last}", flush=True)
 
     print("\n| safeguard | review said | mutation says |")
     print("|---|---|---|")
     for name, claim, verdict, _ in rows:
         print(f"| {name} | {claim} | {verdict} |")
+    caught = [r for r in rows if r[2] == "caught"]
     gaps = [r for r in rows if r[2].startswith("GAP")]
-    print(f"\n{len(rows) - len(gaps)} of {len(rows)} caught; {len(gaps)} gaps.")
+    broken = [r for r in rows if r[2].startswith("BROKEN")]
+    print(f"\n{len(caught)} of {len(rows)} caught; {len(gaps)} gaps;"
+          f" {len(broken)} rows that never ran.")
     return 0
 
 
