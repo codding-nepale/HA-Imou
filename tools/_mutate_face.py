@@ -719,6 +719,8 @@ MUTATIONS += [
      "    _unrecorded_attributes = FACE_PRIVATE",
      "    _unrecorded_attributes = frozenset()",
      "tests/test_face_sensor.py", "audit"),
+    ("clip: ffmpeg is told to invent no frames", REPLAY_PY,
+     '        "-fps_mode", "passthrough",\n', "", T_REPLAY_PY, "new"),
     ("clip: a window at the clip's own rate", REPLAY_PY,
      '        "-vf", f"scale={FACE_TAP_WIDTH}:-2,showinfo",\n'
      '        "-frames:v", str(max(1, int(most))),',

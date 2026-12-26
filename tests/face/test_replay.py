@@ -320,6 +320,11 @@ def test_a_window_is_read_at_the_clips_own_rate_not_spread_over_it():
     assert argv[argv.index("-frames:v") + 1] == "100"
     # No `fps` filter at all: the clip's own frames, scaled and no more.
     assert "fps=" not in " ".join(argv)
+    # And ffmpeg told not to invent any. A rawvideo output runs at a
+    # constant rate and duplicates frames to reach it where the file's
+    # own rate is lower, which this camera's clips are: measured, 150
+    # pictures out of 87 real ones.
+    assert argv[argv.index("-fps_mode") + 1] == "passthrough"
     assert f"scale={FACE_TAP_WIDTH}:-2" in " ".join(argv)
 
 

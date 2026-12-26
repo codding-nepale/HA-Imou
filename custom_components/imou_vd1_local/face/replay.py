@@ -133,6 +133,17 @@ def window_command(
         "-ss", f"{start:.3f}",
         "-i", str(path), "-an",
         "-t", f"{seconds:.3f}",
+        # **Without this ffmpeg invents frames.** A rawvideo output runs
+        # at a constant rate, and where the file's own rate is lower --
+        # this camera's clips say twenty a second and hold about ten --
+        # the muxer duplicates frames to fill the gap. Measured on a real
+        # clip: 150 pictures out of 87, `dup=64` in ffmpeg's own last
+        # line. They are poison here twice over: a duplicate carries no
+        # new time, so the pictures and the times stop lining up and the
+        # read is refused outright; and were it not refused, a measure
+        # reading how a face stirs between frames would be handed a face
+        # that did not move because the frame did not change.
+        "-fps_mode", "passthrough",
         "-vf", f"scale={FACE_TAP_WIDTH}:-2,showinfo",
         "-frames:v", str(max(1, int(most))),
         "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1",
