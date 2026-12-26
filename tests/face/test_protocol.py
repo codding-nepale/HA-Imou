@@ -435,6 +435,12 @@ def test_readings_come_back_by_size_as_numbers():
         {"9" * 6000: [[0.5, 1.0]]},  # longer than any integer may be read
         {"320": [[0.5, 1.0]], "small": [[0.5, 1.0]]},
         {"320": "rows"},
+        {"320": {}},  # not a list, and an empty one is not nothing
+        {"\u00b2": []},  # isdigit, and int() refuses it
+        {"\u2460": []},
+        {"\u0663": []},  # a decimal digit, and not an ASCII one
+        {"320": [[0.5, 1.0]], "0320": [[0.1, 2.0]]},  # one size twice
+        {"320": [[0.5, 1e308]]},  # a face larger than any picture
         {"320": [[0.5]]},  # not a pair
         {"320": [[0.5, 1.0, 2.0]]},
         {"320": [0.5]},  # not a list of pairs

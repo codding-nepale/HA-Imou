@@ -42,6 +42,12 @@ MAX_PAYLOAD = 1 << 28
 VERDICT = "verdict"
 SCORES = "scores"
 
+# The largest face a reading may claim, in the pixels of the frame it was
+# found in. Far above any picture this camera makes, and finite, which is
+# the point: the sizes are taken a median of, and a median of two numbers
+# near the top of a float is infinity.
+MAX_FACE = 1 << 16
+
 _DTYPES = frozenset({"|u1", "<u2", "<f4", "<f8"})
 _ARRAYS = "_arrays"
 _LENGTH = struct.Struct(">I")
@@ -220,11 +226,23 @@ def readings_from_header(data: Any) -> dict[int, list[tuple[float, float]]]:
         raise ProtocolError(f"not a set of scores: {data!r:.200}")
     found: dict[int, list[tuple[float, float]]] = {}
     for key, rows in data.items():
-        # Short as well as numeric: Python refuses to read an integer of
-        # more than a few thousand digits and raises ValueError doing it,
-        # which is not a ProtocolError and would leave this function by a
-        # door it does not control. A header of 64 kB has room for one.
-        if not (isinstance(key, str) and key.isdigit() and len(key) <= 5):
+        # Four conditions, and each one is load-bearing. `isdigit` alone is
+        # not enough: "²" and "①" pass it and `int()` then raises
+        # ValueError, which is not a ProtocolError and would leave this
+        # function by a door it does not control -- the very fault this
+        # check was added for, missed on the first attempt. So the key must
+        # also be short, because Python refuses to read an integer of more
+        # than a few thousand digits and raises the same way; ASCII and
+        # decimal, so `int` can read it at all; and identical to the number
+        # written back out, so that "0320" cannot quietly become a second
+        # "320" and overwrite the first.
+        if not (
+            isinstance(key, str)
+            and len(key) <= 5
+            and key.isascii()
+            and key.isdecimal()
+            and key == str(int(key))
+        ):
             raise ProtocolError(f"not an input size: {key!r:.80}")
         if not isinstance(rows, list):
             raise ProtocolError(f"not a list of readings: {rows!r:.80}")
@@ -235,7 +253,10 @@ def readings_from_header(data: Any) -> dict[int, list[tuple[float, float]]]:
                 and len(row) == 2
                 and all(_number(one) for one in row)
                 and 0.0 <= row[0] <= 1.0
-                and row[1] >= 0.0
+                # Bounded at both ends: an unbounded face size reaches a
+                # median, and a median of two enormous ones is infinity,
+                # which is not a number any evidence should carry.
+                and 0.0 <= row[1] <= MAX_FACE
             ):
                 raise ProtocolError(f"not a reading: {row!r:.80}")
             kept.append((float(row[0]), float(row[1])))

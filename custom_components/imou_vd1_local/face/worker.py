@@ -191,7 +191,11 @@ async def _serve(protocol, path, confinement, engine, open_models) -> int:
                 # First, and before any model is opened or any frame is
                 # looked at: a request nobody wrote must not fall through
                 # to the one that judges.
-                kind = header.get("kind", protocol.VERDICT)
+                # No default: a header with no kind at all is as much a
+                # request nobody wrote as one naming a kind that does not
+                # exist. Both ends of this socket ship together, so there
+                # is no older asker to be kind to.
+                kind = header.get("kind")
                 if kind not in (protocol.VERDICT, protocol.SCORES):
                     raise ValueError(f"no such request as {kind!r:.40}")
                 if models is None:

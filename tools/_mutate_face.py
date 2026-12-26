@@ -274,6 +274,38 @@ MUTATIONS += [
 ]
 
 
+# Task 19, round 2: what the security review of c3ca151 sent back.
+MUTATIONS += [
+    ("review: a size key is ASCII and decimal", PROTOCOL,
+     "            and key.isascii()\n            and key.isdecimal()\n",
+     "            and key.isdigit()\n", T_FACE, "review"),
+    ("review: a size key is the number written back", PROTOCOL,
+     "            and key == str(int(key))\n", "", T_FACE, "review"),
+    ("review: a size key is short", PROTOCOL,
+     "            and len(key) <= 5\n", "", T_FACE, "review"),
+    ("review: readings come as a list", PROTOCOL,
+     "        if not isinstance(rows, list):", "        if False:",
+     T_FACE, "review"),
+    ("review: a face has a ceiling", PROTOCOL,
+     "and 0.0 <= row[1] <= MAX_FACE", "and 0.0 <= row[1]",
+     T_FACE, "review"),
+    ("review: nothing is opened before the kind is known", WORKER,
+     "                kind = header.get(\"kind\")\n"
+     "                if kind not in (protocol.VERDICT, protocol.SCORES):\n"
+     "                    raise ValueError(f\"no such request as {kind!r:.40}\")\n"
+     "                if models is None:\n                    models = open_models()\n",
+     "                if models is None:\n                    models = open_models()\n"
+     "                kind = header.get(\"kind\")\n"
+     "                if kind not in (protocol.VERDICT, protocol.SCORES):\n"
+     "                    raise ValueError(f\"no such request as {kind!r:.40}\")\n",
+     T_FACE, "review"),
+    ("review: a kind is required, not defaulted", WORKER,
+     "                kind = header.get(\"kind\")\n",
+     "                kind = header.get(\"kind\", protocol.VERDICT)\n",
+     T_FACE, "review"),
+]
+
+
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 

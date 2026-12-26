@@ -78,6 +78,14 @@ async def main():
             return
         number = header["id"]
         if header.get("kind") == "scores":
+            if mode == "pixels-back":
+                import numpy as np
+                writer.write(protocol.pack(
+                    {{"id": number, "scores": {{"320": [[0.5, 10.0]]}}}},
+                    [np.zeros((2, 2, 3), np.uint8)],
+                ))
+                await writer.drain()
+                continue
             if mode == "short-scores":
                 await send({{"id": number, "scores": {{"320": []}}}})
             elif mode == "other-size":
@@ -776,14 +784,15 @@ async def test_a_real_worker_scores_every_frame_at_every_size(make):
         assert all(reading.score == 0.0 and reading.face_px == 0.0 for reading in rows)
 
 
-async def test_scoring_asks_for_no_pictures_back(make, home):
-    worker = make()
+async def test_a_worker_that_sends_pixels_back_is_refused(make):
+    # Replies are read with no payload allowed at all. A worker that puts
+    # a picture in one is not believed and does not get to keep running.
+    worker = make("pixels-back")
 
-    await worker.score([FRAME], (320,))
+    with pytest.raises(client.ScoringFailed):
+        await worker.score([FRAME], (320,))
 
-    # Replies are read with no payload allowed at all, so a worker that
-    # tried to send pixels back would be refused rather than believed.
-    assert worker.pid is not None
+    assert worker.pid is None
 
 
 async def test_a_request_of_no_known_kind_is_refused_and_the_worker_lives(make):
@@ -834,7 +843,7 @@ def test_the_worker_scores_only_the_sizes_on_its_own_list():
     module = _load_worker()
     models = (object(), object(), object())
 
-    for asked in ([224], [], "320", [320, 224], [320.0], None if False else [-1]):
+    for asked in ([224], [], "320", [320, 224], [320.0], [-1], [True]):
         with pytest.raises(ValueError, match="not sizes this worker scores"):
             module.score(SimpleNamespace(), models, {"sizes": asked}, [])
 
@@ -891,6 +900,9 @@ async def test_an_answer_about_other_sizes_than_those_asked_is_refused(make):
     with pytest.raises(client.ScoringFailed, match="told about"):
         await worker.score([FRAME], (320,))
 
+    # An answer that cannot be taken is not one to go on asking after.
+    assert worker.pid is None
+
 
 async def test_an_answer_short_of_a_reading_a_frame_is_refused(make):
     # Fewer readings than frames and every count the sweep makes -- the
@@ -900,3 +912,40 @@ async def test_an_answer_short_of_a_reading_a_frame_is_refused(make):
 
     with pytest.raises(client.ScoringFailed, match="every frame"):
         await worker.score([FRAME, FRAME], (320,))
+
+    # An answer that cannot be taken is not one to go on asking after.
+    assert worker.pid is None
+
+
+async def test_an_unknown_kind_is_refused_before_a_single_model_is_opened(
+    make, home
+):
+    # The headline claim of this request type, and the only way to see it
+    # from outside: point the worker at models that are not there. A
+    # request of no known kind must still be refused in words, because it
+    # is turned away before anything is loaded. A real one then fails on
+    # the models, which is how we know they were never opened before.
+    worker = make(models=home / "no-models-here")
+    await worker._start()
+
+    worker._number += 1
+    reply, _ = await worker._connection.ask(
+        {"kind": "nonsense", "id": worker._number}, [], timeout=30.0
+    )
+    assert "no such request" in reply["refused"]
+
+    with pytest.raises(client.ScoringFailed) as failed:
+        await worker.score([FRAME], (320,))
+    assert "no such request" not in str(failed.value)
+
+
+async def test_a_request_with_no_kind_at_all_is_refused_too(make):
+    worker = make()
+    await worker._start()
+
+    worker._number += 1
+    reply, _ = await worker._connection.ask(
+        {"id": worker._number}, [], timeout=30.0
+    )
+
+    assert "no such request" in reply["refused"]
