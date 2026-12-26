@@ -229,16 +229,20 @@ def scores_request(sizes: Sequence[int]) -> dict:
     return {"kind": SCORES, "sizes": [int(side) for side in sizes]}
 
 
-def readings_from_header(data: Any) -> dict[int, list[tuple[float, float]]]:
+def readings_from_header(
+    data: Any,
+) -> dict[int, list[tuple[float, float, float]]]:
     """The scores a worker sent, by input size, or ``ProtocolError``.
 
-    Each reading is a score and the face's larger side **in the source
-    frame**. A frame where nothing was found reads ``(0.0, 0.0)``, which is
-    evidence as much as any other: the phase it belongs to gives it meaning.
+    Each reading is a score, the face's larger side **in the source
+    frame**, and how far apart its two eyes were in that same frame. A
+    frame where nothing was found reads ``(0.0, 0.0, 0.0)``, which is
+    evidence as much as any other: the phase it belongs to gives it
+    meaning.
     """
     if not isinstance(data, dict) or not data:
         raise ProtocolError(f"not a set of scores: {data!r:.200}")
-    found: dict[int, list[tuple[float, float]]] = {}
+    found: dict[int, list[tuple[float, float, float]]] = {}
     for key, rows in data.items():
         # Four conditions, and each one is load-bearing. `isdigit` alone is
         # not enough: "²" and "①" pass it and `int()` then raises
@@ -260,20 +264,23 @@ def readings_from_header(data: Any) -> dict[int, list[tuple[float, float]]]:
             raise ProtocolError(f"not an input size: {key!r:.80}")
         if not isinstance(rows, list):
             raise ProtocolError(f"not a list of readings: {rows!r:.80}")
-        kept: list[tuple[float, float]] = []
+        kept: list[tuple[float, float, float]] = []
         for row in rows:
             if not (
                 isinstance(row, list)
-                and len(row) == 2
+                and len(row) == 3
                 and all(_number(one) for one in row)
                 and 0.0 <= row[0] <= 1.0
-                # Bounded at both ends: an unbounded face size reaches a
-                # median, and a median of two enormous ones is infinity,
-                # which is not a number any evidence should carry.
+                # Bounded at both ends: an unbounded size reaches a median,
+                # and a median of two enormous ones is infinity, which is
+                # not a number any evidence should carry. The eye spacing
+                # is bounded by the same ceiling and for the same reason --
+                # it is divided by, which makes it worse, not better.
                 and 0.0 <= row[1] <= MAX_FACE
+                and 0.0 <= row[2] <= MAX_FACE
             ):
                 raise ProtocolError(f"not a reading: {row!r:.80}")
-            kept.append((float(row[0]), float(row[1])))
+            kept.append((float(row[0]), float(row[1]), float(row[2])))
         found[int(key)] = kept
     return found
 

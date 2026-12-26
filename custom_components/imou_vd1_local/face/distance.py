@@ -49,6 +49,18 @@ SMALLEST_SPACING = 20.0
 #: four metres is the same quality of fit as 5 cm out at one.
 WORST_RESIDUAL = 0.15
 
+#: How many frames a figure is taken over. **Never one.** Measured on a
+#: real arrival: the distance read off a single frame wobbles by 4.9 %
+#: between neighbouring frames and by as much as 72 %, which at two metres
+#: is a metre and a half of nonsense on a reading shown to a tenth. A
+#: running median over seven brings that to 0.1 % and 20 % -- the 20 %
+#: being moments when the person really was moving, which is a figure
+#: changing rather than a figure wrong.
+#:
+#: Seven frames is a little over half a second at the clock this camera
+#: runs at. Longer would be steadier and would lag a walk.
+OVER_FRAMES = 7
+
 #: How far from the middle of the picture a face may be and still be
 #: measured, as a share of the half-diagonal. A fisheye compresses hardest
 #: at its edge, which is where the pinhole relation this rests on is
@@ -118,3 +130,23 @@ def metres(
     if eyes_px < SMALLEST_SPACING or out_of_middle > FURTHEST_OUT:
         return None
     return fitted.focal_px / eyes_px
+
+
+def steady(
+    spacings: Sequence[float], fitted: Fit | None, out_of_middle: float = 0.0
+) -> float | None:
+    """How far away, over the last few frames rather than the last one.
+
+    ``spacings`` is the eye spacing of each frame of a run, oldest first,
+    with ``0.0`` where no face was found. The answer is the median of the
+    last ``OVER_FRAMES`` that carried one -- the end of the run, because
+    "how far away are they" means now, not on average while they walked.
+
+    ``None`` when fewer than ``OVER_FRAMES`` frames carried a face: a
+    median over two of them is barely a median, and this is the figure a
+    person reads off a sensor and believes.
+    """
+    seen = [float(one) for one in spacings if one and one >= SMALLEST_SPACING]
+    if len(seen) < OVER_FRAMES:
+        return None
+    return metres(median(seen[-OVER_FRAMES:]), fitted, out_of_middle)

@@ -418,10 +418,13 @@ def test_a_question_says_which_kind_it_is():
 
 def test_readings_come_back_by_size_as_numbers():
     got = protocol.readings_from_header(
-        {"320": [[0.81, 290.4], [0.0, 0.0]], "640": [[1.0, 12.0]]}
+        {"320": [[0.81, 290.4, 61.0], [0.0, 0.0, 0.0]], "640": [[1.0, 12.0, 4.0]]}
     )
 
-    assert got == {320: [(0.81, 290.4), (0.0, 0.0)], 640: [(1.0, 12.0)]}
+    assert got == {
+        320: [(0.81, 290.4, 61.0), (0.0, 0.0, 0.0)],
+        640: [(1.0, 12.0, 4.0)],
+    }
 
 
 @pytest.mark.parametrize(
@@ -439,18 +442,21 @@ def test_readings_come_back_by_size_as_numbers():
         {"\u00b2": []},  # isdigit, and int() refuses it
         {"\u2460": []},
         {"\u0663": []},  # a decimal digit, and not an ASCII one
-        {"320": [[0.5, 1.0]], "0320": [[0.1, 2.0]]},  # one size twice
-        {"320": [[0.5, 1e308]]},  # a face larger than any picture
-        {"320": [[0.5]]},  # not a pair
-        {"320": [[0.5, 1.0, 2.0]]},
-        {"320": [0.5]},  # not a list of pairs
-        {"320": [["0.5", 1.0]]},  # a score written as text
-        {"320": [[1.5, 1.0]]},  # a score outside 0..1
-        {"320": [[-0.1, 1.0]]},
-        {"320": [[0.5, -1.0]]},  # a face of negative size
-        {"320": [[float("nan"), 1.0]]},
-        {"320": [[float("inf"), 1.0]]},
-        {"320": [[True, 1.0]]},  # a bool is not a score
+        {"320": [[0.5, 1.0, 2.0]], "0320": [[0.1, 2.0, 3.0]]},  # one size twice
+        {"320": [[0.5, 1e308, 2.0]]},  # a face larger than any picture
+        {"320": [[0.5]]},  # not three numbers
+        {"320": [[0.5, 1.0]]},  # two is no longer enough
+        {"320": [[0.5, 1.0, 2.0, 3.0]]},
+        {"320": [0.5]},  # not a list of rows
+        {"320": [["0.5", 1.0, 2.0]]},  # a score written as text
+        {"320": [[1.5, 1.0, 2.0]]},  # a score outside 0..1
+        {"320": [[-0.1, 1.0, 2.0]]},
+        {"320": [[0.5, -1.0, 2.0]]},  # a face of negative size
+        {"320": [[0.5, 1.0, -2.0]]},  # eyes a negative distance apart
+        {"320": [[0.5, 1.0, 1e308]]},  # eyes further apart than any picture
+        {"320": [[float("nan"), 1.0, 2.0]]},
+        {"320": [[float("inf"), 1.0, 2.0]]},
+        {"320": [[True, 1.0, 2.0]]},  # a bool is not a score
     ],
 )
 def test_what_is_not_a_set_of_readings_is_refused(sent):

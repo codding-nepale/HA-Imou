@@ -61,12 +61,19 @@ class Reading:
     """The best detection in one frame, at one input size.
 
     ``face_px`` is that detection's larger side **in the source frame**.
-    A frame with nothing in it reads ``Reading(0.0, 0.0)``: it is evidence
-    too, and the phase it belongs to is what gives it meaning.
+    ``eyes_px`` is how far apart the two eyes were in that same frame,
+    which costs nothing: the detector returns five landmarks with every
+    face it finds, so the gap between two of them is already computed by
+    the time anything else looks at the picture. ``face/distance.py``
+    turns it into metres, once a door has been measured.
+
+    A frame with nothing in it reads ``Reading(0.0, 0.0, 0.0)``: it is
+    evidence too, and the phase it belongs to is what gives it meaning.
     """
 
     score: float
     face_px: float
+    eyes_px: float = 0.0
 
 
 @dataclass(frozen=True)

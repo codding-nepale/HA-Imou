@@ -225,6 +225,24 @@ async def _serve(protocol, path, confinement, engine, open_models) -> int:
         writer.close()
 
 
+def _apart(landmarks) -> float:
+    """How far apart the two eyes are, in the pixels of the frame.
+
+    Free: the detector returns five landmarks with every face it finds, so
+    this is a subtraction over numbers that already exist. Zero when the
+    landmarks are not the five expected -- a figure derived from a shape
+    nobody checked is worse than none.
+    """
+    try:
+        (right_x, right_y), (left_x, left_y) = landmarks[0], landmarks[1]
+    except (TypeError, IndexError, ValueError):
+        return 0.0
+    return float(
+        ((float(left_x) - float(right_x)) ** 2
+         + (float(left_y) - float(right_y)) ** 2) ** 0.5
+    )
+
+
 def score(engine, models, header: dict, frames: list) -> dict:
     """The best detection in each frame, at each input size asked for.
 
@@ -257,13 +275,17 @@ def score(engine, models, header: dict, frames: list) -> dict:
         for frame in frames:
             seen = detector.faces(frame, threshold=SCORE_FLOOR)
             if not seen:
-                rows.append([0.0, 0.0])
+                rows.append([0.0, 0.0, 0.0])
                 continue
             best = max(seen, key=lambda one: one.score)
             rows.append(
                 [
                     round(float(best.score), 4),
                     round(float(max(best.box[2], best.box[3])), 1),
+                    # The two eyes, which the detector returned anyway.
+                    # Rows 0 and 1 of the landmarks are the right eye and
+                    # the left -- the person's own right and left.
+                    round(_apart(best.landmarks), 1),
                 ]
             )
         readings[str(side)] = rows

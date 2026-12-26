@@ -81,7 +81,7 @@ async def main():
             if mode == "pixels-back":
                 import numpy as np
                 writer.write(protocol.pack(
-                    {{"id": number, "scores": {{"320": [[0.5, 10.0]]}}}},
+                    {{"id": number, "scores": {{"320": [[0.5, 10.0, 3.0]]}}}},
                     [np.zeros((2, 2, 3), np.uint8)],
                 ))
                 await writer.drain()
@@ -89,10 +89,10 @@ async def main():
             if mode == "short-scores":
                 await send({{"id": number, "scores": {{"320": []}}}})
             elif mode == "other-size":
-                await send({{"id": number, "scores": {{"640": [[0.5, 10.0]]}}}})
+                await send({{"id": number, "scores": {{"640": [[0.5, 10.0, 3.0]]}}}})
             else:
                 await send({{"id": number, "scores": {{
-                    str(one): [[0.5, 10.0]] for one in header["sizes"]
+                    str(one): [[0.5, 10.0, 3.0]] for one in header["sizes"]
                 }}}})
             continue
         if mode == "stale":
@@ -781,7 +781,12 @@ async def test_a_real_worker_scores_every_frame_at_every_size(make):
         assert len(rows) == 3
         # A frame of nothing: found nothing, and says so rather than
         # leaving the sweep a gap to guess at.
-        assert all(reading.score == 0.0 and reading.face_px == 0.0 for reading in rows)
+        assert all(
+            reading.score == 0.0
+            and reading.face_px == 0.0
+            and reading.eyes_px == 0.0
+            for reading in rows
+        )
 
 
 async def test_a_worker_that_sends_pixels_back_is_refused(make):
@@ -865,12 +870,17 @@ def test_the_worker_scores_both_of_its_sizes_when_told_none():
     )
 
     assert seen == [(320, 320), (640, 640)]
-    assert out == {"320": [[0.0, 0.0]], "640": [[0.0, 0.0]]}
+    assert out == {"320": [[0.0, 0.0, 0.0]], "640": [[0.0, 0.0, 0.0]]}
 
 
 def test_the_worker_sends_back_the_face_as_the_source_frame_has_it():
     module = _load_worker()
-    found = SimpleNamespace(score=0.8123456, box=(10, 20, 180, 290))
+    found = SimpleNamespace(
+        score=0.8123456,
+        box=(10, 20, 180, 290),
+        # Right eye, left eye, then the three the distance never uses.
+        landmarks=[(40, 60), (40 + 48, 60 + 14), (0, 0), (0, 0), (0, 0)],
+    )
 
     class Detector:
         def __init__(self, found_engine, size):
@@ -889,7 +899,9 @@ def test_the_worker_sends_back_the_face_as_the_source_frame_has_it():
     # The larger side of the box, in the pixels of the frame it was found
     # in -- which is what the recogniser would be handed, not what the
     # detector saw at its own input.
-    assert out == {"320": [[0.8123, 290.0]]}
+    # 48 across and 14 down is a 50-pixel gap, and it cost nothing: the
+    # detector had already found both eyes.
+    assert out == {"320": [[0.8123, 290.0, 50.0]]}
 
 
 async def test_an_answer_about_other_sizes_than_those_asked_is_refused(make):
@@ -1040,3 +1052,14 @@ def test_a_measurement_outside_what_this_worker_runs_is_refused(detect):
 
     with pytest.raises(ValueError):
         module._measured(SimpleNamespace(), _models(object()), {"detect": detect})
+
+
+@pytest.mark.parametrize(
+    "landmarks", [None, [], [(1, 2)], "eyes", [(1,), (2,)], [(1, 2, 3), (4, 5, 6)]]
+)
+def test_landmarks_that_are_not_the_five_expected_give_no_spacing(landmarks):
+    # A figure derived from a shape nobody checked is worse than none: the
+    # distance divides by this, so a wrong one is confidently wrong.
+    module = _load_worker()
+
+    assert module._apart(landmarks) == 0.0

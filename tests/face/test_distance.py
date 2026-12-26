@@ -11,11 +11,13 @@ import pytest
 
 from custom_components.imou_vd1_local.face.distance import (
     FURTHEST_OUT,
+    OVER_FRAMES,
     SMALLEST_SPACING,
     WORST_RESIDUAL,
     Fit,
     fit,
     metres,
+    steady,
 )
 
 # A lens and a face that together put the eyes 120 px apart at one metre.
@@ -124,3 +126,92 @@ def test_a_real_approach_fits_and_reads_back_within_a_tenth_of_a_metre():
     assert fitted is not None and fitted.good
     for spacing, truth in zip(walked, steps):
         assert abs(metres(spacing, fitted) - truth) < 0.1
+
+
+# -- never off one frame -----------------------------------------------------
+
+
+def test_a_run_is_measured_over_its_last_frames_not_its_first():
+    """"How far away are they" means now, not on average while they walked."""
+    fitted = fit([at(1.0), at(3.0)])
+    walked = [FOCAL / 4, FOCAL / 3, FOCAL / 2, FOCAL / 1.5] + [FOCAL] * OVER_FRAMES
+
+    assert steady(walked, fitted) == pytest.approx(1.0)
+
+
+def test_one_wild_frame_among_steady_ones_moves_the_answer_by_nothing():
+    # Measured on a real arrival, a single frame's reading wobbles by up
+    # to 72 %. A median over seven brings that to 20 %, and the 20 % is a
+    # person really moving rather than a figure being wrong.
+    fitted = fit([at(1.0), at(3.0)])
+    steadyish = [FOCAL / 2] * OVER_FRAMES
+    wild = list(steadyish)
+    wild[len(wild) // 2] = FOCAL * 4  # one frame claiming a quarter-metre
+
+    assert steady(wild, fitted) == pytest.approx(steady(steadyish, fitted))
+
+
+def test_too_few_frames_with_a_face_say_nothing():
+    fitted = fit([at(1.0), at(3.0)])
+    enough = [FOCAL] * OVER_FRAMES
+
+    assert steady(enough, fitted) is not None
+    assert steady(enough[:-1], fitted) is None
+    # Frames with nobody in them are not frames with a face in them.
+    assert steady([0.0] * 50 + enough[:-1], fitted) is None
+
+
+def test_frames_too_small_to_divide_by_do_not_count_towards_the_few():
+    fitted = fit([at(1.0), at(3.0)])
+    tiny = [SMALLEST_SPACING - 1] * 50
+
+    assert steady(tiny + [FOCAL] * (OVER_FRAMES - 1), fitted) is None
+
+
+def test_a_run_at_the_edge_of_the_fisheye_still_says_nothing():
+    fitted = fit([at(1.0), at(3.0)])
+
+    assert steady([FOCAL] * OVER_FRAMES, fitted, out_of_middle=1.0) is None
+
+
+def test_the_owners_own_door_steadies_to_within_a_tenth_of_a_metre():
+    """The measurement that set OVER_FRAMES, held over the recording.
+
+    No tape measure was taken at this door, so the truth of the distance
+    is unknown -- what is checked is the thing that decided the design:
+    that the figure stops jumping about once it is taken over a few
+    frames. The fixture carries eye spacings, never frames.
+    """
+    import json
+    from pathlib import Path
+    from statistics import median
+
+    raw = json.loads(
+        (Path(__file__).parent / "fixtures" / "door-26dec-scores.json").read_text()
+    )
+    walked = [
+        row[2] for row in raw["near"]["640"] if row[0] > 0.5 and row[2] > 0
+    ]
+    assert len(walked) > 50, "the recording should hold a real approach"
+
+    def wobble(series):
+        return [
+            abs(1 / series[i] - 1 / series[i - 1]) * series[i]
+            for i in range(1, len(series))
+        ]
+
+    one_frame = median(wobble(walked))
+    smoothed = median(
+        wobble(
+            [
+                median(walked[max(0, i - OVER_FRAMES + 1) : i + 1])
+                for i in range(len(walked))
+            ]
+        )
+    )
+
+    # Measured: 4.9 % off one frame, 0.1 % over seven. The bar is loose
+    # enough to survive another recording and tight enough to fail if the
+    # smoothing is taken out.
+    assert one_frame > 0.02
+    assert smoothed < one_frame / 3

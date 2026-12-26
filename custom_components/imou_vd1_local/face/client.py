@@ -264,7 +264,7 @@ class Worker:
                 if any(len(rows) != len(frames) for rows in readings.values()):
                     raise _Refusal("a reading for every frame was not sent back")
                 return {
-                    side: [Reading(score, face) for score, face in rows]
+                    side: [Reading(*row) for row in rows]
                     for side, rows in readings.items()
                 }
         except BaseException:
