@@ -131,6 +131,8 @@ async def on_clip(
         "maybe_person": None if sure or named is None else named.person_id,
         "certain": sure,
         "resembles": round(float(best), 4),
+        # How big the face was that the score came off. See `naming.face_px`.
+        "face_px": naming.face_px(sighting),
         "name": verdict.name,
         "why": verdict.why,
         "signals": dict(verdict.signals),

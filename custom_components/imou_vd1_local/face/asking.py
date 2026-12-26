@@ -284,6 +284,9 @@ async def _name_and_show(
             "maybe_person": None if sure or named is None else named.person_id,
             "certain": sure,
             "resembles": round(float(best), 4),
+            # How big the face was that the score came off, in the pixels
+            # of the frame the engine read. See `naming.face_px`.
+            "face_px": naming.face_px(sighting),
             # How far away they stood, in metres. **Absent rather than
             # null** where there is nothing to say -- a door nobody
             # measured for distance, a run too short to take a median

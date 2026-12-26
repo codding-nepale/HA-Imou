@@ -337,6 +337,7 @@
     "cal_how_far_done": "Ajustada a partir de {near} m e {far} m: {focal} px a um metro, com um desvio de {residual}. O sensor de distância será oferecido assim que esta medição for guardada.",
     "cal_how_far_refused": "Não foi possível ajustar uma distância a partir dessas duas posições: {why}",
     "cal_how_far_forget": "Esquecer a distância",
-    "cal_distance_measured": "Distância ajustada à sua porta em {at}."
+    "cal_distance_measured": "Distância ajustada à sua porta em {at}.",
+    "try_face_small": "O rosto media {px} px, quando o reconhecedor alinha a 112. Todas as pontuações aqui vêm de um recorte ampliado. Medido nesta porta, isso custa cerca de 0,02 de semelhança — pouco, mas não nada."
   }
 }

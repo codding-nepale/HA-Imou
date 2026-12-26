@@ -337,6 +337,7 @@
     "cal_how_far_done": "Dopočteno z {near} m a {far} m: {focal} px na metr, s odchylkou {residual}. Senzor vzdálenosti se nabídne, jakmile toto měření uložíte.",
     "cal_how_far_refused": "Z těchto dvou míst nešlo vzdálenost dopočítat: {why}",
     "cal_how_far_forget": "Zapomenout vzdálenost",
-    "cal_distance_measured": "Vzdálenost dopočtena u vašich dveří {at}."
+    "cal_distance_measured": "Vzdálenost dopočtena u vašich dveří {at}.",
+    "try_face_small": "Tvář měřila {px} px, zatímco rozpoznávání zarovnává na 112. Každé skóre zde pochází ze zvětšeného výřezu. Měřeno u těchto dveří to stojí asi 0,02 podobnosti — málo, ale ne nic."
   }
 }

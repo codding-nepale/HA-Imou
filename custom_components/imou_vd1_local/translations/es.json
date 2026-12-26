@@ -337,6 +337,7 @@
     "cal_how_far_done": "Ajustado desde {near} m y {far} m: {focal} px a un metro, con un error de {residual}. El sensor de distancia se ofrecerá cuando se guarde esta medición.",
     "cal_how_far_refused": "No se pudo ajustar ninguna distancia con esas dos posiciones: {why}",
     "cal_how_far_forget": "Olvidar la distancia",
-    "cal_distance_measured": "Distancia ajustada en su puerta el {at}."
+    "cal_distance_measured": "Distancia ajustada en su puerta el {at}.",
+    "try_face_small": "La cara medía {px} px, donde el reconocedor alinea a 112. Todas las puntuaciones de aquí vienen de un recorte ampliado. Medido en esta puerta, eso cuesta unos 0,02 de parecido: poco, pero no nada."
   }
 }

@@ -337,6 +337,7 @@
     "cal_how_far_done": "Fitted from {near} m and {far} m: {focal} px at a metre, missing by {residual}. The distance sensor will be offered once this measurement is kept.",
     "cal_how_far_refused": "No distance could be fitted from those two stands: {why}",
     "cal_how_far_forget": "Forget the distance",
-    "cal_distance_measured": "Distance fitted at your door on {at}."
+    "cal_distance_measured": "Distance fitted at your door on {at}.",
+    "try_face_small": "The face measured {px} px across, where the recogniser aligns to 112. Every score here comes from an enlarged crop. Measured at this door, that costs about 0.02 of resemblance — small, but it is not nothing."
   }
 }

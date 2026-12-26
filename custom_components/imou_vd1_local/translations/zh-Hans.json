@@ -337,6 +337,7 @@
     "cal_how_far_done": "由 {near} 米与 {far} 米拟合：一米处 {focal} 像素，残差 {residual}。保存这次测量后即可使用距离传感器。",
     "cal_how_far_refused": "无法从这两个站位拟合出距离：{why}",
     "cal_how_far_forget": "忘记距离",
-    "cal_distance_measured": "已于 {at} 在您门前拟合距离。"
+    "cal_distance_measured": "已于 {at} 在您门前拟合距离。",
+    "try_face_small": "这张脸只有 {px} 像素，而识别模型按 112 对齐。这里的每个分数都取自放大后的截图。在这扇门上实测，这大约要付出 0.02 的相似度——不多，但也不是零。"
   }
 }

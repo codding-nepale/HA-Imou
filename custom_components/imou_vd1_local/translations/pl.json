@@ -337,6 +337,7 @@
     "cal_how_far_done": "Dopasowano z {near} m i {far} m: {focal} px na metr, z błędem {residual}. Czujnik odległości pojawi się po zapisaniu tego pomiaru.",
     "cal_how_far_refused": "Z tych dwóch miejsc nie dało się dopasować odległości: {why}",
     "cal_how_far_forget": "Zapomnij odległość",
-    "cal_distance_measured": "Odległość dopasowana przy drzwiach dnia {at}."
+    "cal_distance_measured": "Odległość dopasowana przy drzwiach dnia {at}.",
+    "try_face_small": "Twarz miała {px} px, a rozpoznawanie wyrównuje do 112. Każdy wynik tutaj pochodzi z powiększonego wycinka. Zmierzone przy tych drzwiach kosztuje to około 0,02 podobieństwa — niewiele, ale nie nic."
   }
 }

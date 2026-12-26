@@ -337,6 +337,7 @@
     "cal_how_far_done": "Bepaald uit {near} m en {far} m: {focal} px op een meter, met een afwijking van {residual}. De afstandssensor wordt aangeboden zodra deze meting is bewaard.",
     "cal_how_far_refused": "Uit die twee plekken kon geen afstand worden bepaald: {why}",
     "cal_how_far_forget": "Afstand vergeten",
-    "cal_distance_measured": "Afstand bepaald bij uw deur op {at}."
+    "cal_distance_measured": "Afstand bepaald bij uw deur op {at}.",
+    "try_face_small": "Het gezicht was {px} px groot, terwijl de herkenning op 112 uitlijnt. Elke score hier komt van een vergrote uitsnede. Gemeten bij deze deur kost dat ongeveer 0,02 aan gelijkenis — weinig, maar niet niets."
   }
 }

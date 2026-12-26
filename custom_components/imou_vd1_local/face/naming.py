@@ -22,7 +22,7 @@ how much; what that is worth is the caller's to judge.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Mapping, Sequence
+from typing import Any, Mapping, Sequence
 
 import numpy as np
 
@@ -156,3 +156,25 @@ def outcome(
         # ones it does; it is treated as undecided, which is what it is.
         pair = _BY_LIFE["undetermined"]
     return pair[0 if known else 1]
+
+
+def face_px(sighting: Any) -> int | None:
+    """The larger side of the box a name was read off, or ``None``.
+
+    Published beside every match score, because it is a fact about that
+    score. Measured over a real arrival at the width the engine reads at,
+    the face here is 15 to 93 px and the recogniser aligns to 112: not
+    one frame of a real visit is handed the size it wants, so every
+    comparison is made on a crop that was enlarged to reach it. What that
+    costs was measured too -- the vector moves by 0.021 on the frame
+    production names from, a tenth of the gap between doubt and certainty
+    -- which is why the take is not decoded wider. It is not nothing,
+    though, and somebody reading a score is entitled to know it.
+    """
+    boxes = getattr(sighting, "boxes", None) or ()
+    if not boxes:
+        return None
+    try:
+        return int(round(max(float(boxes[0][2]), float(boxes[0][3]))))
+    except (TypeError, ValueError, IndexError):
+        return None

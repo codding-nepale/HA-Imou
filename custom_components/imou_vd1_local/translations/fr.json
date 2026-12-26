@@ -337,6 +337,7 @@
     "cal_how_far_done": "Ajusté depuis {near} m et {far} m : {focal} px à un mètre, à {residual} près. Le capteur de distance sera proposé une fois cette mesure gardée.",
     "cal_how_far_refused": "Aucune distance n'a pu être ajustée depuis ces deux positions : {why}",
     "cal_how_far_forget": "Oublier la distance",
-    "cal_distance_measured": "Distance ajustée à votre porte le {at}."
+    "cal_distance_measured": "Distance ajustée à votre porte le {at}.",
+    "try_face_small": "Le visage mesurait {px} px, là où le modèle de reconnaissance cadre à 112. Tous les scores ici viennent d'une image agrandie. Mesuré à cette porte, cela coûte environ 0,02 de ressemblance — peu, mais pas rien."
   }
 }

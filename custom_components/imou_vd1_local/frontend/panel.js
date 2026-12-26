@@ -84,6 +84,9 @@
   // at one door, 0.3 was where boxes began appearing on 39 pictures of 144
   // in which nothing readable stood.
   const FACE_THRESHOLD_FLOOR = 0.3;
+  // What SFace aligns a face to. A face smaller than this was
+  // enlarged to reach it, and the page says so beside the score.
+  const FACE_ALIGNS_TO = 112;
 
   const BOUNDS = {
     clip_seconds: [1, 3600],
@@ -279,6 +282,7 @@
     "try_outcome_several": "People were there, but never one alone to be judged.",
     "try_outcome_nobody": "No face in this clip.",
     "try_resembles": "Closest enrolled face: {score}.",
+    "try_face_small": "The face measured {px} px across, where the recogniser aligns to 112. Every score here comes from an enlarged crop. Measured at this door, that costs about 0.02 of resemblance — small, but it is not nothing.",
     "try_detail": "{frames} pictures weighed. {spread}.",
     "try_failed": "This clip could not be tried: {why}",
     "faces_models_ready": "The models are installed, so a photograph offered here is measured before it is kept.",
@@ -637,6 +641,16 @@
         className: "cal-note",
         textContent: t("try_resembles", { score: panel.num(found.resembles, 2) }),
       }),
+      ...(found.face_px && found.face_px < FACE_ALIGNS_TO
+        ? [
+            h("div", {
+              className: "cal-note",
+              textContent: t("try_face_small", {
+                px: panel.num(found.face_px, 0),
+              }),
+            }),
+          ]
+        : []),
       h("div", {
         className: "cal-note",
         textContent: t("try_detail", {

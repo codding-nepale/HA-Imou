@@ -337,6 +337,7 @@
     "cal_how_far_done": "Beräknat utifrån {near} m och {far} m: {focal} px på en meter, med en avvikelse på {residual}. Avståndssensorn erbjuds när denna mätning har sparats.",
     "cal_how_far_refused": "Det gick inte att beräkna något avstånd från de två platserna: {why}",
     "cal_how_far_forget": "Glöm avståndet",
-    "cal_distance_measured": "Avstånd beräknat vid din dörr den {at}."
+    "cal_distance_measured": "Avstånd beräknat vid din dörr den {at}.",
+    "try_face_small": "Ansiktet mätte {px} px, där igenkänningen riktar in mot 112. Alla värden här kommer från en förstorad utsnitt. Mätt vid den här dörren kostar det omkring 0,02 i likhet — lite, men inte ingenting."
   }
 }

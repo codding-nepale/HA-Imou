@@ -282,3 +282,30 @@ async def test_a_frame_that_cannot_be_fetched_costs_only_the_offer(hass, clip):
 
     assert got["sighting"] is None
     assert got["outcome"] and got["picture"] == "a-drawn-picture"
+
+
+async def test_the_answer_says_how_big_the_face_it_named_from_was(hass, clip):
+    """Because the score was taken off an enlarged crop, and that is a fact
+    about the score.
+
+    Measured over a real arrival: at the width the engine reads a clip
+    at, the face is 15 to 93 px and the recogniser aligns to 112, so not
+    one frame of a real visit is handed the size it wants. What that
+    costs is small -- the vector moves by 0.021 on the frame production
+    names from -- but it is not nothing, and somebody reading a score is
+    entitled to know which lens it came off.
+    """
+    got = await trying.on_clip(hass, clip.entry, CLIP, seconds=30.0)
+
+    # The named box is (10, 20, 80, 100): the larger side of it.
+    assert got["face_px"] == 100
+
+
+async def test_a_clip_with_no_face_claims_no_size(hass, clip):
+    clip.answer = Sighting(
+        verdict=clip.answer.verdict, boxes=(), landmarks=(), vector=None, at=None
+    )
+
+    got = await trying.on_clip(hass, clip.entry, CLIP, seconds=30.0)
+
+    assert got["face_px"] is None

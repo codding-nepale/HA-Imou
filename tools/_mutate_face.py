@@ -559,6 +559,9 @@ MUTATIONS += [
      "    return _inside(root, path) and path.is_file()",
      "def _clip_exists(root: Path, name: str) -> bool:\n    path = root / name\n"
      "    return path.is_file()", T_PANEL, "new"),
+    ("clip: the score says what size it came off", TRYING,
+     '        "face_px": naming.face_px(sighting),', '        "face_px": None,',
+     T_TRYING, "new"),
     ("clip: a file never claims to be a door", TRYING,
      '        "caveat": CAVEAT,', '        "caveat": "",', T_TRYING, "new"),
     ("clip: the same gate as the door", TRYING,

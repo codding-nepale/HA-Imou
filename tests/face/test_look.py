@@ -61,6 +61,10 @@ NAMED = dataclasses.replace(
         "maybe_person": None,
         "certain": False,
         "resembles": 0.0,
+        # The larger side of the box above: a fact about the score beside
+        # it, because at this door no frame hands the recogniser the 112
+        # px it aligns to and every comparison is made on an enlargement.
+        "face_px": 100,
     },
 )
 
