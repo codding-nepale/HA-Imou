@@ -1543,19 +1543,36 @@
       font-weight: var(--ha-font-weight-medium, 500);
       overflow-wrap: anywhere; }
     .person-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-    .faces-strip { display: flex; flex-wrap: wrap; gap: 8px; }
+    /* A gallery, not a strip: the tiles fill the width and grow with the
+       panel -- but never past 192px, which is the side a thumbnail is
+       encoded at (people.py, THUMB_SIDE). Past that the browser would be
+       inventing pixels, and a blurred face is worse than a small one. */
+    .faces-strip { display: grid; gap: 10px; justify-content: start;
+      grid-template-columns: repeat(auto-fill, minmax(104px, 192px)); }
     .faces-strip:empty { display: none; }
-    .face-tile { position: relative; }
-    .face-thumb { display: block; width: 96px; height: 96px;
+    .face-tile { position: relative; aspect-ratio: 1; }
+    .face-thumb { display: block; inline-size: 100%; block-size: 100%;
       object-fit: cover; border-radius: var(--ha-card-border-radius, 12px);
       background: var(--secondary-background-color); }
     .face-gone { display: flex; align-items: center; justify-content: center;
       text-align: center; padding: 4px; box-sizing: border-box;
+      block-size: 100%;
       color: var(--secondary-text-color);
       font-size: var(--ha-font-size-s, 0.75rem); }
     .face-remove { position: absolute; top: 0; right: 0;
       color: var(--text-primary-color);
       background: rgba(0, 0, 0, 0.45); border-radius: 50%; }
+    /* Out of the way until the pointer or the keyboard asks for it -- and
+       only where there is a pointer that hovers. A touch screen has no
+       hover, so there it stays where a finger can find it. */
+    @media (hover: hover) {
+      .face-remove { opacity: 0; transition: opacity .12s ease; }
+      .face-tile:hover .face-remove,
+      .face-tile:focus-within .face-remove { opacity: 1; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .face-remove { transition: none; }
+    }
     .add-person { display: flex; flex-wrap: wrap; align-items: center;
       gap: 8px; padding-top: 12px; }
     .name { flex: 1 1 12em; }
