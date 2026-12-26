@@ -418,7 +418,15 @@ def _seen(engine, models, take, judged, liveness) -> dict:
     with two, there is no *one* face this run was about, and a name put
     to the wrong one of two is worse than no name.
     """
-    stretch = take.settled_part
+    # **Only the frames the detector really read.** A carried box was
+    # never shown to it, so a second face appearing in one is not counted
+    # as a crowd, its five landmarks are the anchor's moved along rather
+    # than a measurement, and a name read off it would be a name read off
+    # a picture nothing ever looked at. The boxes, the landmarks, the eye
+    # spacings and the vector all come from here, and at every frame --
+    # which is what this does unless the clock is quick enough to spare
+    # it -- this is the whole stretch.
+    stretch = take.settled_part.detected
     if not stretch.frames:
         return {
             "boxes": [], "landmarks": [], "vector": None,
@@ -653,7 +661,15 @@ def answer(engine, models, header: dict, frames: list):
         frames,
         header["times"],
         detector,
-        every=_every(header["times"], engine.landmark_step),
+        # **The strictest bar any measure is held to**, not the loosest.
+        # The stirring is *measured* down to 0.2 s apart, but the verdict
+        # only lets it vouch for a living person down to `stir_step`, and
+        # thinning the detections past that would silence the one measure
+        # that spoke at this door while nothing said so. Speed is a
+        # convenience; the verdict is the product.
+        every=_every(
+            header["times"], min(engine.landmark_step, bars.stir_step)
+        ),
     )
     # The model is asked about the stretch that will be judged.
     stretch = take.settled_part

@@ -1181,6 +1181,17 @@ def _engine(seen=None, agree=1.0):
     )
 
 
+def _taken(stretch):
+    """A take whose settled part is ``stretch``, all of it detected.
+
+    Which is what a run looks like whenever the detector was asked about
+    every frame -- the ordinary case, and the only one these tests are
+    about.
+    """
+    stretch.detected = stretch
+    return SimpleNamespace(settled_part=stretch)
+
+
 def _walking_up(count=9):
     """A face growing and drifting as somebody comes closer, smoothly."""
     return [_face(100 - at * 3, 50 - at * 2, 40 + at * 6) for at in range(count)]
@@ -1401,8 +1412,8 @@ def test_the_run_reports_how_far_apart_the_eyes_were_in_every_frame():
         )
         for one in apart
     ]
-    take = SimpleNamespace(
-        settled_part=SimpleNamespace(
+    take = _taken(
+        SimpleNamespace(
             frames=[np.zeros((60, 60, 3), np.uint8) for _ in apart],
             faces=faces,
             times=[0.0, 0.1, 0.2],
@@ -1422,7 +1433,7 @@ def test_the_reply_says_whether_the_named_frame_was_vouched_for():
     The worker measures; it does not get to quietly call a name certain.
     """
     module = _load_worker()
-    take = SimpleNamespace(settled_part=_stretch(_walking_up()))
+    take = _taken(_stretch(_walking_up()))
 
     vouched = module._seen(
         _engine()[0], (), take, judged=True, liveness=_LIVE
@@ -1484,3 +1495,65 @@ def test_the_interval_is_taken_from_the_clock_and_not_written_down():
 
     assert module._every(at_the_bar, 0.2) == 2
     assert module._every([at * 0.101 for at in range(20)], 0.2) == 1
+
+
+def test_the_thinning_is_bounded_by_the_strictest_bar_not_the_loosest():
+    """Speed is a convenience; the verdict is the product.
+
+    The stirring is *measured* down to 0.2 s between frames, but the
+    verdict only lets it vouch for a living person down to `stir_step`,
+    0.125. At this camera's 12.6 frames a second, carrying every second
+    box puts the detections 0.159 s apart -- measurable, and no longer
+    allowed to vouch. Thinning past that would silence the one measure
+    that spoke at this door, and nothing would have said so.
+    """
+    module = _load_worker()
+    here = [at / 12.6 for at in range(40)]
+
+    # On the measure's own floor it would be thinned...
+    assert module._every(here, 0.2) == 2
+    # ...and on the bar the verdict holds it to, it is not.
+    assert module._every(here, 0.125) == 1
+    # Quick enough for both, and it is.
+    assert module._every([at / 20.0 for at in range(40)], 0.125) == 2
+
+
+def test_only_frames_the_detector_read_are_described():
+    """A carried box was never shown to the detector.
+
+    So a second face appearing in one is not counted as a crowd, its
+    landmarks are the anchor's moved along rather than a measurement,
+    and a name read off it would be a name read off a picture nothing
+    ever looked at.
+    """
+    from custom_components.imou_vd1_local.vision.follow import Carried
+
+    module = _load_worker()
+    faces = _walking_up(4)
+    stretch = _stretch(faces)
+    carried = [
+        one
+        if at % 2 == 0
+        else Carried(
+            box=one.box, score=1.0,
+            landmarks=np.asarray(one.landmarks, "float32"),
+            held=0.9, since=1,
+        )
+        for at, one in enumerate(stretch.faces)
+    ]
+    take = SimpleNamespace(
+        settled_part=SimpleNamespace(
+            detected=SimpleNamespace(
+                frames=[stretch.frames[at] for at in (0, 2)],
+                faces=[carried[at] for at in (0, 2)],
+                times=[stretch.times[at] for at in (0, 2)],
+                crowded=0,
+                step=0.2,
+            )
+        )
+    )
+
+    seen = module._seen(_engine()[0], (), take, judged=False, liveness=_LIVE)
+
+    assert len(seen["spacings"]) == 2
+    assert seen["at"] == stretch.times[2]

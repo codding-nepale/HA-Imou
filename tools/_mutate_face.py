@@ -751,6 +751,12 @@ MUTATIONS += [
      "@websocket_api.websocket_command(\n"
      '    {\n        vol.Required("type"): f"{DOMAIN}/face/calibrate/distance",',
      T_PANEL_PY, "new"),
+    ("run: thinned by the strictest bar, not the loosest", WORKER,
+     "            header[\"times\"], min(engine.landmark_step, bars.stir_step)",
+     "            header[\"times\"], engine.landmark_step", T_FACE, "audit"),
+    ("run: only frames the detector read are described", WORKER,
+     "    stretch = take.settled_part.detected",
+     "    stretch = take.settled_part", T_FACE, "audit"),
     ("run: a quick stream has every second box carried", WORKER,
      "    return 2 if step * 2 <= widest else 1", "    return 1",
      T_FACE, "new"),
