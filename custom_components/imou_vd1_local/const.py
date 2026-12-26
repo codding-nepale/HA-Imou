@@ -749,7 +749,7 @@ FACE_LOOK_SECONDS = 7.7
 
 # -- The debug overlay: what the engine saw, on the camera picture ------------
 
-# The entry's option that puts the boxes on the still, off unless set.
+# The entry's option that adds the debug camera, off unless set.
 CONF_FACE_DEBUG = "face_debug"
 # How long after it is shown a run's boxes stay. **This does not bound how old
 # they are**: the analysis comes first and takes far longer than this. The age

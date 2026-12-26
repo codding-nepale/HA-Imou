@@ -61,6 +61,11 @@
     }
   },
   "entity": {
+    "camera": {
+      "face_debug": {
+        "name": "Débogage visage (l'image montre les noms)"
+      }
+    },
     "sensor": {
       "status": {
         "name": "État"

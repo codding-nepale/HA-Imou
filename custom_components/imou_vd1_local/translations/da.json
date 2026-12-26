@@ -52,6 +52,11 @@
     }
   },
   "entity": {
+    "camera": {
+      "face_debug": {
+        "name": "Ansigtsfejlsøgning (billedet viser navne)"
+      }
+    },
     "sensor": {
       "status": {
         "name": "Status"

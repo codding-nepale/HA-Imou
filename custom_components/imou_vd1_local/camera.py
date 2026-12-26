@@ -16,9 +16,11 @@ from homeassistant.components.camera import (
     WebRTCClientConfiguration,
 )
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, SupportsResponse, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_platform
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_track_time_interval
 from datetime import timedelta
@@ -82,6 +84,18 @@ async def async_setup_entry(
     primary = VD1Camera(runtime)
     async_add_entities([primary, VD1AssistantCamera(runtime, primary)])
 
+    # The debug camera exists only while its option is on. A change of option
+    # reloads the entry, which brings this back here; switching it off has to
+    # take the registry's entry too, or a dead camera stays on the device.
+    if entry.options.get(CONF_FACE_DEBUG, False):
+        async_add_entities([VD1FaceDebugCamera(runtime, primary)])
+    else:
+        registry = er.async_get(hass)
+        if old := registry.async_get_entity_id(
+            "camera", DOMAIN, _face_debug_id(runtime)
+        ):
+            registry.async_remove(old)
+
     # Preparing belongs to the camera, not to a button beside it: it is the
     # same peephole, the same pipeline, and a dashboard card for a camera is
     # bound to the camera. So it is an action on this entity.
@@ -131,8 +145,6 @@ class VD1Camera(VD1Entity, Camera):
         # Whether the last tick saw it coming up, so the moment it stops
         # gets published too.
         self._was_waking = False
-        # What the engine last saw, for the debug overlay, and when.
-        self._sighting: tuple | None = None
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -332,41 +344,10 @@ class VD1Camera(VD1Entity, Camera):
             _LOGGER.debug("VD1: handing over a stream that is still warming up")
         return self._runtime.stream_url
 
-    @callback
-    def show_sighting(
-        self,
-        faces: Sequence[Face],
-        verdict: Verdict,
-        name: str | None,
-        scale: float,
-        captured: float,
-    ) -> None:
-        """Puts what the engine saw on the stills of the next few seconds.
-
-        Only where the entry's ``face_debug`` option is on. ``scale`` is how
-        many pixels of the still one pixel of the engine's frames is.
-        ``captured`` is when the frames were taken, on ``time.monotonic``, and
-        not when the answer came: the age written beside the box is counted
-        from it. Pass the judged face alone for the verdict and the name to be
-        written. Held in memory and nowhere else, and never drawn into the
-        saved frame.
-        """
-        self._sighting = (
-            tuple(faces), verdict, name, scale, captured, time.monotonic()
-        )
-
     async def async_camera_image(
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
-        """Still image, with the debug overlay where it is wanted."""
-        # Asked before the still is made, with no await in between, so that
-        # this and ``_async_still`` cannot disagree about what was returned.
-        if self._runtime.stream.is_waking:
-            return await self._async_still()
-        return await self._async_with_sighting(await self._async_still())
-
-    async def _async_still(self) -> bytes | None:
-        """The still as it is. Never wakes the device.
+        """Still image. Never wakes the device.
 
         - waking: the loading screen, redrawn on every call so it animates;
         - streaming: the saved frame, refreshed at most every GRAB_INTERVAL;
@@ -386,59 +367,6 @@ class VD1Camera(VD1Entity, Camera):
                 self._last_grab = now
                 await self._async_grab()
         return self._last_image
-
-    async def _async_with_sighting(self, image: bytes | None) -> bytes | None:
-        """``image``, with the debug overlay where it is wanted."""
-        if self._sighting is None:
-            return image
-        faces, verdict, name, scale, captured, shown = self._sighting
-        now = time.monotonic()
-        if now - shown > FACE_OVERLAY_SECONDS:
-            self._sighting = None
-            return image
-        options = self.coordinator.config_entry.options
-        if not image or not options.get(CONF_FACE_DEBUG, False):
-            return image
-        return await self.hass.async_add_executor_job(
-            self._draw_sighting,
-            image,
-            faces,
-            verdict,
-            name,
-            scale,
-            now - captured,
-        )
-
-    @staticmethod
-    def _draw_sighting(
-        jpeg: bytes,
-        faces: tuple[Face, ...],
-        verdict: Verdict,
-        name: str | None,
-        scale: float,
-        age: float,
-    ) -> bytes:
-        """A new JPEG with the overlay, or ``jpeg`` itself if it cannot be."""
-        try:
-            # Imported here: they bring numpy, and only this needs it.
-            import numpy as np
-            from PIL import Image
-
-            from .face import overlay
-
-            picture = np.asarray(Image.open(io.BytesIO(jpeg)).convert("RGB"))
-            drawn = overlay.draw(
-                picture[:, :, ::-1], faces, verdict, name, scale, age=age
-            )
-            out = io.BytesIO()
-            Image.fromarray(drawn[:, :, ::-1].copy()).save(
-                out, format="JPEG", quality=90
-            )
-            return out.getvalue()
-        except Exception as exc:  # noqa: BLE001 - a debug picture, never the view
-            # The kind only: what was being drawn carries a name.
-            _LOGGER.debug("VD1: no face overlay, %s", type(exc).__name__)
-            return jpeg
 
     @staticmethod
     def _grab_frame(url: str) -> bytes | None:
@@ -606,9 +534,7 @@ class VD1AssistantCamera(VD1Camera):
     async def async_camera_image(
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
-        # Never the overlay: an assistant is handed this picture by URL, and
-        # asking to see the door is not asking who is at it.
-        return await self._primary._async_still()
+        return await self._primary.async_camera_image(width, height)
 
     @callback
     def _async_get_webrtc_client_configuration(self) -> WebRTCClientConfiguration:
@@ -665,6 +591,113 @@ class VD1AssistantCamera(VD1Camera):
         ):
             _LOGGER.debug("VD1: assistant served a stream that is still warming up")
         return self._runtime.assistant_url
+
+
+def _face_debug_id(runtime: VD1Runtime) -> str:
+    return f"{runtime.coordinator.device_id}_camera_face_debug"
+
+
+class VD1FaceDebugCamera(VD1Entity, Camera):
+    """What the face engine saw, for working out why. For debugging, not use.
+
+    **The only picture anything is drawn on**, and it carries a person's name:
+    a snapshot of this entity, a notification attaching it or a dashboard
+    showing it takes the name along. The peephole's own cameras are never
+    drawn on, so nothing pointed at them can.
+
+    **Diagnostic on purpose, do not tidy it away**: Home Assistant does not
+    expose a diagnostic entity to voice assistants unless somebody asks for
+    it, which keeps an Echo Show from being handed this picture.
+    """
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_translation_key = "face_debug"
+
+    def __init__(self, runtime: VD1Runtime, primary: VD1Camera) -> None:
+        VD1Entity.__init__(self, runtime.coordinator)
+        Camera.__init__(self)
+        self._runtime = runtime
+        self._primary = primary
+        self._attr_unique_id = _face_debug_id(runtime)
+        # What the engine last saw, and when.
+        self._sighting: tuple | None = None
+
+    @callback
+    def show_sighting(
+        self,
+        faces: Sequence[Face],
+        verdict: Verdict,
+        name: str | None,
+        scale: float,
+        captured: float,
+    ) -> None:
+        """Puts what the engine saw on the stills of the next few seconds.
+
+        ``scale`` is how many pixels of the still one pixel of the engine's
+        frames is. ``captured`` is when the frames were taken, on
+        ``time.monotonic``, and not when the answer came: the age written
+        beside the box is counted from it. Pass the judged face alone for the
+        verdict and the name to be written. Held in memory and nowhere else.
+        """
+        self._sighting = (
+            tuple(faces), verdict, name, scale, captured, time.monotonic()
+        )
+
+    async def async_camera_image(
+        self, width: int | None = None, height: int | None = None
+    ) -> bytes | None:
+        """The peephole's still, with what was seen on it."""
+        # Asked before the still is made, with no await in between: the
+        # loading screen is nothing the engine saw.
+        waking = self._runtime.stream.is_waking
+        image = await self._primary.async_camera_image(width, height)
+        if waking or not image or self._sighting is None:
+            return image
+        faces, verdict, name, scale, captured, shown = self._sighting
+        now = time.monotonic()
+        if now - shown > FACE_OVERLAY_SECONDS:
+            self._sighting = None
+            return image
+        return await self.hass.async_add_executor_job(
+            self._draw_sighting,
+            image,
+            faces,
+            verdict,
+            name,
+            scale,
+            now - captured,
+        )
+
+    @staticmethod
+    def _draw_sighting(
+        jpeg: bytes,
+        faces: tuple[Face, ...],
+        verdict: Verdict,
+        name: str | None,
+        scale: float,
+        age: float,
+    ) -> bytes:
+        """A new JPEG with the overlay, or ``jpeg`` itself if it cannot be."""
+        try:
+            # Imported here: they bring numpy, and only this needs it.
+            import numpy as np
+            from PIL import Image
+
+            from .face import overlay
+
+            picture = np.asarray(Image.open(io.BytesIO(jpeg)).convert("RGB"))
+            drawn = overlay.draw(
+                picture[:, :, ::-1], faces, verdict, name, scale, age=age
+            )
+            out = io.BytesIO()
+            Image.fromarray(drawn[:, :, ::-1].copy()).save(
+                out, format="JPEG", quality=90
+            )
+            return out.getvalue()
+        except Exception as exc:  # noqa: BLE001 - a debug picture, never the view
+            # The kind only: what was being drawn carries a name.
+            _LOGGER.debug("VD1: no face overlay, %s", type(exc).__name__)
+            return jpeg
 
 
 class _AssistantStream:

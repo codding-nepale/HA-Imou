@@ -52,6 +52,11 @@
     }
   },
   "entity": {
+    "camera": {
+      "face_debug": {
+        "name": "人脸调试（画面显示姓名）"
+      }
+    },
     "sensor": {
       "status": {
         "name": "状态"

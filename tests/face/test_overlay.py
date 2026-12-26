@@ -3,20 +3,20 @@
 from __future__ import annotations
 
 import io
+import json
 import sys
 import time
 import types
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
+from homeassistant.const import EntityCategory
 from PIL import Image
 
-from custom_components.imou_vd1_local.const import (
-    CONF_FACE_DEBUG,
-    FACE_OVERLAY_SECONDS,
-)
+from custom_components.imou_vd1_local.const import FACE_OVERLAY_SECONDS
 from custom_components.imou_vd1_local.face import overlay
 from custom_components.imou_vd1_local.vision.detect import Face
 from custom_components.imou_vd1_local.vision.verdict import (
@@ -247,7 +247,7 @@ def test_a_scale_that_is_no_scale_is_refused(scale):
         overlay.draw(picture(64, 36), [], verdict(), None, scale)
 
 
-# -- The camera path: the setting is read there -------------------------------
+# -- The cameras: only the debug one is drawn on ------------------------------
 
 
 @pytest.fixture
@@ -267,23 +267,28 @@ def jpeg() -> bytes:
     return out.getvalue()
 
 
-def a_camera(camera, hass, options: dict, *, waking: bool = False):
+def cameras(camera, hass, *, waking: bool = False):
+    """The peephole's camera, the assistants' one and the debug one."""
     coordinator = MagicMock()
     coordinator.device_id = "DEVICE"
-    coordinator.config_entry = SimpleNamespace(entry_id="E", options=options)
     stream = SimpleNamespace(
         is_waking=waking, is_streaming=False, wake_progress=40
     )
-    made = camera.VD1Camera(
-        SimpleNamespace(coordinator=coordinator, stream=stream)
+    runtime = SimpleNamespace(coordinator=coordinator, stream=stream)
+    main = camera.VD1Camera(runtime)
+    main._last_image = jpeg()
+    made = (
+        main,
+        camera.VD1AssistantCamera(runtime, main),
+        camera.VD1FaceDebugCamera(runtime, main),
     )
-    made.hass = hass
-    made._last_image = jpeg()
+    for one in made:
+        one.hass = hass
     return made
 
 
-def see(made, captured: float | None = None) -> None:
-    made.show_sighting(
+def see(debug, captured: float | None = None) -> None:
+    debug.show_sighting(
         [face(200, 100, 100, 100)],
         verdict(SPOOF),
         "Alice",
@@ -292,51 +297,56 @@ def see(made, captured: float | None = None) -> None:
     )
 
 
-async def test_nothing_is_drawn_when_the_setting_is_off(
-    camera, hass, monkeypatch
-):
-    # Watched rather than inferred from the answer: a drawing that fails also
-    # gives the picture back as it was.
-    drawing = MagicMock(return_value=b"drawn")
-    monkeypatch.setattr(camera.VD1Camera, "_draw_sighting", drawing)
-    name = "custom_components.imou_vd1_local.face.overlay"
-    monkeypatch.delitem(sys.modules, name)
-    monkeypatch.delattr(name)
-    for options in ({}, {CONF_FACE_DEBUG: False}):
-        made = a_camera(camera, hass, options)
-        see(made)
-        assert await made.async_camera_image() is made._last_image
-    drawing.assert_not_called()
-    # Not so much as imported, which would bring numpy with it.
-    assert name not in sys.modules
-    # And the watch is on the right door.
-    made = a_camera(camera, hass, {CONF_FACE_DEBUG: True})
-    see(made)
-    assert await made.async_camera_image() == b"drawn"
+def rgb(image: bytes, row: int, column: int) -> tuple[int, ...]:
+    shown = Image.open(io.BytesIO(image)).convert("RGB")
+    return shown.getpixel((column, row))
 
 
-async def test_the_setting_draws_on_what_is_served_and_keeps_the_frame(camera, hass):
-    made = a_camera(camera, hass, {CONF_FACE_DEBUG: True})
-    kept = made._last_image
-    assert await made.async_camera_image() is kept  # nothing seen yet
+async def test_the_debug_camera_draws_and_the_others_never_do(camera, hass):
+    main, assistant, debug = cameras(camera, hass)
+    kept = main._last_image
+    assert await debug.async_camera_image() is kept  # nothing seen yet
 
-    see(made)
-    served = await made.async_camera_image()
-    assert made._last_image is kept
-    shown = np.asarray(Image.open(io.BytesIO(served)).convert("RGB"))
-    red, green, blue = (int(one) for one in shown[150, 201])
+    see(debug)
+    red, green, blue = rgb(await debug.async_camera_image(), 150, 201)
     # A spoof is red, which tells the channels were not swapped on the way.
     assert red > 180 and green < 80 and blue < 80
+    # The very bytes, on the two that are for use.
+    assert await main.async_camera_image() is kept
+    assert await assistant.async_camera_image() is kept
+    assert main._last_image is kept
 
 
+def test_the_cameras_for_use_have_no_way_to_be_shown_anything(camera, hass):
+    main, assistant, _ = cameras(camera, hass)
+    assert not hasattr(main, "show_sighting")
+    assert not hasattr(assistant, "show_sighting")
 
-async def test_the_assistants_are_never_shown_the_overlay(camera, hass):
-    # A voice assistant asking for a doorbell picture did not ask who it is.
-    made = a_camera(camera, hass, {CONF_FACE_DEBUG: True})
-    see(made)
-    assistant = camera.VD1AssistantCamera(made._runtime, made)
-    assert await assistant.async_camera_image() is made._last_image
-    assert await made.async_camera_image() != made._last_image
+
+def test_the_debug_camera_is_diagnostic_and_says_what_it_carries(camera, hass):
+    main, _, debug = cameras(camera, hass)
+    # Diagnostic keeps it from voice assistants unless somebody asks for it.
+    assert debug.entity_category is EntityCategory.DIAGNOSTIC
+    assert debug.unique_id != main.unique_id
+    assert debug.translation_key == "face_debug"
+    assert not debug.supported_features
+    integration = Path(camera.__file__).parent
+    for path in [
+        integration / "strings.json",
+        *integration.glob("translations/*.json"),
+    ]:
+        words = json.loads(path.read_text(encoding="utf-8"))
+        assert words["entity"]["camera"]["face_debug"]["name"], path.name
+
+
+async def test_an_old_sighting_is_let_go(camera, hass, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(camera.time, "monotonic", lambda: now[0])
+    main, _, debug = cameras(camera, hass)
+    see(debug)
+    now[0] += FACE_OVERLAY_SECONDS + 0.1
+    assert await debug.async_camera_image() is main._last_image
+    assert debug._sighting is None
 
 
 async def test_the_age_is_from_the_capture_and_the_stay_from_the_showing(
@@ -345,37 +355,27 @@ async def test_the_age_is_from_the_capture_and_the_stay_from_the_showing(
     now = [1000.0]
     monkeypatch.setattr(camera.time, "monotonic", lambda: now[0])
     drawing = MagicMock(return_value=b"drawn")
-    monkeypatch.setattr(camera.VD1Camera, "_draw_sighting", drawing)
-    made = a_camera(camera, hass, {CONF_FACE_DEBUG: True})
+    monkeypatch.setattr(camera.VD1FaceDebugCamera, "_draw_sighting", drawing)
+    _, _, debug = cameras(camera, hass)
     # Judged long after it was taken: still shown, and said to be old.
-    see(made, captured=960.0)
+    see(debug, captured=960.0)
     now[0] += 5.0
-    assert await made.async_camera_image() == b"drawn"
+    assert await debug.async_camera_image() == b"drawn"
     assert drawing.call_args.args[-1] == 45.0
 
 
-async def test_an_old_sighting_is_let_go(camera, hass, monkeypatch):
-    now = [1000.0]
-    monkeypatch.setattr(camera.time, "monotonic", lambda: now[0])
-    made = a_camera(camera, hass, {CONF_FACE_DEBUG: True})
-    see(made)
-    now[0] += FACE_OVERLAY_SECONDS + 0.1
-    assert await made.async_camera_image() is made._last_image
-    assert made._sighting is None
-
-
 async def test_the_loading_screen_carries_no_box(camera, hass):
-    made = a_camera(camera, hass, {CONF_FACE_DEBUG: True}, waking=True)
-    see(made)
-    served = await made.async_camera_image()
-    shown = np.asarray(Image.open(io.BytesIO(served)).convert("RGB"))
-    assert int(shown[150, 201, 0]) < 180
+    _, _, debug = cameras(camera, hass, waking=True)
+    see(debug)
+    assert rgb(await debug.async_camera_image(), 150, 201)[0] < 180
 
 
-async def test_a_picture_that_cannot_be_read_is_served_as_it_is(camera, hass, caplog):
-    made = a_camera(camera, hass, {CONF_FACE_DEBUG: True})
-    made._last_image = b"not a picture"
-    see(made)
+async def test_a_picture_that_cannot_be_read_is_served_as_it_is(
+    camera, hass, caplog
+):
+    main, _, debug = cameras(camera, hass)
+    main._last_image = b"not a picture"
+    see(debug)
     with caplog.at_level("DEBUG"):
-        assert await made.async_camera_image() == b"not a picture"
+        assert await debug.async_camera_image() == b"not a picture"
     assert "Alice" not in caplog.text

@@ -52,6 +52,11 @@
     }
   },
   "entity": {
+    "camera": {
+      "face_debug": {
+        "name": "Debug volti (l'immagine mostra i nomi)"
+      }
+    },
     "sensor": {
       "status": {
         "name": "Stato"

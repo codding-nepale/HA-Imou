@@ -52,6 +52,11 @@
     }
   },
   "entity": {
+    "camera": {
+      "face_debug": {
+        "name": "Diagnostyka twarzy (obraz pokazuje imiona)"
+      }
+    },
     "sensor": {
       "status": {
         "name": "Stan"

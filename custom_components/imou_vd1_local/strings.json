@@ -61,6 +61,11 @@
     }
   },
   "entity": {
+    "camera": {
+      "face_debug": {
+        "name": "Face debug (picture shows names)"
+      }
+    },
     "sensor": {
       "status": {
         "name": "Status"

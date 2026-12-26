@@ -52,6 +52,11 @@
     }
   },
   "entity": {
+    "camera": {
+      "face_debug": {
+        "name": "Ladenie tvárí (obraz ukazuje mená)"
+      }
+    },
     "sensor": {
       "status": {
         "name": "Stav"

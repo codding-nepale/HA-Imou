@@ -52,6 +52,11 @@
     }
   },
   "entity": {
+    "camera": {
+      "face_debug": {
+        "name": "Depuração facial (a imagem mostra nomes)"
+      }
+    },
     "sensor": {
       "status": {
         "name": "Estado"

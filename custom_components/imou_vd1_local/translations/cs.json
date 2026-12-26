@@ -52,6 +52,11 @@
     }
   },
   "entity": {
+    "camera": {
+      "face_debug": {
+        "name": "Ladění obličejů (obraz ukazuje jména)"
+      }
+    },
     "sensor": {
       "status": {
         "name": "Stav"

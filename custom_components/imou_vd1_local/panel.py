@@ -277,7 +277,12 @@ def _camera_of(hass: HomeAssistant, entry_id: str) -> str | None:
         # A disabled entity has no state at all, so naming it here would get
         # past the page's "there is no camera" guard and hand the live view
         # nothing to play.
-        if entity.domain == "camera" and entity.disabled_by is None:
+        # Nor a diagnostic one: the face debug camera is not for watching.
+        if (
+            entity.domain == "camera"
+            and entity.disabled_by is None
+            and entity.entity_category is None
+        ):
             return entity.entity_id
     return None
 
