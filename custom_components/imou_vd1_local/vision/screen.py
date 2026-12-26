@@ -101,6 +101,109 @@ of the mistake that remains.
 
 Nothing here is calibration. Where the bar between a face and a panel lies is
 a number for a real door to settle, and it lives with the other bars.
+
+----
+
+**The same panel also beats in time, and that is the second measure here.
+It is measured, it is tested, and it is deliberately wired into nothing.**
+
+A panel refreshes at 60 or 120 Hz. Sampled at the eight or nine distinct
+pictures a second this camera really sends -- it delivers 12.6 and 37 per
+cent of them are the one before, repeated -- whatever the refresh and the
+sampling fold down to is left as a slow swing of brightness, a few per cent
+of the level, at some rate under half the frame rate. **And it is on the
+face only**, because the wall behind the visitor is not lit by the panel. So
+the face is set against the corridor around it, exactly as ``pulse`` sets it
+against its rim, and the rates are read with ``pulse``'s own Lomb-Scargle
+periodogram at the instants the frames were really taken. Two measures that
+disagreed about how a rate is read would be worse than one.
+
+**And that is also why it cannot accuse anybody. A heart does the same
+thing.** Blood swings the colour of the skin, a count or two, at a rate
+between 0.7 and 4 Hz, on the face and not on the wall behind it -- which is,
+word for word, what this measure looks for. Measured on the ``verdict``
+module's own living-face run, where ``pulse`` reads 0.743: **this reads
+0.999.** Taking the heart's band out of the rates searched does not rescue
+it -- the same run then reads **0.976**, at 0.20 Hz, because a line that
+loud leaks past the band's edge on an uneven clock. And on the owner's own
+still corridor a face-only swing of half a per cent, which is the size of a
+real pulse in brightness, reads 0.338 to 0.65 -- over any bar that would
+catch a panel. **The rim comparison cannot part them, because what it
+separates is "on the face" from "on the room", and a heart and a panel are
+both on the face.**
+
+So ``beat`` is not in ``verdict.MEASURES``, there is no bar for it in
+``const.PROVISIONAL_FACE_BARS``, and nothing calls it. It is kept, with its
+tests, because the measurements below are worth more written down than
+discarded, and because the test that pins the collision is what should stop
+the next person wiring it in.
+
+**What it does separate, measured on the owner's own frames.** The bench is
+125 two-second windows of a real still corridor -- ninety-two distinct
+pictures at about nine and a half a second, the camera's own encoder and the
+sensor's own grain, nothing moving -- at five box positions. **Every panel
+number is a simulation**, a sinusoid laid on the real frames afterwards: no
+screen has ever been held up to this door while it recorded. Every corridor
+number is this camera's own.
+
+* **Nothing in front of the lens: 0.246 at worst**, 0.077 in the middle,
+  with 79 of the 125 windows readable and the rest refused.
+* **The same frames darkened to this camera's measured night level** -- 22.6
+  of 255, which is what the corridor reads with its light off -- and given
+  up to five times the grain: **0.257 at worst.** Night does not fire this
+  one. The sensor's row pattern that makes ``moire`` read 0.65 on such a
+  frame is a regularity in space; grain is not a regularity in time, so it
+  favours no rate and leaves no beat. There is therefore no daylight gate
+  here, which is just as well: ``conditions.light_of`` calls this camera's
+  unlit corridor *daylight*, so such a gate would not have held anyway.
+  (The darkening is a simulation; the level it was darkened to, and the fact
+  that the light reads as daylight, are measurements of four real frames --
+  the only dark ones in this project's material, 0.3 s of them, which is far
+  too short to read a beat from.)
+* **A lamp swinging the whole corridor, at 1, 5 and 10 per cent: 0.192 at
+  worst**, 0.000 in the middle. The rim comparison does what it is for, and
+  a PWM-dimmed corridor lamp is not accused.
+* **A real arrival at this door** -- a living visitor walking up, 18
+  readable windows of the owner's own recording -- **0.173 at worst.**
+* **A simulated panel swinging the face alone, 0.5 to 10 per cent deep, at
+  3.1 Hz: 0.564 at the tenth percentile**, 0.657 in the middle.
+
+So against an empty corridor, against the night and against a flickering
+lamp it separates, by about two and a half times. Against a heart it does
+not separate at all.
+
+**Four more limits, written down so nobody has to find them twice.**
+
+* **It needs two seconds, and the reason is the number of rates.** A run
+  carries about half as many rates as frames and this takes the loudest of
+  them. At six rates a simulated panel's tenth percentile is 0.351 against
+  an empty corridor's worst 0.225; at eight, 0.208 against 0.224 -- not
+  separable at all; at twelve, 0.564 against 0.246. Twelve rates is nineteen
+  frames, about two seconds here. Shorter runs are refused.
+* **The corridor is read from a whole box-width out, not a quarter.** A panel
+  showing a face is bigger than the face: at the pulse's quarter-box rim a
+  simulated panel one and a half times the face's box covers the rim
+  entirely, swings it with the face, and reads 0.000. Out at a whole
+  box-width the same panel reads 0.657 and one twice the box 0.443. Past
+  about twice the box it is missed, and that is the safe direction -- what
+  is lost is a screen, never a face.
+* **Where the panel's beat lands decides what it is worth.** The rates are
+  whole multiples of one over the run, and a beat between two of them is
+  half lost: the same five per cent panel reads 0.889 in the middle at
+  4.7 Hz, 0.343 at 4.3 Hz and 0.133 at 5.5 Hz. A real panel's fold-down rate
+  is whatever it happens to be.
+* **It needs a subject that is still, and a visitor walking up is not.** On
+  that real arrival, 19 of 37 windows were refused outright -- her face
+  blows out under the corridor's timed light, or her rim is too unsettled to
+  witness -- and on the rest a simulated five per cent panel swing laid on
+  her face is *invisible*: her own brightness swings 2.7 to 48 per cent of
+  its level over two seconds as she walks through that light.
+
+**What would have to change for this to be usable.** Something that tells a
+grey swing from a coloured one. A panel dims all three channels by the same
+share; blood takes green more than red, which is the premise ``pulse``'s
+projection is built on, read the other way round. That is not done here and
+it is not measured here, so it is a suggestion and not a result.
 """
 
 from __future__ import annotations
@@ -110,6 +213,14 @@ from collections.abc import Sequence
 import numpy as np
 
 from .detect import Face
+from .pulse import (
+    _DEAD,
+    _LEAST_STABLE,
+    _detrend,
+    _periodogram,
+    _rect,
+    _within,
+)
 from .signal import Signal
 from .wrapper import check_frame
 
@@ -470,3 +581,281 @@ def _luma(crop: np.ndarray) -> np.ndarray:
     """
     value = crop.astype(np.float64)
     return 0.114 * value[:, :, 0] + 0.587 * value[:, :, 1] + 0.299 * value[:, :, 2]
+
+
+# -- the beat the same panel leaves in time ---------------------------------
+
+# How far out the corridor beside the face is read, in box-widths on every
+# side. **Not the quarter of a box the pulse uses**, and the difference was
+# measured rather than preferred: a simulated panel one and a half times the
+# face's own box covers a quarter-box rim entirely, swings it with the face,
+# and reads 0.000 -- while out at a whole box-width the same panel reads
+# 0.657 and one twice the box 0.443. A panel showing a face is bigger than
+# the face, so a rim that sits on the panel is no witness at all.
+_AROUND = 1.0
+
+# The fewest rates a run must carry before the loudest of them means
+# anything. A run holds about half as many rates as it has frames, and this
+# measure takes the largest; the largest of a handful of ragged numbers is
+# not a measurement. Measured over 125 windows of the owner's own still
+# corridor at five box positions: with six rates a simulated panel's tenth
+# percentile is 0.351 against an empty corridor's worst 0.225, with eight it
+# is 0.208 against 0.224 -- not separable at all -- and with twelve it is
+# 0.564 against 0.246. Twelve rates is nineteen frames, which at the eight
+# or nine distinct pictures a second this camera sends is about two seconds.
+_FEWEST_RATES = 12
+
+# Where the scale bends: how far the loudest rate has to stand out of the
+# middling power of the face's own spectrum for the score to read a half.
+# Measured on the same bench, as the number that puts the most daylight
+# between the populations it does separate: at 60 an empty corridor reads
+# 0.246 at worst, a dimmed lamp 0.192, a real arrival 0.173, and a simulated
+# panel 0.564 at its tenth percentile. A living face reads 0.999, which is
+# why no bar is written anywhere for this and nothing reads it.
+_ORDINARY_SWING = 60.0
+
+# How far the face's own swing must stand over what the rim swings by itself
+# before the two are worth comparing. This is the guard that closes the one
+# hole that matters: where the corridor is wandering about on its own -- a
+# visitor walking up, a door opening behind -- a lamp's flicker does not
+# stand out of that wandering, the rim reports nothing, and a measure that
+# read on anyway would call the lamp a screen. Measured on the owner's own
+# arrival, a walking visitor's rim swings 0.7 to 4.6 per cent of its own
+# level, which is as deep as the beat being looked for. Twice is where the
+# comparison starts to mean something; it refuses 46 of 125 windows of a
+# still corridor and most of a walking one, and that is the price.
+_LEAST_WITNESS = 2.0
+
+
+def beat(
+    frames: Sequence[np.ndarray],
+    faces: Sequence[Face],
+    times: Sequence[float],
+) -> Signal:
+    """How much of a panel's refresh is swinging this face, 0.0 to 1.0.
+
+    ``frames`` are ``(height, width, 3)`` ``uint8`` pictures, ``faces`` the
+    one face found in each and ``times`` the instant each was taken, in
+    seconds.
+
+    **Nothing weighs this.** It is not one of ``verdict.MEASURES`` and there
+    is no bar for it, because it accuses a living face: a beating heart
+    swings the face's own brightness at a rate in the band with the wall
+    behind it still, which is what this looks for, and the ``verdict``
+    module's own living-face run reads 0.999 here. The module's prose above
+    carries that measurement and the four other limits found with it.
+
+    The score is how loudly the face's brightness swings at one rate **and
+    how little the corridor around it swings at the same rate**. A panel
+    reads high -- and so does a heart. An empty corridor, a dark corridor
+    and a corridor lamp dimmed by chopping its supply all read low. A low
+    score is **not** evidence of a living face: a panel whose refresh folds
+    down to a rate this run cannot carry, or one large enough to light the
+    corridor it is set against, leaves nothing here.
+
+    It is ``None`` when nothing could be read: no frames, a clock that
+    repeats, a run too short to carry twelve rates, a face with no corridor
+    beside it, patches pinned at an end of the scale, or a rim too unsettled
+    to tell a panel from a lamp. That is an answer, not a failure.
+
+    Raises ``ValueError`` on a run that does not hold together: lists of
+    different lengths, a frame that is not a frame, or a face whose box has
+    no size.
+    """
+    if not len(frames) == len(faces) == len(times):
+        raise ValueError(
+            f"{len(frames)} frames, {len(faces)} faces and {len(times)} "
+            "timestamps are not one run"
+        )
+    if not len(frames):
+        return Signal(
+            None, "there are no frames to look for a screen's beat in"
+        )
+    clock = np.asarray(times, dtype=np.float64)
+    # Before the span and the rate, both of which a repeated or backwards
+    # timestamp turns into a number that means nothing in particular. This
+    # stream sends 37 per cent of its pictures twice and the verdict layer
+    # drops the repeats, so what arrives here is an uneven clock by design.
+    if len(clock) < 2 or not (
+        np.isfinite(clock).all() and (np.diff(clock) > 0).all()
+    ):
+        return Signal(None, "the clock of these frames repeats or goes back")
+    span = float(clock[-1] - clock[0])
+    # The median, not the mean: a stream that stalls once leaves one enormous
+    # gap, and the mean would call the whole run slow for it.
+    step = float(np.median(np.diff(clock)))
+    if span <= 0 or step <= 0:
+        return Signal(None, "the clock of these frames repeats or goes back")
+    # One rate per one over the run, as a spectrum of it would have, and one
+    # rate short of half the frame rate: above that a rate is the mirror of
+    # one below it and says nothing the frames have not already said.
+    count = int(np.ceil(span / (2 * step))) - 1
+    if count < _FEWEST_RATES:
+        return Signal(
+            None,
+            f"{count} rates from {len(frames)} frames over {span:.1f} s: too "
+            f"few for the loudest of them to be told from the grain",
+        )
+
+    read = _traces(frames, faces)
+    if isinstance(read, str):
+        return Signal(None, read)
+    on_the_face, beside_it = read
+
+    rates = np.arange(1, count + 1) / span
+    # Each trace against its own level before anything is compared, so that
+    # what is read is the share of itself a patch swings by and not how much
+    # light happens to fall on it; and with the straight line through time
+    # taken out, since a level walking across a run is not a rate at all.
+    swinging = _periodogram(
+        _detrend(on_the_face / on_the_face.mean(), clock), clock, rates
+    )
+    around = _periodogram(
+        _detrend(beside_it / beside_it.mean(), clock), clock, rates
+    )
+    middling, quiet = float(np.median(swinging)), float(np.median(around))
+    if middling <= 0 or quiet <= 0:
+        return Signal(
+            None,
+            "nothing in this face or its rim changed from frame to frame, "
+            "which no sensor sends",
+        )
+    loudest = int(np.argmax(swinging))
+    stands = float(swinging[loudest] / middling)
+    # The same three numbers again as swings rather than as powers, in shares
+    # of each patch's own level, because that is the form the comparison has
+    # to be made in: a lamp moves the face and the rim by the same *share* of
+    # themselves, whatever either one's noise happens to be.
+    swing = _swing(swinging[loudest], len(clock))
+    heard = _swing(around[loudest], len(clock))
+    floor = _swing(quiet, len(clock))
+    if swing < _LEAST_WITNESS * floor:
+        return Signal(
+            None,
+            f"the rim of this face swings {floor:.2%} of its own level by "
+            f"itself, so a beat of {swing:.2%} on the face could not be told "
+            f"from one on the whole corridor",
+        )
+    # Two questions, and the answer is the weaker of them, as the pulse's is.
+    # Is there a line on this face at all, loud against the rest of its own
+    # spectrum? And is the corridor beside it silent at that same rate? The
+    # first alone would read a wandering face as a panel; the second alone
+    # would read every quiet rim as an accusation.
+    found = stands / (stands + _ORDINARY_SWING)
+    together = swing + heard
+    alone = (swing - heard) / together if together > 0 else 0.0
+    return Signal(
+        max(0.0, min(found, alone)),
+        f"read from {len(frames)} frames over {span:.1f} s: this face swings "
+        f"{swing:.2%} of its own level at {rates[loudest]:.2f} Hz, standing "
+        f"{stands:.0f} times its own spectrum, while its rim swings "
+        f"{heard:.2%} at that rate",
+    )
+
+
+def _traces(
+    frames: Sequence[np.ndarray], faces: Sequence[Face]
+) -> tuple[np.ndarray, np.ndarray] | str:
+    """The brightness of the face and of the corridor beside it, frame by
+    frame, or the reason there is no reading to be had.
+
+    Whole patches averaged into one number each, because what is looked for
+    is a few counts of swing and a single pixel's grain is more than that.
+
+    **One set of pixels is used for the whole run**, as the pulse does it and
+    for the pulse's own reason: a pixel near either end of the scale has
+    stopped answering, and those are left out -- but chosen frame by frame,
+    which pixels those are would move with the brightness, and a patch whose
+    membership follows the light is not a measure of the light, it is a lever
+    on it.
+    """
+    places = []
+    for frame, face in zip(frames, faces):
+        check_frame(frame)
+        places.append(_places(frame, face.box))
+    rows = min(wide[1] - wide[0] for wide, _, _ in places)
+    cols = min(wide[3] - wide[2] for wide, _, _ in places)
+    if rows < 2 or cols < 2:
+        return (
+            "the face's box leaves too little of the frame beside it to tell "
+            "a panel from a lamp"
+        )
+    is_face = _rect(places, 2, rows, cols)
+    in_box = _rect(places, 1, rows, cols)
+    outside = ~in_box
+    # The reference must be at least as big as the face it answers for, and
+    # where there is not that much outside the box there is no reading: a
+    # face that fills the frame, or one pressed against the edge of it.
+    # Reaching back inside the box would set the panel against itself.
+    if not is_face.any() or outside.sum() < is_face.sum():
+        return (
+            "the face's box leaves too little of the frame beside it to tell "
+            "a panel from a lamp"
+        )
+    stable = np.ones((rows, cols), dtype=bool)
+    for frame, (wide, _, _) in zip(frames, places):
+        crop = frame[wide[0]:wide[0] + rows, wide[2]:wide[2] + cols]
+        stable &= ((crop > _DEAD) & (crop < 255 - _DEAD)).all(axis=2)
+    held, beside = stable & is_face, stable & outside
+    steady = min(held.sum() / is_face.sum(), beside.sum() / outside.sum())
+    if steady < _LEAST_STABLE or not (held.any() and beside.any()):
+        return (
+            f"{steady:.0%} of the face and its rim stayed off the ends of "
+            "the scale: too little to read a swing from"
+        )
+    on_the_face = np.empty(len(frames), dtype=np.float64)
+    beside_it = np.empty(len(frames), dtype=np.float64)
+    for at, (frame, (wide, _, _)) in enumerate(zip(frames, places)):
+        bright = _luma(frame[wide[0]:wide[0] + rows, wide[2]:wide[2] + cols])
+        on_the_face[at] = bright[held].mean()
+        beside_it[at] = bright[beside].mean()
+    if on_the_face.mean() <= 0 or beside_it.mean() <= 0:
+        return "there is no light on this face or on the corridor beside it"
+    return on_the_face, beside_it
+
+
+def _places(
+    frame: np.ndarray, box: tuple[int, int, int, int]
+) -> tuple[tuple[int, ...], tuple[int, ...], tuple[int, ...]]:
+    """Three rectangles about ``box``, each cut down to ``frame``.
+
+    The widest, the box itself, and the face's own middle, as ``_rect`` takes
+    them. The middle is the middle half of the box each way, which is cheeks
+    and nose; the widest is the box grown by ``_AROUND`` of itself on every
+    side, and what lies between it and the box is the corridor the face is
+    set against.
+
+    This is the pulse's own ``_bounds`` with one number changed, and the
+    number is the point: a panel showing a face is bigger than the face, so
+    the corridor has to be read from further out than a pulse needs. At the
+    pulse's quarter-box a simulated panel one and a half times the box reads
+    0.000 and at a whole box-width it reads 0.657.
+    """
+    x, y, width, height = (int(part) for part in box)
+    if not (width > 0 and height > 0):
+        raise ValueError(f"the face's box must have a size, not be {box}")
+    rows, cols = frame.shape[:2]
+    out_x, out_y = max(1, int(width * _AROUND)), max(1, int(height * _AROUND))
+    widest = (
+        *_within(y - out_y, y + height + out_y, rows),
+        *_within(x - out_x, x + width + out_x, cols),
+    )
+    whole = (*_within(y, y + height, rows), *_within(x, x + width, cols))
+    left, top = x + width // 4, y + height // 4
+    middle = (
+        *_within(top, top + max(1, height // 2), rows),
+        *_within(left, left + max(1, width // 2), cols),
+    )
+    return widest, whole, middle
+
+
+def _swing(power: float, frames: int) -> float:
+    """A line of the periodogram back as the swing that made it.
+
+    A sine of amplitude ``a`` sampled ``n`` times leaves ``n a**2 / 4`` at its
+    own rate, so this undoes that. The traces were divided by their own level
+    first, so what comes back is a share of that level and the face's and the
+    rim's are directly comparable -- which is what the comparison needs, a
+    lamp moving both by the same share of themselves.
+    """
+    return float(np.sqrt(4 * float(power) / frames))

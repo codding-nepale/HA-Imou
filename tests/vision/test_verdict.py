@@ -723,6 +723,47 @@ def test_stirring_read_off_too_slow_a_clock_cannot_corroborate_anything():
     assert quick.name == LIVE
 
 
+def test_the_stirring_is_gated_on_the_clock_it_was_actually_read_from():
+    """It reads the detections, so it is held to their interval.
+
+    A carried box's landmarks are the anchor's moved along; the measure
+    never saw the frames between, and must not be credited for them. Where
+    the box is carried every second frame, the whole run's step is half the
+    detections' -- 0.079 s against 0.159 s here -- and a gate written on the
+    run's would let the stirring vouch for a living person off a clock the
+    bar says is too slow for it.
+    """
+    from custom_components.imou_vd1_local.vision.follow import Carried
+
+    made = run(count=40, step=1 / 12.6)
+    faces = tuple(
+        one
+        if at % 2 == 0
+        else Carried(
+            box=one.box, score=one.score, landmarks=one.landmarks,
+            held=0.9, since=1,
+        )
+        for at, one in enumerate(made.faces)
+    )
+    carried = dataclasses.replace(made, faces=faces)
+    assert carried.step is not None and carried.step <= BARS.stir_step
+    spot = carried.detected
+    assert spot.step is not None and spot.step > BARS.stir_step
+    assert spot.step <= BARS.widest_step
+
+    got = weigh(
+        carried, 0.95, DAYLIGHT, BARS, signals(pulse=0.9, micro_motion=0.95)
+    )
+    assert got.name == UNDETERMINED, got.why
+    assert "nothing corroborates it" in got.why
+    # And the same run with every box the detector's own, where the clock
+    # the measure read really is the run's, still reaches `live`.
+    whole = weigh(
+        made, 0.95, DAYLIGHT, BARS, signals(pulse=0.9, micro_motion=0.95)
+    )
+    assert whole.name == LIVE, whole.why
+
+
 def test_a_reading_exactly_at_its_bar_counts_as_having_reached_it():
     """The convention, pinned on every bar a reading is held to.
 

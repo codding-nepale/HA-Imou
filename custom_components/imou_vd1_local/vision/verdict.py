@@ -141,6 +141,16 @@ UNDETERMINED = "undetermined"
 # The four measures of a run, in the order a person reads them. The
 # single-frame model is not one of them: it judges one picture, it is always
 # there, and it is the only one this layer is handed rather than taking.
+#
+# **``screen.beat`` is deliberately not among them.** It was written for this
+# layer and measured against it, and it accuses a living face: a heart beats
+# by swinging the colour of the skin, which is a swing of the face's own
+# brightness at a rate in the band with the wall behind it still -- which is
+# exactly what that measure looks for. On this file's own living-face run it
+# reads 0.999, and 0.976 with the heart's band taken out of the search, since
+# a line that loud leaks past the band's edge. Its own prose carries the rest
+# of the numbers, and so does
+# docs/superpowers/records/2026-12-26-the-beat-a-screen-leaves-in-time.md.
 MEASURES = ("pulse", "micro_motion", "parallax", "moire")
 
 # How many frames of a run the light is read from when it has to be read
@@ -180,7 +190,11 @@ class Thresholds:
         a wait between them rather than one run, and every measure here
         reads straight across the hole without being able to see it.
     ``stir_step``
-        The slowest clock at which the stirring may speak for a living face.
+        The slowest clock at which the stirring may speak for a living face,
+        **read off the frames the detector itself saw and not off the run**:
+        where a box was carried between detections the run's step is a
+        fraction of the one the measure really read, and a gate on the run's
+        would let the stirring vouch off a clock this bar excludes.
         Its one guard is a comparison of frames a fifth of a second apart,
         and the pairs a slow clock offers fall closer together than that --
         0.200 s at thirty frames a second against 0.143 s at seven, which is
@@ -760,12 +774,19 @@ def _speaking(
     if depth is not None and depth >= bars.parallax_live:
         said["parallax"] = f"a nose stands out of the plane at {depth:.2f}"
     stir = scores["micro_motion"]
+    # The detections' clock and not the run's. The stirring is handed
+    # ``take.detected``, and where a box was carried between detections the
+    # run's step is a fraction of the one the measure really read -- half of
+    # it at ``every=2``. A gate written on the run's would let the stirring
+    # vouch for a living person off a clock this bar says is too slow for
+    # the only guard it has.
+    spot = take.detected
     if (
         stir is not None
         and stir >= bars.stir_live
         and light == DAYLIGHT
-        and take.step is not None
-        and take.step <= bars.stir_step
+        and spot.step is not None
+        and spot.step <= bars.stir_step
     ):
         said["micro_motion"] = f"the face stirs at {stir:.2f}"
     return said

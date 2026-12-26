@@ -32,7 +32,7 @@ import numpy as np
 import pytest
 
 from custom_components.imou_vd1_local.vision.detect import Face
-from custom_components.imou_vd1_local.vision.screen import moire
+from custom_components.imou_vd1_local.vision.screen import beat, moire
 from custom_components.imou_vd1_local.vision.signal import Signal
 from tests.vision import frames
 
@@ -794,3 +794,306 @@ def test_how_much_the_crop_carried_is_said_with_the_score_as_well():
     signal = moire(frames, _faces(frames))
 
     assert "counts" in signal.why
+
+
+# ---------------------------------------------------------------------------
+# The beat a panel leaves in time, and what a flickering corridor leaves too
+# ---------------------------------------------------------------------------
+#
+# A panel refreshes at 60 or 120 Hz. Sampled at the eight or nine distinct
+# pictures a second this camera really sends, what is left of that refresh is
+# a slow swing of the face's brightness at whatever rate the two fold down
+# to -- and it is on the face only, because the wall behind is not lit by the
+# panel. A corridor lamp dimmed by chopping its supply swings too, and swings
+# everything, which is what the rim is there to tell apart.
+#
+# The separations these fixtures are written against were measured on the
+# owner's own frames and are quoted in `screen.beat`'s own prose; what is
+# made up here is the panel, since no screen has ever been held up to this
+# door while it recorded.
+#
+# **Nothing weighs this measure.** It is not one of `verdict.MEASURES` and
+# there is no bar for it anywhere, because it also accuses a living face --
+# a heart swings the face's brightness at a rate in the band with the wall
+# behind it still, which is exactly what it looks for. The last test in this
+# file is the one that says so, and it is the one to answer before anybody
+# wires this into a verdict.
+
+# A run long enough to carry the twelve rates the measure asks for, and
+# shaped like the runs this camera really sends: it delivers 12.6 pictures a
+# second and about a third of them are the one before, repeated, which the
+# verdict layer drops before anything is measured. So the clock that arrives
+# here is an uneven one -- three frames out of every four of an even grid --
+# and twenty-one of them span 2.1 seconds and carry thirteen rates.
+BEAT_FRAMES = 21
+BEAT_STEP = 1 / 12.6
+BEAT_KEPT = 4
+# Where a 60 Hz panel's refresh folds down to against such a clock, and how
+# deep the swing it leaves is. Five percent is an ordinary one.
+BEAT_RATE = 3.1
+BEAT_DEEP = 0.05
+
+
+def _stream_clock(count: int, step: float = BEAT_STEP) -> list[float]:
+    """When ``count`` frames of this stream really arrive, repeats dropped."""
+    even = (at * step for at in range(count * BEAT_KEPT))
+    kept = [
+        when
+        for at, when in enumerate(even)
+        if at % BEAT_KEPT != BEAT_KEPT - 1
+    ]
+    return kept[:count]
+# A face small enough to leave a whole box-width of corridor around it, which
+# is what this measure sets the face against.
+SMALL = 120
+
+# The two bars these tests share. They are the measure's own, taken from the
+# owner's own frames rather than from these fixtures: on 125 two-second
+# windows of his still corridor an empty corridor reads 0.246 at worst, the
+# same frames darkened to his camera's measured night level 0.257, a lamp
+# swinging the whole corridor 0.192, and a real arrival 0.173, while a
+# simulated panel's tenth percentile is 0.564. A bar at 0.40 sits in that
+# gap. On the fixtures here the same cases read 0.06, 0.05, 0.00 and 0.47 to
+# 0.59, so the gap is wider here than at the door -- which is the usual way
+# round and why the real numbers are the ones quoted.
+NO_BEAT = 0.25
+A_BEAT = 0.40
+
+
+def _lit_run(
+    count: int = BEAT_FRAMES,
+    *,
+    step: float = BEAT_STEP,
+    depth: float = 0.0,
+    rate: float = BEAT_RATE,
+    whole: bool = False,
+    panel: float = 1.0,
+    width: int = SMALL,
+    level: float = 140.0,
+    grain: float = 1.1,
+    times: list[float] | None = None,
+    seed: int = 5,
+) -> tuple[list[np.ndarray], list[float]]:
+    """One still scene, filmed, with a brightness swing where asked.
+
+    ``depth`` is how much of its own level the swing moves, ``rate`` how fast
+    in hertz, and ``whole`` whether it falls on the corridor as well as on
+    the face -- which is the difference between a panel and a dimmed lamp.
+    ``panel`` is how many times the face's own box the lit thing covers.
+    """
+    rng = np.random.default_rng(seed)
+    scene = _face_frame(width=width, level=level).astype(np.float64)
+    when = times if times is not None else _stream_clock(count, step)
+    half = int(width / 2)
+    tall = int(width * 1.25 / 2)
+    lit = np.ones(scene.shape[:2], dtype=bool)
+    if not whole:
+        lit = (
+            np.abs(np.arange(TALL)[:, None] - CENTRE[1]) <= tall * panel
+        ) & (np.abs(np.arange(WIDE)[None, :] - CENTRE[0]) <= half * panel)
+    frames = []
+    for moment in when:
+        swing = 1.0 + depth * np.cos(2 * np.pi * rate * moment + 0.3)
+        picture = scene * np.where(lit, swing, 1.0)[:, :, None]
+        picture = picture + rng.normal(0, grain, picture.shape)
+        frames.append(np.clip(picture, 0, 255).astype(np.uint8))
+    return frames, list(when)
+
+
+def _read_beat(**given) -> Signal:
+    frames, when = _lit_run(**given)
+    width = given.get("width", SMALL)
+    return beat(frames, _faces(frames, width=width), when)
+
+
+def test_a_panel_swinging_on_the_face_alone_is_a_screen():
+    # The whole measure in one case: something in front of this camera is
+    # changing its brightness at a steady rate, and the corridor around it is
+    # not. Nothing but a lit panel does that.
+    said = _read_beat(depth=BEAT_DEEP)
+
+    assert said.score is not None, said.why
+    assert said.score > A_BEAT, said.why
+
+
+def test_a_lamp_flickering_on_the_whole_corridor_accuses_nobody():
+    # A corridor lamp dimmed by chopping its supply swings exactly as a panel
+    # does and swings the wall with it. Read from the face alone the two are
+    # the same picture; it is the rim that parts them, and this is the case
+    # that says so.
+    panel = _read_beat(depth=BEAT_DEEP)
+    lamp = _read_beat(depth=BEAT_DEEP, whole=True)
+
+    assert lamp.score is None or lamp.score < NO_BEAT, lamp.why
+    assert panel.score is not None and panel.score > A_BEAT
+
+
+def test_a_still_corridor_with_nobody_in_front_of_it_is_not_a_panel():
+    # The floor this measure is read against: a scene that is simply there,
+    # filmed, with the sensor's own grain on it and nothing swinging.
+    said = _read_beat()
+
+    assert said.score is None or said.score < NO_BEAT, said.why
+
+
+def test_a_dark_corridor_is_not_a_panel_either():
+    # The question the spatial measure gets wrong. Ninety-one crops of this
+    # camera's own night frame read as a panel at 0.65 on `moire`, because
+    # the sensor's row pattern is a regularity in *space* and there is no
+    # scene to drown it. Grain is not a regularity in *time*: it favours no
+    # rate, so it leaves no beat however loud it is.
+    said = _read_beat(level=22.0, grain=5.0)
+
+    assert said.score is None or said.score < NO_BEAT, said.why
+    # And a panel held up in that same dark corridor is still found, so the
+    # quiet reading above is a measurement and not a blindness.
+    lit = _read_beat(level=22.0, grain=5.0, depth=BEAT_DEEP)
+    assert lit.score is not None and lit.score > A_BEAT, lit.why
+
+
+def test_a_panel_wider_than_the_corridor_it_is_set_against_is_missed():
+    # The stated limit, pinned so that nobody has to find it twice. What this
+    # reads is the face against the corridor around it; a screen big enough
+    # to cover that corridor as well swings both, and swinging both is what a
+    # lamp does. Such a panel is missed, which is the safe direction -- it is
+    # never a living face that is lost.
+    wide = _read_beat(depth=BEAT_DEEP, panel=3.0)
+    assert wide.score is None or wide.score < NO_BEAT, wide.why
+    # It goes out by degrees rather than at a cliff: the same panel at twice
+    # the box still reads 0.49 here and at two and a half times 0.22.
+    some = _read_beat(depth=BEAT_DEEP, panel=2.0)
+    assert some.score is not None and some.score > A_BEAT, some.why
+
+
+def test_the_beat_is_read_where_the_frames_really_fell():
+    # This stream sends some pictures twice and the verdict layer drops the
+    # repeats, so what arrives here is an uneven clock -- which is what every
+    # run above is built on. The rates are fitted at the instants the frames
+    # were really taken, as the pulse fits them, and nothing is invented
+    # between them.
+    when = _stream_clock(BEAT_FRAMES)
+    gaps = {round(later - sooner, 6) for sooner, later in zip(when, when[1:])}
+    assert len(gaps) > 1, "this fixture is meant to be an uneven clock"
+
+    said = _read_beat(depth=BEAT_DEEP)
+
+    assert said.score is not None, said.why
+    assert said.score > A_BEAT, said.why
+
+
+def test_a_run_too_short_to_hold_enough_rates_is_refused_and_says_so():
+    # Measured on the owner's own still corridor at five boxes and twenty-five
+    # starts: with six or eight rates the tenth percentile of a panel's score
+    # (0.35 and 0.21) sits inside the range an empty corridor reads by itself
+    # (up to 0.23), and the two cannot be told apart. With twelve the panel's
+    # tenth percentile is 0.56 against the corridor's 0.25.
+    said = _read_beat(count=9, depth=BEAT_DEEP)
+
+    assert said.score is None
+    assert "rates" in said.why
+
+
+def test_a_clock_that_repeats_or_goes_back_is_refused():
+    frames, when = _lit_run(depth=BEAT_DEEP)
+    backwards = list(when)
+    backwards[7], backwards[8] = backwards[8], backwards[7]
+
+    said = beat(frames, _faces(frames, width=SMALL), backwards)
+
+    assert said.score is None
+    assert "clock" in said.why
+
+
+def test_a_face_with_no_corridor_beside_it_is_refused():
+    # The same refusal the pulse makes, and for the same reason: a face that
+    # fills the frame leaves nothing to set it against, and reaching back
+    # inside the box for a reference would set the panel against itself.
+    said = _read_beat(depth=BEAT_DEEP, width=520)
+
+    assert said.score is None
+    assert "beside" in said.why
+
+
+def test_a_face_pinned_at_an_end_of_the_scale_is_refused():
+    # A pixel at either end of the scale has stopped answering: the light may
+    # swing and it will not move. Where most of the face or its rim is there,
+    # a quiet reading says nothing about what was in front of the lens.
+    said = _read_beat(depth=BEAT_DEEP, level=252.0, grain=0.4)
+
+    assert said.score is None
+    assert "scale" in said.why
+
+
+def test_a_rim_too_unsettled_to_witness_is_refused_rather_than_believed():
+    # The hole this guard closes, and it is the one that matters: where the
+    # corridor around the face is swinging about by itself -- a visitor
+    # walking up, a door opening behind -- a lamp's flicker does not stand
+    # out of it, the rim reports nothing, and a measure that went on reading
+    # would call that lamp a screen. Measured on the owner's own arrival, a
+    # walking visitor's rim swings 0.7 to 4.6 per cent of its own level,
+    # which is as deep as the beat being looked for.
+    frames, when = _lit_run(depth=BEAT_DEEP)
+    rng = np.random.default_rng(11)
+    unsettled = []
+    for at, frame in enumerate(frames):
+        picture = frame.astype(np.float64)
+        # The corridor, and not the face, wandering by a seventh of its
+        # own level, which puts its floor at 3.3% against the 4.5% the
+        # panel swings the face by: a lamp that deep would not have shown
+        # against it, so there is no comparison left to make.
+        wall = np.ones(picture.shape[:2], dtype=bool)
+        tall = int(SMALL * 1.25 / 2)
+        wall[
+            CENTRE[1] - tall:CENTRE[1] + tall,
+            CENTRE[0] - SMALL // 2:CENTRE[0] + SMALL // 2,
+        ] = False
+        drift = 1.0 + 0.15 * rng.normal()
+        picture = picture * np.where(wall, drift, 1.0)[:, :, None]
+        unsettled.append(np.clip(picture, 0, 255).astype(np.uint8))
+
+    said = beat(unsettled, _faces(unsettled, width=SMALL), when)
+
+    assert said.score is None
+    assert "rim" in said.why
+
+
+def test_lists_of_different_lengths_are_a_caller_s_mistake():
+    frames, when = _lit_run()
+    faces = _faces(frames, width=SMALL)
+
+    with pytest.raises(ValueError, match="one run"):
+        beat(frames, faces[:-1], when)
+    with pytest.raises(ValueError, match="one run"):
+        beat(frames, faces, when[:-1])
+
+
+def test_no_frames_at_all_is_an_answer_and_not_a_failure():
+    said = beat([], [], [])
+
+    assert said.score is None and "no frames" in said.why
+
+
+def test_a_living_heart_reads_as_a_panel_here_and_that_is_why_nothing_reads_this():
+    """The measurement that keeps ``beat`` out of the verdict.
+
+    Blood swings the colour of the skin, a count or two, at a rate between
+    0.7 and 4 Hz, on the face and not on the wall behind it -- which is, word
+    for word, what this measure looks for. Half a per cent at 2.9 Hz, which
+    is an ordinary pulse in brightness at a hurried heart rate, reads 0.61
+    here; the ``verdict`` module's own living-face run reads 0.999, and 0.976
+    with the heart's band taken out of the rates searched, since a line that
+    loud leaks past the band's edge on an uneven clock.
+
+    **The rim cannot part them.** What it separates is "on the face" from
+    "on the room", and a heart and a panel are both on the face. Anyone
+    minded to wire this into a verdict has to answer this test first.
+    """
+    heart = _read_beat(depth=0.005, rate=2.9)
+
+    assert heart.score is not None
+    assert heart.score > A_BEAT, heart.why
+    # Not a quirk of one rate: a pulse anywhere in the band that the run's
+    # own rates land on reads as a panel.
+    for rate in (1.9, 2.4, 3.4):
+        said = _read_beat(depth=0.01, rate=rate)
+        assert said.score is None or said.score > NO_BEAT, f"{rate}: {said.why}"

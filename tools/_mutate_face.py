@@ -834,6 +834,8 @@ MUTATIONS += [
 
 
 VERDICT = "custom_components/imou_vd1_local/vision/verdict.py"
+SCREEN = "custom_components/imou_vd1_local/vision/screen.py"
+T_S = "tests/vision/test_screen.py"
 FOLLOW = "custom_components/imou_vd1_local/vision/follow.py"
 TAKE = "custom_components/imou_vd1_local/vision/take.py"
 T_F = "tests/vision/test_follow.py"
@@ -853,6 +855,25 @@ MUTATIONS += [
     ("name: a run with no name is not doubted", NAMING,
      "    if named is not None and not vouched", "    if not vouched",
      T_FACE, "audit"),
+    ("beat: too few rates to pick the loudest", SCREEN,
+     "    if count < _FEWEST_RATES:", "    if False:", T_S, "new"),
+    ("beat: the rim must be able to witness", SCREEN,
+     "    if swing < _LEAST_WITNESS * floor:", "    if False:", T_S, "new"),
+    ("beat: the rim is what parts a panel from a lamp", SCREEN,
+     "        max(0.0, min(found, alone)),", "        max(0.0, found),",
+     T_S, "new"),
+    ("beat: the corridor is read a whole box out", SCREEN,
+     "_AROUND = 1.0", "_AROUND = 0.25", T_S, "new"),
+    ("beat: patches pinned at an end of the scale", SCREEN,
+     "    if steady < _LEAST_STABLE or not (held.any() and beside.any()):",
+     "    if not (held.any() and beside.any()):", T_S, "new"),
+    ("beat: a face with no corridor beside it", SCREEN,
+     "    if not is_face.any() or outside.sum() < is_face.sum():",
+     "    if not is_face.any():", T_S, "new"),
+    ("read: the stirring is gated on the clock it read", VERDICT,
+     "and spot.step is not None\n        and spot.step <= bars.stir_step",
+     "and take.step is not None\n        and take.step <= bars.stir_step",
+     "tests/vision/test_verdict.py", "audit"),
     ("carry: the appearance bar", FOLLOW,
      "found.held < HOLDS", "found.held < -2.0", T_B, "new"),
     ("carry: the wall of the search", FOLLOW,
