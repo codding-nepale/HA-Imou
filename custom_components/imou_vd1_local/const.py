@@ -715,6 +715,29 @@ FACE_SCORE_SIZES = (320, 640)
 # slower of the two with most of itself again on top. A calibration is
 # allowed to be slow; it is not allowed to be unbounded.
 FACE_SCORE_PER_FRAME = 0.75
+# How long each of a calibration's two phases watches the door. Measured on
+# a real arrival: the face is frontal and findable for about a second and a
+# half of a walk-up, so a phase has to be long enough to hold more than that
+# moment and short enough that somebody will stand still for it twice.
+FACE_CALIBRATION_SECONDS = 8.0
+# Frames sent to the worker in one request. **The reason it is small**: the
+# worker answers one request at a time, and a calibration is a minute or
+# more. A doorbell pressed in the middle of one waits for a batch, not for
+# the measurement -- a peephole that cannot answer the door because it is
+# being calibrated is worse than one that was never calibrated.
+FACE_SCORE_BATCH = 8
+FACE_CALIBRATION_DATA = f"{DOMAIN}_face_calibration"
+
+# The three settings a calibration owns, named here so that the page and
+# the store cannot drift apart over their spelling.
+CONF_FACE_THRESHOLD = "face_detect_threshold"
+CONF_FACE_SIZE = "face_detect_size"
+CONF_FACE_CALIBRATION = "face_detect_calibration"
+# How far down the bar may be set by hand. Below this the detector starts
+# answering about the scene rather than about a face: measured at one door,
+# 0.3 was where the larger input began raising boxes on 39 frames of 144
+# where nothing readable stood.
+FACE_THRESHOLD_FLOOR = 0.30
 
 # -- The tap: frames for the face engine, decoded only while asked for --------
 

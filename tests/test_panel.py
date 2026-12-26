@@ -466,6 +466,85 @@ async def test_a_face_setting_that_makes_no_sense_is_refused(
     assert reply["error"]["code"] == "invalid_format"
 
 
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"face_detect_threshold": 0.29},  # under the floor
+        {"face_detect_threshold": 1.01},
+        {"face_detect_threshold": "half"},
+        {"face_detect_threshold": True},  # a bool is not a threshold
+        {"face_detect_size": 224},  # not a size the detector runs
+        {"face_detect_size": 320.0},
+        {"face_detect_size": True},
+        # The evidence is written by a measurement and by nothing else.
+        {"face_detect_calibration": {"at": "2026-12-26T14:02:11+01:00"}},
+        {"face_detect_calibration": None},
+    ],
+)
+async def test_a_calibration_setting_that_makes_no_sense_is_refused(
+    hass, hass_ws_client, entry, media, changes
+):
+    client = await hass_ws_client(hass)
+    reply = await call(client, "settings/set", entry_id=entry.entry_id, changes=changes)
+    assert not reply["success"]
+    assert reply["error"]["code"] == "invalid_format"
+
+
+@pytest.mark.parametrize(
+    "changes", [{"face_detect_threshold": 0.62}, {"face_detect_size": 640}]
+)
+async def test_setting_a_calibrated_number_by_hand_clears_its_evidence(
+    hass, hass_ws_client, entry, media, changes
+):
+    """A number somebody typed must not wear the proof of a measured one.
+
+    The page would otherwise go on printing "mesuré le 26/12 à votre porte"
+    under a figure nobody measured, which is the one thing a calibration
+    exists to stop.
+    """
+    from custom_components.imou_vd1_local.recorder import async_recorder_for
+
+    client = await hass_ws_client(hass)
+    recorder = await async_recorder_for(
+        hass, hass.data[DOMAIN][entry.entry_id], entry.entry_id
+    )
+    await recorder.store.async_set(
+        entry.entry_id,
+        {
+            "face_detect_threshold": 0.465,
+            "face_detect_size": 320,
+            "face_detect_calibration": {"at": "2026-12-26T14:02:11+01:00"},
+        },
+    )
+
+    reply = await call(client, "settings/set", entry_id=entry.entry_id, changes=changes)
+
+    assert reply["success"]
+    assert reply["result"]["face_detect_calibration"] is None
+
+
+async def test_the_other_settings_leave_a_calibration_alone(
+    hass, hass_ws_client, entry, media
+):
+    from custom_components.imou_vd1_local.recorder import async_recorder_for
+
+    client = await hass_ws_client(hass)
+    recorder = await async_recorder_for(
+        hass, hass.data[DOMAIN][entry.entry_id], entry.entry_id
+    )
+    evidence = {"at": "2026-12-26T14:02:11+01:00"}
+    await recorder.store.async_set(
+        entry.entry_id,
+        {"face_detect_threshold": 0.465, "face_detect_calibration": evidence},
+    )
+
+    reply = await call(
+        client, "settings/set", entry_id=entry.entry_id, changes={"face_doubt": 50}
+    )
+
+    assert reply["result"]["face_detect_calibration"] == evidence
+
+
 async def test_a_doubt_threshold_at_or_above_the_certain_one_is_refused(
     hass, hass_ws_client, entry, media
 ):
@@ -1065,14 +1144,23 @@ def test_the_face_settings_left_the_general_list_for_the_tab_about_faces():
         "face_debug",
     ]
     # And between them they still offer every setting the integration keeps,
-    # so that moving them did not quietly drop one off the page.
+    # so that moving them did not quietly drop one off the page -- bar the
+    # three a calibration owns. Those are not form rows: two of them are
+    # measured at the door and shown with the evidence behind them, and the
+    # third *is* that evidence, which the page may never write at all.
     from custom_components.imou_vd1_local.store import DEFAULT_SETTINGS
 
-    assert set(general) | set(faces) == set(DEFAULT_SETTINGS)
+    measured = {
+        "face_detect_threshold",
+        "face_detect_size",
+        "face_detect_calibration",
+    }
+    assert measured < set(DEFAULT_SETTINGS)
+    assert set(general) | set(faces) == set(DEFAULT_SETTINGS) - measured
     # Every name in those two lists is a control the page can really build:
     # one named in a list and missing from the table would reach ha-form as
     # nothing at all, which is a blank form and no error anywhere.
-    assert set(general) | set(faces) == set(_settings_offered())
+    assert set(general) | set(faces) == set(_settings_offered()) - measured
 
 
 def _placeholders(text):
@@ -1231,8 +1319,8 @@ def test_the_page_and_the_version_the_browser_caches_it_by_move_together():
     """
     digest = hashlib.sha256(PAGE.read_bytes()).hexdigest()
     assert (panel_module.PANEL_VERSION, digest) == (
-        "9",
-        "05e7867624ab70f296bef4ce146690385603929dc3f3892dd70f1d97db5517ea",
+        "10",
+        "a1e5717ad383aeb284f61de08b21c025e7cae58236dc222db730c1ad0fb4cabf",
     ), "panel.js changed: bump PANEL_VERSION and pin the new digest here"
 
 
@@ -1806,3 +1894,63 @@ def test_one_word_missing_from_the_answer_is_shown_in_english(page_answers):
     """
     assert page_answers["missing_word"] == _panel_words("en")["set_face_debug"]
     assert page_answers["missing_word_neighbour"] == _panel_words("fr")["set_face_debug_hint"]
+
+
+# -- the two commands a calibration is driven by ------------------------------
+
+
+async def test_calibrating_an_entry_that_is_not_there_says_so(
+    hass, hass_ws_client, entry, media
+):
+    client = await hass_ws_client(hass)
+
+    reply = await call(client, "face/calibrate/phase", entry_id="nobody", phase="near")
+
+    assert not reply["success"]
+    assert reply["error"]["code"] == "not_found"
+
+
+async def test_a_phase_that_is_not_one_of_the_two_never_reaches_the_peephole(
+    hass, hass_ws_client, entry, media
+):
+    client = await hass_ws_client(hass)
+
+    reply = await call(
+        client, "face/calibrate/phase", entry_id=entry.entry_id, phase="middle"
+    )
+
+    assert not reply["success"]
+    # Refused by the command's own schema, before anything is imported.
+    assert reply["error"]["code"] == "invalid_format"
+
+
+async def test_calibrating_without_always_on_video_says_so_and_takes_nothing(
+    hass, hass_ws_client, entry, media
+):
+    """The peephole is asleep unless it is in always-on video.
+
+    Said in words rather than failing somewhere further in, because the
+    person reading it is standing at their door waiting for something to
+    happen.
+    """
+    client = await hass_ws_client(hass)
+
+    reply = await call(
+        client, "face/calibrate/phase", entry_id=entry.entry_id, phase="near"
+    )
+
+    assert not reply["success"]
+    assert reply["error"]["code"] == "not_allowed"
+    assert "always-on video" in reply["error"]["message"]
+
+
+async def test_accepting_with_nothing_measured_says_so(
+    hass, hass_ws_client, entry, media
+):
+    client = await hass_ws_client(hass)
+
+    reply = await call(client, "face/calibrate/accept", entry_id=entry.entry_id)
+
+    assert not reply["success"]
+    assert reply["error"]["code"] == "not_allowed"
+    assert "no measurement" in reply["error"]["message"]

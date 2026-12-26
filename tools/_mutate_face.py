@@ -306,6 +306,60 @@ MUTATIONS += [
 ]
 
 
+WIZARD = "custom_components/imou_vd1_local/face/wizard.py"
+PANEL_PY = "custom_components/imou_vd1_local/panel.py"
+FACE_INIT = "custom_components/imou_vd1_local/face/__init__.py"
+T_WIZARD = "tests/face/test_wizard.py"
+T_PANEL = "tests/test_panel.py"
+
+# Task 20: the calibration a person walks through, and the honesty rule
+# that a number somebody typed may not wear a measurement's evidence.
+MUTATIONS += [
+    ("wizard: always-on video is required", WIZARD,
+     "    if _mode(hass, entry) != POWER_MODE_AOV:", "    if False:",
+     T_WIZARD, "new"),
+    ("wizard: the far phase needs a near one", WIZARD,
+     "    if phase == FAR and (state is None or not state.near):", "    if False:",
+     T_WIZARD, "new"),
+    ("wizard: a phase that does not exist", WIZARD,
+     "    if phase not in PHASES:", "    if False:", T_WIZARD, "new"),
+    ("wizard: no picture is not a measurement", WIZARD,
+     "    if not pictures:", "    if False:", T_WIZARD, "new"),
+    ("wizard: the tap is let go of", WIZARD,
+     "    finally:\n        await tap.close()", "    finally:\n        pass",
+     T_WIZARD, "new"),
+    ("wizard: the frames go a few at a time", WIZARD,
+     "        batch = pictures[at : at + FACE_SCORE_BATCH]",
+     "        batch = pictures", T_WIZARD, "new"),
+    ("wizard: a refusal writes nothing", WIZARD,
+     "    if choice.threshold is None:", "    if False:", T_WIZARD, "new"),
+    ("wizard: accepting twice writes once", WIZARD,
+     "    forget(hass, entry.entry_id)\n    return written",
+     "    return written", T_WIZARD, "new"),
+    ("wizard: one calibration a door at a time", WIZARD,
+     "    if entry.entry_id in running:", "    if False:", T_WIZARD, "new"),
+    ("wizard: the turn is given back when one fails", WIZARD,
+     "    finally:\n        running.discard(entry.entry_id)",
+     "    finally:\n        pass", T_WIZARD, "new"),
+    ("wizard: unloading forgets a half measurement", FACE_INIT,
+     "        wizard.forget(hass, entry.entry_id)", "        pass",
+     T_WIZARD, "new"),
+    ("panel: the evidence is not the page's to write", PANEL_PY,
+     '        if key == CONF_FACE_CALIBRATION:', "        if False:",
+     T_PANEL, "new"),
+    ("panel: a hand-set number loses its evidence", PANEL_PY,
+     "        if CONF_FACE_THRESHOLD in changes or CONF_FACE_SIZE in changes:\n"
+     "            changes[CONF_FACE_CALIBRATION] = None\n",
+     "", T_PANEL, "new"),
+    ("panel: the threshold has a floor and a ceiling", PANEL_PY,
+     "                or not FACE_THRESHOLD_FLOOR <= value <= 1.0\n", "",
+     T_PANEL, "new"),
+    ("panel: a size is an int and one of ours", PANEL_PY,
+     "                type(value) is not int or value not in FACE_SCORE_SIZES",
+     "                value not in FACE_SCORE_SIZES", T_PANEL, "new"),
+]
+
+
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 

@@ -45,6 +45,22 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # face, the verdict, the name if there is one. For working out why a
     # face is missed or mistaken, which no number in a log explains as well.
     "face_debug": False,
+    # What the detector was measured to need at *this* door. `None` means
+    # the model's own, which is 0.9 because that is what OpenCV ships for
+    # a benchmark of frontal portraits -- at one real door it found the
+    # face on 19 frames of 140 where 0.5 found it on 82, with no false
+    # alarm at all. A number belonging to a doorway cannot be shipped in a
+    # file, so it is measured where the software runs.
+    "face_detect_threshold": None,
+    # The detector's input size, 320 or 640. `None` means the bundle's own.
+    # 320 costs a quarter of 640 and hands the recogniser the same face,
+    # because the crop is taken from the full-size frame.
+    "face_detect_size": None,
+    # What the measurement saw, so that the page can show *why* the two
+    # above are what they are. **Never written by the page**: a number
+    # somebody typed must not be able to wear the evidence of a measured
+    # one, so setting either of the above by hand clears this.
+    "face_detect_calibration": None,
     # Lifts the veil a corridor light lays over the picture. Off by default
     # because it is not free: measured at a third more processor time for
     # the assistant's encoder and over two thirds more for the live one,

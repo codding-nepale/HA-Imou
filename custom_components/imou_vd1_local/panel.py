@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import importlib
 import logging
 import re
 from datetime import timedelta
@@ -39,7 +40,15 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.util import dt as dt_util
 
-from .const import CONF_FACE_DEBUG, DOMAIN
+from .const import (
+    CONF_FACE_CALIBRATION,
+    CONF_FACE_DEBUG,
+    CONF_FACE_SIZE,
+    CONF_FACE_THRESHOLD,
+    DOMAIN,
+    FACE_SCORE_SIZES,
+    FACE_THRESHOLD_FLOOR,
+)
 from .push import SIGNAL_MOTION, _signal
 from .recorder import MAX_CLIP_SECONDS, async_recorder_for
 from .retention import clips
@@ -50,7 +59,7 @@ PANEL_URL_PATH = "imou_vd1_recordings"
 PANEL_MODULE_PATH = "/imou_vd1_local/panel.js"
 # Bumped by hand whenever panel.js changes, like prepare.js's version, so a
 # browser that cached the previous page fetches the new one.
-PANEL_VERSION = "9"
+PANEL_VERSION = "10"
 PANEL_REGISTERED = f"{DOMAIN}_panel"
 MOTION_DATA = f"{DOMAIN}_last_motion"
 SWEEP_EVERY = timedelta(hours=1)
@@ -114,6 +123,8 @@ async def async_register_panel(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_people_remove)
     websocket_api.async_register_command(hass, ws_people_photo_add)
     websocket_api.async_register_command(hass, ws_people_photo_remove)
+    websocket_api.async_register_command(hass, ws_calibrate_phase)
+    websocket_api.async_register_command(hass, ws_calibrate_accept)
     # The flag goes up before the first await and comes back down if any of
     # this fails. Up first, because a second entry setting up at the same
     # moment would otherwise register the panel twice and Home Assistant
@@ -236,7 +247,32 @@ def _delete_clip(root: Path, name: str) -> bool:
 
 def _invalid(settings: dict[str, Any]) -> str | None:
     for key, value in settings.items():
-        if key in _BOOLEANS:
+        if key == CONF_FACE_CALIBRATION:
+            # Written by the measurement and by nothing else. A number
+            # somebody typed must never be able to wear the evidence of a
+            # measured one, and the surest way is that the page cannot
+            # write that evidence at all.
+            return f"{key} is written by a calibration, not by the page"
+        if key == CONF_FACE_SIZE:
+            # `type(...) is int`, not `isinstance`, and not membership on
+            # its own: 320.0 equals 320 and True equals 1, so either would
+            # pass a plain `in` and reach a model's input shape as a float
+            # or a boolean.
+            if value is not None and (
+                type(value) is not int or value not in FACE_SCORE_SIZES
+            ):
+                return f"{key} must be one of {list(FACE_SCORE_SIZES)}, or nothing"
+        elif key == CONF_FACE_THRESHOLD:
+            if value is not None and (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not FACE_THRESHOLD_FLOOR <= value <= 1.0
+            ):
+                return (
+                    f"{key} must be a number between {FACE_THRESHOLD_FLOOR} "
+                    "and 1, or nothing"
+                )
+        elif key in _BOOLEANS:
             if not isinstance(value, bool):
                 return f"{key} must be true or false"
         elif key in _BOUNDS:
@@ -347,8 +383,14 @@ async def ws_settings_set(hass: HomeAssistant, connection, msg) -> None:
         )
     if problem is None:
         debug = recorder.store.settings(msg["entry_id"])[CONF_FACE_DEBUG]
+        changes = dict(msg["changes"])
+        # Set by hand, so it is no longer measured. The evidence goes with
+        # the number it was evidence for: a threshold somebody typed must
+        # not keep showing "mesuré le 26/12 à votre porte" underneath it.
+        if CONF_FACE_THRESHOLD in changes or CONF_FACE_SIZE in changes:
+            changes[CONF_FACE_CALIBRATION] = None
         try:
-            result = await recorder.store.async_set(msg["entry_id"], msg["changes"])
+            result = await recorder.store.async_set(msg["entry_id"], changes)
         except ValueError as err:
             problem = str(err)
     if problem is not None:
@@ -770,3 +812,84 @@ async def ws_people_photo_remove(hass: HomeAssistant, connection, msg) -> None:
         )
         return
     connection.send_result(msg["id"])
+
+
+# -- Calibrating the detector at this door ------------------------------------
+#
+# Two phases, and the second one is what makes the first one mean anything:
+# somebody stands at the peephole, then walks to the far end of the same
+# corridor and stays there. The arithmetic is in `face/calibrate.py` and the
+# errands in `face/wizard.py`; these two commands are only the door between
+# them and the page.
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/face/calibrate/phase",
+        vol.Required("entry_id"): str,
+        vol.Required("phase"): vol.In(("near", "far")),
+    }
+)
+@websocket_api.async_response
+async def ws_calibrate_phase(hass: HomeAssistant, connection, msg) -> None:
+    """Takes one phase's frames and scores them. Minutes, not seconds."""
+    entry = hass.config_entries.async_get_entry(msg["entry_id"])
+    if entry is None:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_FOUND, "no such entry"
+        )
+        return
+    wizard = await _wizard(hass)
+    try:
+        connection.send_result(
+            msg["id"], await wizard.measure(hass, entry, msg["phase"])
+        )
+    except wizard.CalibrationError as refused:
+        # Not an error of the page's making: it is the door answering, and
+        # the words are meant to be shown to whoever is standing at it.
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_ALLOWED, str(refused)
+        )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/face/calibrate/accept",
+        vol.Required("entry_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_calibrate_accept(hass: HomeAssistant, connection, msg) -> None:
+    """Writes down what was measured, evidence and all."""
+    entry = hass.config_entries.async_get_entry(msg["entry_id"])
+    if entry is None:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_FOUND, "no such entry"
+        )
+        return
+    recorder = await _recorder(hass, connection, msg)
+    if recorder is None:
+        return
+    wizard = await _wizard(hass)
+    try:
+        connection.send_result(
+            msg["id"], await wizard.accept(hass, entry, recorder)
+        )
+    except wizard.CalibrationError as refused:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_ALLOWED, str(refused)
+        )
+
+
+async def _wizard(hass: HomeAssistant):
+    """The calibration module, imported off the event loop.
+
+    Late, like everything that reaches the engine: it pulls in numpy by way
+    of the readings it builds, and a Home Assistant whose owner never asks
+    for face recognition should never pay for that import.
+    """
+    return await hass.async_add_import_executor_job(
+        importlib.import_module, ".face.wizard", __package__
+    )

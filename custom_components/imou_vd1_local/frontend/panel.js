@@ -79,6 +79,12 @@
   // these really live is `_BOUNDS` in panel.py -- whose seconds are
   // recorder.py's MAX_CLIP_SECONDS -- and they have to be changed there
   // first; this is a copy that must follow, not a second opinion.
+  // How far down the bar may be dragged by hand. Below this the detector
+  // starts answering about the corridor rather than about a face: measured
+  // at one door, 0.3 was where boxes began appearing on 39 pictures of 144
+  // in which nothing readable stood.
+  const FACE_THRESHOLD_FLOOR = 0.3;
+
   const BOUNDS = {
     clip_seconds: [1, 3600],
     segment_seconds: [1, 3600],
@@ -230,6 +236,28 @@
     "set_steady_light_hint": "A bright light in view — a ceiling lamp, a street light, daylight at the end of a corridor — scatters inside the lens and lays a grey floor over the whole picture: nothing in it is truly dark any more, and walls, floor and people dissolve into it. This stretches what is left back over the scale, live. It cannot bring back what is already burnt to white, and it costs processor time: a third more for the assistants' encoder, over two thirds more for the live one, measured. Leave it off on a small machine.",
     "tab_faces": "Faces",
     "faces_where": "Faces are kept on this machine, under Home Assistant's own configuration folder, and nothing about them is ever sent anywhere. Both the photograph and the measurements taken from it are kept: the photograph so that everybody can be enrolled again by themselves when the models change, and so that you can see what you are about to delete.",
+    "cal_title": "Calibration",
+    "cal_none": "Not calibrated. The detector is using the figure its model was shipped with, 0.90, chosen for portraits facing a camera in good light. At a door that misses most of what walks up to it.",
+    "cal_start": "Calibrate",
+    "cal_again": "Calibrate again",
+    "cal_cost": "It takes about two minutes, wakes the peephole twice, and someone has to stand at the door.",
+    "cal_near_ask": "Stand in front of the peephole and look at the lens. Stay still until this says it is done.",
+    "cal_far_ask": "Now walk to the far end of the corridor and stay there. Do not leave: the measurement needs you visible but too far away for your face to be read.",
+    "cal_go": "I am there",
+    "cal_working": "Watching the door and measuring. Do not move away.",
+    "cal_near_done": "Measured {frames} pictures close up.",
+    "cal_near_blank": "Measured {frames} pictures close up, and found no face in any of them. Going on is unlikely to help: check the corridor light and start again.",
+    "cal_result": "Threshold {threshold}, at {size} px.",
+    "cal_seen": "The face was seen on {seen} of {near} pictures where you stood at the door, and nothing at all was raised on {far} pictures where you stood at the far end.",
+    "cal_refused": "Nothing was measured that could be trusted, so nothing has been changed. {why}",
+    "cal_accept": "Keep this",
+    "cal_retry": "Start again",
+    "cal_measured": "Measured at your door on {at}.",
+    "cal_by_hand": "Set by hand. Nothing was measured for this figure.",
+    "cal_threshold": "Threshold",
+    "cal_size": "Input size",
+    "cal_size_note": "{size} px. The smaller costs a quarter of the larger and hands the recogniser the same face, because the picture it is cut from is the full-size one.",
+    "cal_edit_warn": "Moving this by hand clears the measurement behind it.",
     "faces_models_ready": "The models are installed, so a photograph offered here is measured before it is kept.",
     "faces_models_missing": "The recognition models are not installed on this machine yet, so a photograph cannot be checked — and an unchecked photograph is not kept.",
     "faces_models_unreadable": "The recognition models are installed but cannot be opened, so a photograph cannot be checked — and an unchecked photograph is not kept.",
@@ -755,6 +783,166 @@
     const key = `set_${name}_hint`;
     const text = t(key);
     return text === key ? "" : text;
+  }
+
+  /* -- calibrating the detector at this door --------------------------------
+   *
+   * The threshold the detector should use is a property of the doorway, not
+   * of the model: the figure the model ships with, 0.90, was chosen for
+   * portraits facing a camera, and at one real door it found the face on 19
+   * pictures of 140 where 0.50 found it on 82 with no false alarm at all.
+   * So it is measured where the software is installed.
+   *
+   * Two phases. Close up, where a face is there by construction; then the
+   * far end of the same corridor, the same light and the same furniture,
+   * with only the face out of reach. The second is not an empty corridor on
+   * purpose: a door must not react to somebody passing at a distance, and a
+   * radiator that scores highly is still there during it.
+   */
+  function drawCalibration(panel, box) {
+    const { h, t } = panel;
+    const cal = panel.cal;
+    const settings = panel.settings || {};
+    box.textContent = "";
+
+    const line = (text, className) =>
+      h("div", { className: className || "cal-line", textContent: text });
+    const button = (label, onClick, disabled) => {
+      const node = h("ha-button", { disabled: !!disabled }, label);
+      node.addEventListener("click", onClick);
+      return node;
+    };
+    const actions = (...kids) => h("div", { className: "actions" }, ...kids);
+
+    if (cal.error) {
+      box.append(h("ha-alert", { alertType: "error", textContent: cal.error }));
+    }
+    if (cal.busy) {
+      box.append(line(t("cal_working")));
+      return;
+    }
+
+    if (cal.step === "near" || cal.step === "far") {
+      box.append(
+        line(t(cal.step === "near" ? "cal_near_ask" : "cal_far_ask")),
+        // Said again before the second phase: whoever walked away from the
+        // screen to stand at the door cannot read it from there.
+        cal.step === "far" && cal.near
+          ? line(
+              t(cal.near.anything_seen ? "cal_near_done" : "cal_near_blank", {
+                frames: panel.num(cal.near.frames, 0),
+              }),
+              "cal-note",
+            )
+          : line(t("cal_cost"), "cal-note"),
+        actions(
+          button(t("cal_go"), () => panel.calibrate(cal.step)),
+          button(t("cal_retry"), () => panel.calibrateReset()),
+        ),
+      );
+      return;
+    }
+
+    if (cal.step === "result") {
+      const choice = cal.result || {};
+      if (!choice.measured) {
+        box.append(
+          h("ha-alert", {
+            alertType: "warning",
+            textContent: t("cal_refused", { why: choice.why || "" }),
+          }),
+          actions(button(t("cal_retry"), () => panel.calibrateReset())),
+        );
+        return;
+      }
+      const found = (choice.evidence && choice.evidence.by_size) || {};
+      const seen = (found[choice.size] || {}).seen_at_threshold;
+      box.append(
+        line(
+          t("cal_result", {
+            threshold: panel.num(choice.threshold, 2),
+            size: panel.num(choice.size, 0),
+          }),
+        ),
+        line(
+          t("cal_seen", {
+            seen: panel.num(seen, 0),
+            near: panel.num(cal.near ? cal.near.frames : 0, 0),
+            far: panel.num(cal.far ? cal.far.frames : 0, 0),
+          }),
+          "cal-note",
+        ),
+        actions(
+          button(t("cal_accept"), () => panel.calibrateKeep()),
+          button(t("cal_retry"), () => panel.calibrateReset()),
+        ),
+      );
+      return;
+    }
+
+    // Idle: either nothing has been measured, or something has.
+    const threshold = settings.face_detect_threshold;
+    const evidence = settings.face_detect_calibration;
+    if (threshold == null) {
+      box.append(
+        line(t("cal_none")),
+        line(t("cal_cost"), "cal-note"),
+        actions(button(t("cal_start"), () => panel.calibrateReset("near"))),
+      );
+      return;
+    }
+    box.append(
+      line(
+        t("cal_result", {
+          threshold: panel.num(threshold, 2),
+          size: panel.num(settings.face_detect_size, 0),
+        }),
+      ),
+      // Measured or typed, and never the one wearing the other's clothes.
+      line(
+        evidence && evidence.at
+          ? t("cal_measured", { at: panel.when(evidence.at) })
+          : t("cal_by_hand"),
+        "cal-note",
+      ),
+      slider(panel, threshold),
+      actions(button(t("cal_again"), () => panel.calibrateReset("near"))),
+    );
+  }
+
+  // A plain range input, not an `ha-` element: this card has to work on a
+  // page whose component set the integration does not choose, and a slider
+  // is the one control here simple enough to owe nothing to one.
+  function slider(panel, threshold) {
+    const { h, t } = panel;
+    const readout = h("span", {
+      className: "cal-readout",
+      textContent: panel.num(threshold, 2),
+    });
+    const input = h("input", {
+      type: "range",
+      className: "cal-slider",
+      min: String(FACE_THRESHOLD_FLOOR),
+      max: "0.95",
+      step: "0.01",
+      value: String(threshold),
+    });
+    input.addEventListener("input", () => {
+      readout.textContent = panel.num(Number(input.value), 2);
+    });
+    // On `change`, not `input`: dragging a slider would otherwise write a
+    // setting -- and clear a measurement -- once per pixel crossed.
+    input.addEventListener("change", () => {
+      panel.saveSettings({ face_detect_threshold: Number(input.value) });
+    });
+    return h(
+      "div",
+      { className: "cal-edit" },
+      h("label", { className: "cal-label", textContent: t("cal_threshold") }),
+      input,
+      readout,
+      h("div", { className: "cal-note", textContent: t("cal_edit_warn") }),
+    );
   }
 
   // The form itself, which two tabs now build: the same control per setting
@@ -1294,6 +1482,18 @@
         ),
       );
 
+      // The calibration, above the settings and not among them: it takes
+      // minutes, sends the owner away from the screen twice, and can end
+      // by deciding nothing. None of that fits a row in a form.
+      refs.calibration = h("div", { className: "cal-body" });
+      el.append(
+        h(
+          "ha-card",
+          { header: panel.t("cal_title") },
+          h("div", { className: "card-content" }, refs.calibration),
+        ),
+      );
+
       // The five settings, on the tab they are about rather than in the
       // middle of a list about recording.
       if (panel.missing("ha-form")) {
@@ -1319,6 +1519,7 @@
       const r = el._refs;
       const { t } = panel;
       if (r.settings) updateForm(panel, r.settings);
+      if (r.calibration) drawCalibration(panel, r.calibration);
 
       // Whether the gate can guard at all, said where a photograph is
       // chosen and not only after one has been refused.
@@ -1573,6 +1774,19 @@
     @media (prefers-reduced-motion: reduce) {
       .face-remove { transition: none; }
     }
+    .cal-body { display: grid; gap: 10px; }
+    .cal-line { line-height: 1.5; }
+    .cal-note { color: var(--secondary-text-color); font-size: 0.9em;
+      line-height: 1.45; }
+    .cal-edit { display: grid; grid-template-columns: auto 1fr auto;
+      align-items: center; gap: 10px; padding-top: 4px; }
+    .cal-edit .cal-note { grid-column: 1 / -1; }
+    .cal-label { color: var(--secondary-text-color); }
+    /* The figure beside the slider: tabular, so dragging it does not make
+       the rest of the line jump about as the digits change width. */
+    .cal-readout { font-variant-numeric: tabular-nums; min-inline-size: 3ch;
+      text-align: end; }
+    .cal-slider { inline-size: 100%; accent-color: var(--primary-color); }
     .add-person { display: flex; flex-wrap: wrap; align-items: center;
       gap: 8px; padding-top: 12px; }
     .name { flex: 1 1 12em; }
@@ -1603,6 +1817,12 @@
       this.problem = null;
       this.clips = null;
       this.clipsProblem = null;
+      // A calibration in hand, if one is. `idle` covers both "never
+      // measured" and "measured and done": what the card shows then comes
+      // from the settings, which outlive the page.
+      this.cal = {
+        step: "idle", busy: false, near: null, far: null, result: null, error: null,
+      };
       // The household's enrolled people, whether the models that check a
       // photograph are installed, and the bounds the integration keeps.
       // People belong to the instance and not to a camera, so none of this
@@ -2068,6 +2288,75 @@
 
     noteProblem(err) {
       this.clipsProblem = (err && err.message) || String(err);
+      this._draw();
+    }
+
+    /* -- the calibration, which is a conversation rather than a setting ----
+     *
+     * It lives here rather than in a form because it takes minutes, asks
+     * the person to walk away from the screen twice, and can end by
+     * deciding nothing -- none of which a row in a settings list can say.
+     */
+
+    calibrateReset(step = "idle") {
+      this.cal = { step, busy: false, near: null, far: null, result: null, error: null };
+      this._draw();
+    }
+
+    async calibrate(phase) {
+      const entry = this.entry;
+      if (!entry || this.cal.busy) return;
+      this.cal.busy = true;
+      this.cal.error = null;
+      this._draw();
+      let answer = null;
+      let problem = null;
+      try {
+        answer = await this._hass.callWS({
+          type: `${DOMAIN}/face/calibrate/phase`,
+          entry_id: entry.entry_id,
+          phase,
+        });
+      } catch (err) {
+        problem = (err && err.message) || String(err);
+      }
+      // The page may have been left, or another peephole chosen, during the
+      // minute this took. Writing into it then would move a card nobody is
+      // looking at and lose the one they are.
+      if (entry !== this.entry) return;
+      this.cal.busy = false;
+      if (problem) {
+        this.cal.error = problem;
+      } else if (phase === "near") {
+        this.cal.near = answer;
+        this.cal.step = "far";
+      } else {
+        this.cal.far = answer;
+        this.cal.result = answer.choice;
+        this.cal.step = "result";
+      }
+      this._draw();
+    }
+
+    async calibrateKeep() {
+      const entry = this.entry;
+      if (!entry || this.cal.busy) return;
+      this.cal.busy = true;
+      this._draw();
+      try {
+        const settings = await this._hass.callWS({
+          type: `${DOMAIN}/face/calibrate/accept`,
+          entry_id: entry.entry_id,
+        });
+        if (entry !== this.entry) return;
+        this.setSettings(settings);
+        this.calibrateReset();
+        return;
+      } catch (err) {
+        if (entry !== this.entry) return;
+        this.cal.error = (err && err.message) || String(err);
+      }
+      this.cal.busy = false;
       this._draw();
     }
 
