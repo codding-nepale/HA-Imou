@@ -308,6 +308,8 @@ MUTATIONS += [
 
 WIZARD = "custom_components/imou_vd1_local/face/wizard.py"
 ASKING = "custom_components/imou_vd1_local/face/asking.py"
+DISTANCE = "custom_components/imou_vd1_local/face/distance.py"
+T_DISTANCE = "tests/face/test_distance.py"
 PANEL_PY = "custom_components/imou_vd1_local/panel.py"
 FACE_INIT = "custom_components/imou_vd1_local/face/__init__.py"
 T_WIZARD = "tests/face/test_wizard.py"
@@ -378,6 +380,24 @@ MUTATIONS += [
     ("reach: look sends what the door measured", ASKING,
      "            pictures, times, light, bars, await _measured_at(hass, runtime, entry)",
      "            pictures, times, light, bars", T_FACE, "new"),
+    ("far: two points are needed for a fit", DISTANCE,
+     "    if len(kept) < 2:", "    if False:", T_DISTANCE, "new"),
+    ("far: a spacing too small to divide by", DISTANCE,
+     "        if spacing >= SMALLEST_SPACING and metres > 0.0",
+     "        if True", T_DISTANCE, "new"),
+    ("far: the residual decides whether a fit is used", DISTANCE,
+     "        return self.residual <= WORST_RESIDUAL", "        return True",
+     T_DISTANCE, "new"),
+    ("far: a bad point moves nothing", DISTANCE,
+     "    focal = median(spacing * metres for spacing, metres in kept)",
+     "    focal = sum(spacing * metres for spacing, metres in kept) / len(kept)",
+     T_DISTANCE, "new"),
+    ("far: nothing is said without a fit", DISTANCE,
+     "    if fitted is None or not fitted.good:", "    if False:",
+     T_DISTANCE, "new"),
+    ("far: the edge of the fisheye is refused", DISTANCE,
+     "    if eyes_px < SMALLEST_SPACING or out_of_middle > FURTHEST_OUT:",
+     "    if False:", T_DISTANCE, "new"),
     ("wizard: unloading forgets a half measurement", FACE_INIT,
      "        wizard.forget(hass, entry.entry_id)", "        pass",
      T_WIZARD, "new"),
