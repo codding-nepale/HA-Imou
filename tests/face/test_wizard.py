@@ -364,6 +364,150 @@ async def test_a_peephole_that_leaves_always_on_video_mid_measurement(hass, door
         await wizard.measure(hass, ENTRY, "near")
 
 
+# -- how far away, put to the two stands already taken -----------------------
+
+
+def _standing(eyes_px, score=0.9, face_px=300.0):
+    """Somebody seen, with their eyes this far apart in the source frame."""
+    return lambda size: (score, face_px, eyes_px)
+
+
+async def _stood(hass, door, near_eyes=120.0, far_eyes=24.0):
+    """The two phases of a threshold calibration, with eyes in both.
+
+    The far phase is a person standing at the end of the corridor, so it
+    carries a face as surely as the near one does -- only smaller, and
+    scored low enough that the threshold still separates.
+    """
+    door.rule = _standing(near_eyes)
+    await wizard.measure(hass, ENTRY, "near")
+    door.rule = _standing(far_eyes, score=0.1, face_px=40.0)
+    await wizard.measure(hass, ENTRY, "far")
+
+
+async def test_the_two_stands_already_taken_become_a_focal_length(hass, door):
+    # 120 px at half a metre and 24 px at two and a half: 60 pixel-metres
+    # both ways, so the two points describe one lens exactly.
+    await _stood(hass, door)
+
+    got = await wizard.how_far(hass, ENTRY, 0.5, 2.5)
+
+    assert got["fit"]["focal_px"] == pytest.approx(60.0)
+    assert got["fit"]["residual"] == pytest.approx(0.0, abs=1e-9)
+    assert got["fit"]["good"] is True
+    assert got["near"] == {"metres": 0.5, "eyes_px": 120.0}
+    assert got["far"] == {"metres": 2.5, "eyes_px": 24.0}
+    assert got["why"]
+
+
+async def test_asking_how_far_before_anybody_stood_there_is_refused(hass, door):
+    with pytest.raises(wizard.CalibrationError, match="no stand"):
+        await wizard.how_far(hass, ENTRY, 0.5, 2.5)
+
+
+async def test_asking_how_far_with_only_the_near_stand_taken_is_refused(hass, door):
+    door.rule = _standing(120.0)
+    await wizard.measure(hass, ENTRY, "near")
+
+    with pytest.raises(wizard.CalibrationError, match="no stand"):
+        await wizard.how_far(hass, ENTRY, 0.5, 2.5)
+
+
+async def test_a_far_stand_no_further_away_than_the_near_one_is_refused(hass, door):
+    await _stood(hass, door)
+
+    with pytest.raises(wizard.CalibrationError, match="further away"):
+        await wizard.how_far(hass, ENTRY, 2.5, 2.5)
+
+
+@pytest.mark.parametrize(
+    "near, far",
+    [(0.0, 2.5), (-1.0, 2.5), (0.5, 500.0), (0.001, 2.5), ("far", 2.5)],
+)
+async def test_a_distance_nobody_stood_at_is_refused(hass, door, near, far):
+    await _stood(hass, door)
+
+    with pytest.raises(wizard.CalibrationError, match="stood at"):
+        await wizard.how_far(hass, ENTRY, near, far)
+
+
+async def test_eyes_too_close_together_to_divide_by_are_a_refusal(hass, door):
+    # Four pixels apart at the far end: one pixel of landmark error is a
+    # quarter of the answer, and the answer is shown to a tenth of a metre.
+    await _stood(hass, door, far_eyes=4.0)
+
+    got = await wizard.how_far(hass, ENTRY, 0.5, 2.5)
+
+    assert got["fit"] is None
+    assert got["why"]
+
+
+async def test_two_stands_that_do_not_describe_one_lens_are_refused(hass, door):
+    # 120 px at half a metre and 100 px at two and a half: whoever walked
+    # away hardly got smaller, so one of the four numbers is not what it
+    # says it is, and which one cannot be told from here.
+    await _stood(hass, door, far_eyes=100.0)
+
+    got = await wizard.how_far(hass, ENTRY, 0.5, 2.5)
+
+    assert got["fit"]["good"] is False
+    assert got["fit"]["residual"] > 0.15
+
+
+async def test_the_fit_is_taken_at_the_size_the_threshold_was_measured_at(hass, door):
+    # The eye spacing is in the source frame either way, but the size that
+    # separated is the one whose readings are known to be of the face.
+    await _stood(hass, door)
+
+    got = await wizard.how_far(hass, ENTRY, 0.5, 2.5)
+
+    assert got["size"] == min(FACE_SCORE_SIZES)
+
+
+async def test_accepting_writes_the_fitted_distance_beside_the_threshold(hass, door):
+    await _stood(hass, door)
+    await wizard.how_far(hass, ENTRY, 0.5, 2.5)
+    recorder = SimpleNamespace(store=_Store())
+
+    await wizard.accept(hass, ENTRY, recorder)
+
+    written = recorder.store.written["face_distance_fit"]
+    assert written["focal_px"] == pytest.approx(60.0)
+    assert written["residual"] == pytest.approx(0.0, abs=1e-9)
+    assert written["points"] == 2
+    assert written["near_metres"] == 0.5 and written["far_metres"] == 2.5
+    assert written["near_eyes_px"] == 120.0 and written["far_eyes_px"] == 24.0
+    assert written["at"]
+
+
+async def test_a_distance_that_did_not_fit_is_never_written(hass, door):
+    await _stood(hass, door, far_eyes=100.0)
+    await wizard.how_far(hass, ENTRY, 0.5, 2.5)
+    recorder = SimpleNamespace(store=_Store())
+
+    await wizard.accept(hass, ENTRY, recorder)
+
+    assert "face_distance_fit" not in recorder.store.written
+    assert recorder.store.written["face_detect_threshold"]  # the rest stands
+
+
+async def test_a_calibration_nobody_put_a_distance_to_writes_no_fit(hass, door):
+    await _measured(hass, door)
+    recorder = SimpleNamespace(store=_Store())
+
+    await wizard.accept(hass, ENTRY, recorder)
+
+    assert "face_distance_fit" not in recorder.store.written
+
+
+async def test_the_fitted_distance_can_be_thrown_away(hass, door):
+    recorder = SimpleNamespace(store=_Store())
+
+    await wizard.forget_distance(hass, ENTRY, recorder)
+
+    assert recorder.store.written == {"face_distance_fit": None}
+
+
 async def test_a_threshold_outside_what_may_be_set_is_never_written(hass, door):
     # The calibration is the one writer that does not pass through the
     # page's validation, so it carries the same bound itself.

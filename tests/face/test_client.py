@@ -1366,3 +1366,36 @@ def test_a_clock_that_says_nothing_withholds_the_name():
         module._one_identity(_engine()[0], _stretch(_walking_up(), step=None), _LIVE)
         is None
     )
+
+
+def test_the_run_reports_how_far_apart_the_eyes_were_in_every_frame():
+    """One number a frame, because one frame is not enough to divide by.
+
+    Measured at this door, a distance read off a single frame is out by
+    4.9 % at the median and 72 % at worst; a running median over seven
+    frames brings that to 0.1 % and 20 %. The spacings are free -- the
+    landmarks were computed to find the face -- so the whole run travels
+    and the median is taken where the fit lives.
+    """
+    module = _load_worker()
+    apart = [20.0, 24.0, 30.0]
+    faces = [
+        SimpleNamespace(
+            box=(10, 10, 40, 40),
+            landmarks=[(0.0, 0.0), (one, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)],
+        )
+        for one in apart
+    ]
+    take = SimpleNamespace(
+        settled_part=SimpleNamespace(
+            frames=[np.zeros((60, 60, 3), np.uint8) for _ in apart],
+            faces=faces,
+            times=[0.0, 0.1, 0.2],
+            crowded=0,
+            step=0.1,
+        )
+    )
+
+    seen = module._seen(_engine()[0], (), take, judged=False, liveness=_LIVE)
+
+    assert seen["spacings"] == apart

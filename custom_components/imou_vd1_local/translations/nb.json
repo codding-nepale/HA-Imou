@@ -75,6 +75,9 @@
       },
       "wakes_last_hour": {
         "name": "Oppvåkninger (siste time)"
+      },
+      "face_distance": {
+        "name": "Avstand"
       }
     },
     "binary_sensor": {
@@ -326,6 +329,14 @@
     "face_why_spoof": "Motoren mente dette var et bilde holdt opp foran linsen og ikke noen som sto der. Det lagres aldri som noens ansikt: en lagret forfalskning er en nøkkel laget til den som holdt den opp.",
     "face_why_unbound": "Denne kjøringen landet aldri på ett ansikt — et hull i sporet, eller mer enn én person i bildet — så det er ingenting her som ærlig kan få et navn.",
     "face_why_same_sighting": "Bildet som ble hentet ut av opptaket igjen bærer ikke ansiktet som ble bedømt. Ingenting ble lagret.",
-    "face_check_same_sighting": "Hvor mye det lagrede bildet ligner på ansiktet som ble bedømt"
+    "face_check_same_sighting": "Hvor mye det lagrede bildet ligner på ansiktet som ble bedømt",
+    "cal_how_far_ask": "Når du først er i gang: hvor langt unna var de to stedene? En tommestokk, et antall gulvfliser, gangen målt én gang med målebånd. Ingenting tas opp på nytt — øynene ble målt ved hvert ansikt som ble funnet underveis.",
+    "cal_how_far_near": "Ved døren (m)",
+    "cal_how_far_far": "I enden (m)",
+    "cal_how_far_go": "Beregn avstanden",
+    "cal_how_far_done": "Beregnet ut fra {near} m og {far} m: {focal} px på en meter, med et avvik på {residual}. Avstandssensoren tilbys når denne målingen er lagret.",
+    "cal_how_far_refused": "Det lot seg ikke gjøre å beregne en avstand fra de to stedene: {why}",
+    "cal_how_far_forget": "Glem avstanden",
+    "cal_distance_measured": "Avstand beregnet ved døren din den {at}."
   }
 }

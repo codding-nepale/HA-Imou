@@ -75,6 +75,9 @@
       },
       "wakes_last_hour": {
         "name": "Riattivazioni (ultima ora)"
+      },
+      "face_distance": {
+        "name": "Distanza"
       }
     },
     "binary_sensor": {
@@ -326,6 +329,14 @@
     "face_why_spoof": "Il motore ha giudicato che fosse un'immagine mostrata davanti all'obiettivo e non qualcuno lì presente. Non viene mai conservata come il volto di qualcuno: un falso conservato è una chiave tagliata per chi l'ha sollevato.",
     "face_why_unbound": "Questa sessione non si è mai fissata su un solo volto — un buco nella traccia, o più di una persona inquadrata — quindi qui non c'è nulla a cui dare onestamente un nome.",
     "face_why_same_sighting": "Il fotogramma ripreso dalla registrazione non porta il volto che è stato giudicato. Non è stato conservato nulla.",
-    "face_check_same_sighting": "Quanto il fotogramma conservato somiglia al volto giudicato"
+    "face_check_same_sighting": "Quanto il fotogramma conservato somiglia al volto giudicato",
+    "cal_how_far_ask": "Già che ci siamo: a che distanza erano le due posizioni? Un metro, un conteggio di piastrelle, il corridoio misurato una volta col metro a nastro. Non si riprende nulla: gli occhi sono stati misurati a ogni volto trovato lungo il percorso.",
+    "cal_how_far_near": "Alla porta (m)",
+    "cal_how_far_far": "In fondo (m)",
+    "cal_how_far_go": "Calcola la distanza",
+    "cal_how_far_done": "Calcolata da {near} m e {far} m: {focal} px a un metro, con uno scarto di {residual}. Il sensore di distanza sarà offerto una volta conservata questa misura.",
+    "cal_how_far_refused": "Non è stato possibile calcolare una distanza da quelle due posizioni: {why}",
+    "cal_how_far_forget": "Dimentica la distanza",
+    "cal_distance_measured": "Distanza calcolata alla tua porta il {at}."
   }
 }

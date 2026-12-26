@@ -36,8 +36,9 @@ measured.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import isfinite
 from statistics import median
-from typing import Sequence
+from typing import Any, Sequence
 
 #: The smallest eye spacing, in pixels of the source frame, worth dividing
 #: by. Below it one pixel of landmark error moves the answer by more than a
@@ -130,6 +131,43 @@ def metres(
     if eyes_px < SMALLEST_SPACING or out_of_middle > FURTHEST_OUT:
         return None
     return fitted.focal_px / eyes_px
+
+
+def off_centre(box: Any, width: float, height: float) -> float:
+    """Where a face stood in the picture, as a share of the half-diagonal.
+
+    ``box`` is ``(x, y, width, height)`` as the detector returned it, in the
+    pixels of the frame. 0 is the middle of the picture and 1 its corner,
+    which is what ``metres`` wants for ``out_of_middle``.
+
+    **An unusable box reads 1, not 0.** Reading it as "in the middle" would
+    let exactly the runs nothing is known about through the one gate that
+    keeps the fisheye's worst corner from being quoted to a tenth of a
+    metre -- a figure derived from a shape nobody checked is worse than
+    none.
+    """
+    try:
+        x, y, across, down = (float(one) for one in box)
+        half_x, half_y = float(width) / 2.0, float(height) / 2.0
+    except (TypeError, ValueError):
+        return 1.0
+    # Both sides, not merely the diagonal they make: a frame no pixels wide
+    # still has a half-diagonal if it is tall, and a face would be placed
+    # across a picture that does not exist.
+    if half_x <= 0.0 or half_y <= 0.0:
+        return 1.0
+    corner = (half_x**2 + half_y**2) ** 0.5
+    out = (
+        (x + across / 2.0 - half_x) ** 2 + (y + down / 2.0 - half_y) ** 2
+    ) ** 0.5
+    share = out / corner
+    # NaN in, 1 out. `min(nan, 1.0)` is NaN, and every comparison against
+    # NaN is false -- so a box carrying one would have sailed through the
+    # one gate that keeps the fisheye's worst corner from being quoted to
+    # a tenth of a metre, which is the opposite of what is written above.
+    if not isfinite(share):
+        return 1.0
+    return min(share, 1.0)
 
 
 def steady(

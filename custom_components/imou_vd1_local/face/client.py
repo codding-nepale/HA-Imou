@@ -103,6 +103,10 @@ class Sighting:
     vector: tuple[float, ...] | None = None
     #: When, on the run's own clock, the described frame was taken.
     at: float | None = None
+    #: How far apart the eyes were, frame by frame, in the pixels of the
+    #: frame. One a kept frame: a distance off a single one wobbles by
+    #: 72 % at worst, and a running median over seven by 20 %.
+    spacings: tuple[float, ...] = ()
 
 
 class ScoringFailed(Exception):
@@ -381,6 +385,7 @@ class Worker:
                     ),
                     vector=None if seen["vector"] is None else tuple(seen["vector"]),
                     at=seen["at"],
+                    spacings=tuple(seen["spacings"]),
                 )
         except BaseException:
             await self._stop()

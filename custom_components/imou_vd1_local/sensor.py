@@ -1,9 +1,11 @@
 """Sensors: everything the official device model exposes (battery, status,
-storage…), kept live, plus a local diagnostic (wake-ups per hour)."""
+storage…), kept live, plus two local diagnostics -- wake-ups per hour, and
+how far away whoever the recogniser looked at was standing."""
 
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -11,14 +13,22 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import PERCENTAGE, EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfLength
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import VD1Runtime
-from .const import DOMAIN, NAMED_CAPABILITIES
+from .const import (
+    CONF_FACE_DISTANCE_FIT,
+    DOMAIN,
+    FACE_EVENT,
+    FACE_FURTHEST_STAND,
+    NAMED_CAPABILITIES,
+)
 from .coordinator import STATE, VD1Coordinator
 from .entity import VD1Entity
+from .recorder import async_recorder_for
+from .store import VD1Store
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -34,8 +44,16 @@ async def async_setup_entry(
     runtime: VD1Runtime = hass.data[DOMAIN][entry.entry_id]
     coordinator = runtime.coordinator
     device = coordinator.data
+    recorder = await async_recorder_for(hass, runtime, entry.entry_id)
 
-    entities: list[SensorEntity] = [VD1WakeSensor(coordinator)]
+    entities: list[SensorEntity] = [
+        VD1WakeSensor(coordinator),
+        # Always made, never always available: whether this door has ever
+        # been measured for distance can change while Home Assistant runs,
+        # and an entity that appears and disappears with a setting is one
+        # whose history is full of holes.
+        VD1DistanceSensor(coordinator, recorder.store, entry.entry_id),
+    ]
     if device is not None:
         for key in sorted(device.sensors):
             # Skip sensors the device does not actually report (no value).
@@ -72,6 +90,99 @@ class VD1Sensor(VD1Entity, SensorEntity):
             return None
         entry = device.sensors.get(self._key) or {}
         return entry.get(STATE)
+
+
+class VD1DistanceSensor(VD1Entity, SensorEntity):
+    """How far away the person the recogniser last looked at was standing.
+
+    **It is free.** The detector returns five landmarks with every face it
+    finds, so the gap between the two eyes is already computed by the time
+    anything else looks at the frame; this divides a fitted number by it.
+    No second model runs, and no frame is read twice.
+
+    **It is unavailable until somebody has measured this door**, because
+    there is nothing honest to divide by until then. A peephole is a
+    fisheye -- a VD1 sees about 160 degrees -- so no pinhole focal length
+    is right, and nobody's eyes are the average either: adults run roughly
+    55 to 72 mm apart, which is 13 % before the lens is considered. The
+    wizard folds the two into one number measured at the door, and that
+    number is a property of this installation rather than of optics.
+
+    **One decimal, and nothing at all rather than a guess.** A figure to
+    the centimetre out of a fisheye and an assumed skull is a figure nobody
+    measured. Where the fit does not reach -- nobody there, too few frames
+    with a face, a face out at the edge where the lens bends worst -- the
+    answer is unknown, and never the last one that was true.
+
+    **The unit is Home Assistant's business.** It is told metres and the
+    device class, and it shows feet to an instance set to US customary; the
+    owner can override the unit on this one entity from its settings
+    dialog. A unit toggle here would be a second, worse copy of that.
+    """
+
+    _attr_translation_key = "face_distance"
+    _attr_device_class = SensorDeviceClass.DISTANCE
+    _attr_native_unit_of_measurement = UnitOfLength.METERS
+    _attr_suggested_display_precision = 1
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(
+        self, coordinator: VD1Coordinator, store: VD1Store, entry_id: str
+    ) -> None:
+        super().__init__(coordinator)
+        self._store = store
+        self._entry_id = entry_id
+        self._metres: float | None = None
+        self._attr_unique_id = f"{coordinator.device_id}_face_distance"
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        # The run's own conditions, off the bus the recogniser already
+        # publishes to. Reading the run rather than measuring again is what
+        # keeps this entity from ever disagreeing with the verdict beside it.
+        self.async_on_remove(
+            self.hass.bus.async_listen(FACE_EVENT, self._face_said)
+        )
+
+    @property
+    def available(self) -> bool:
+        return super().available and self._fit() is not None
+
+    @property
+    def native_value(self) -> float | None:
+        return self._metres
+
+    def _fit(self) -> Any:
+        """What this door was measured at, or ``None`` if it never was."""
+        return self._store.settings(self._entry_id).get(CONF_FACE_DISTANCE_FIT)
+
+    @callback
+    def _face_said(self, event: Event) -> None:
+        if event.data.get("entry_id") != self._entry_id:
+            return
+        self._metres = _metres_of((event.data.get("conditions") or {}).get("metres"))
+        self.async_write_ha_state()
+
+
+def _metres_of(said: Any) -> float | None:
+    """One reading off the bus, rounded, or ``None`` if it is not one.
+
+    Rounded **here** and not only in the rendering: a state of 2.3456 is an
+    assertion to the centimetre, made to every template and every graph
+    that reads it, by a fisheye and an assumed skull that cannot support it.
+
+    Bounded, because the bus is a public place: anything at all may be
+    fired on it, and a sensor that would rather say nothing than guess is
+    not the place to start believing whatever arrives.
+    """
+    # The exact type, not ``isinstance``: ``True`` is an ``int`` to
+    # ``isinstance`` and would come out as a metre.
+    if type(said) not in (int, float):
+        return None
+    said = float(said)
+    if not 0.0 < said <= FACE_FURTHEST_STAND:
+        return None
+    return round(said, 1)
 
 
 class VD1WakeSensor(VD1Entity, SensorEntity):

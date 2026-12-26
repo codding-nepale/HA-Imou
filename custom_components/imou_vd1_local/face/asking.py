@@ -26,6 +26,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from ..const import (
+    CONF_FACE_DISTANCE_FIT,
     DOMAIN,
     FACE_BARS_FILE,
     FACE_DATA,
@@ -266,6 +267,7 @@ async def _name_and_show(
     # automation acts on to whoever is holding the picture, and the
     # liveness layer would have done its work for nothing.
     sure = outcome == naming.KNOWN_LIVE
+    metres = await _distance(hass, runtime, entry, sighting, pictures)
     verdict = dataclasses.replace(
         verdict,
         conditions={
@@ -282,6 +284,14 @@ async def _name_and_show(
             "maybe_person": None if sure or named is None else named.person_id,
             "certain": sure,
             "resembles": round(float(best), 4),
+            # How far away they stood, in metres. **Absent rather than
+            # null** where there is nothing to say -- a door nobody
+            # measured for distance, a run too short to take a median
+            # over, a face out at the edge of the fisheye -- which is most
+            # doors and most runs. It rides on the conditions because that
+            # is what already reaches the bus: a sensor reading the run's
+            # own words cannot drift from the run it describes.
+            **({} if metres is None else {"metres": metres}),
         },
     )
     try:
@@ -424,6 +434,84 @@ def _np():
     import numpy as np
 
     return np
+
+
+def _fitted(settings: dict) -> Any | None:
+    """This door's distance fit, as ``distance.Fit``, or ``None``.
+
+    Settings are a file on disk and a file is not a promise. Read loosely,
+    a focal length of ``"sixty"`` or of nought reaches a division; refused
+    here, it reaches nothing, and the sensor stays unavailable rather than
+    quoting a corridor nobody measured.
+    """
+    from . import distance
+
+    held = settings.get(CONF_FACE_DISTANCE_FIT)
+    if not isinstance(held, dict):
+        return None
+    try:
+        focal = float(held["focal_px"])
+        residual = float(held.get("residual", 0.0))
+        points = int(held.get("points", 0))
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not focal > 0.0:
+        return None
+    return distance.Fit(focal_px=focal, residual=residual, points=points)
+
+
+def _how_far(sighting: Any, fitted: Any, width: int, height: int) -> float | None:
+    """How far away whoever was judged stood, in metres, or ``None``.
+
+    **Over the run's frames, never over one of them.** Measured on a real
+    arrival, the distance read off a single frame moves 4.9 % between
+    neighbouring frames and as much as 72 %, which at two metres is a metre
+    and a half of nonsense on a figure shown to a tenth; a running median
+    over seven brings that to 0.1 %. So this wants the eye spacing of every
+    frame the run kept, and a run that carried none says nothing.
+
+    ``None`` is the answer far more often than a number: no fit at this
+    door, too few frames with a face in them, or a face out at the edge
+    where the fisheye bends worst.
+    """
+    from . import distance
+
+    # No guard on ``fitted`` here. ``steady`` refuses a fit that is missing
+    # or that missed, and a second gate for one decision is how the two end
+    # up disagreeing -- there is exactly one place that decides whether a
+    # fit may be divided by, and it is the module that fitted it.
+    spacings = tuple(getattr(sighting, "spacings", None) or ())
+    boxes = tuple(getattr(sighting, "boxes", None) or ())
+    return distance.steady(
+        spacings,
+        fitted,
+        distance.off_centre(boxes[0] if boxes else None, width, height),
+    )
+
+
+async def _distance(
+    hass: HomeAssistant,
+    runtime: Any,
+    entry: ConfigEntry,
+    sighting: Any,
+    pictures: Any,
+) -> float | None:
+    """How far away, when this door has been measured for it.
+
+    A failure to read the settings is not a reason to refuse a visitor, any
+    more than it is for the detector's own bars: the run stands, and this
+    one field of it is simply not there.
+    """
+    try:
+        from ..recorder import async_recorder_for
+
+        recorder = await async_recorder_for(hass, runtime, entry.entry_id)
+        settings = recorder.store.settings(entry.entry_id)
+        height, width = pictures[-1].shape[:2]
+    except Exception:  # noqa: BLE001
+        _LOGGER.debug("VD1: no distance could be read", exc_info=True)
+        return None
+    return _how_far(sighting, _fitted(settings), int(width), int(height))
 
 
 async def _measured_at(

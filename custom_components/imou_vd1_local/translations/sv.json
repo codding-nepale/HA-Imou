@@ -75,6 +75,9 @@
       },
       "wakes_last_hour": {
         "name": "Väckningar (senaste timmen)"
+      },
+      "face_distance": {
+        "name": "Avstånd"
       }
     },
     "binary_sensor": {
@@ -326,6 +329,14 @@
     "face_why_spoof": "Motorn bedömde att detta var en bild som hölls upp framför objektivet och inte någon som stod där. Den sparas aldrig som någons ansikte: en sparad förfalskning är en nyckel gjord åt den som höll upp den.",
     "face_why_unbound": "Den här körningen stannade aldrig vid ett enda ansikte — ett hål i spåret, eller mer än en person i bild — så det finns inget här som ärligt kan få ett namn.",
     "face_why_same_sighting": "Bildrutan som hämtades ur inspelningen igen bär inte ansiktet som bedömdes. Inget sparades.",
-    "face_check_same_sighting": "Hur mycket den sparade bildrutan liknar det bedömda ansiktet"
+    "face_check_same_sighting": "Hur mycket den sparade bildrutan liknar det bedömda ansiktet",
+    "cal_how_far_ask": "När du ändå är i gång: hur långt bort var de två platserna? En tumstock, ett antal golvplattor, korridoren mätt en gång med måttband. Inget spelas in på nytt — ögonen mättes vid varje ansikte som hittades på vägen.",
+    "cal_how_far_near": "Vid dörren (m)",
+    "cal_how_far_far": "I änden (m)",
+    "cal_how_far_go": "Beräkna avståndet",
+    "cal_how_far_done": "Beräknat utifrån {near} m och {far} m: {focal} px på en meter, med en avvikelse på {residual}. Avståndssensorn erbjuds när denna mätning har sparats.",
+    "cal_how_far_refused": "Det gick inte att beräkna något avstånd från de två platserna: {why}",
+    "cal_how_far_forget": "Glöm avståndet",
+    "cal_distance_measured": "Avstånd beräknat vid din dörr den {at}."
   }
 }

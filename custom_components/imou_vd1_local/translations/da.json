@@ -75,6 +75,9 @@
       },
       "wakes_last_hour": {
         "name": "Opvågninger (seneste time)"
+      },
+      "face_distance": {
+        "name": "Afstand"
       }
     },
     "binary_sensor": {
@@ -326,6 +329,14 @@
     "face_why_spoof": "Motoren vurderede, at dette var et billede holdt op foran linsen og ikke nogen, der stod der. Det gemmes aldrig som nogens ansigt: en gemt forfalskning er en nøgle skåret til den, der holdt den op.",
     "face_why_unbound": "Denne kørsel faldt aldrig til ro om ét ansigt — et hul i sporet eller mere end én person i billedet — så der er intet her, der ærligt kan få et navn.",
     "face_why_same_sighting": "Billedet, der blev hentet ud af optagelsen igen, bærer ikke det ansigt, der blev bedømt. Intet blev gemt.",
-    "face_check_same_sighting": "Hvor meget det gemte billede ligner det bedømte ansigt"
+    "face_check_same_sighting": "Hvor meget det gemte billede ligner det bedømte ansigt",
+    "cal_how_far_ask": "Når du nu er i gang: hvor langt væk var de to steder? En tommestok, et antal gulvfliser, gangen målt én gang med målebånd. Intet optages igen — øjnene blev målt ved hvert ansigt, der blev fundet undervejs.",
+    "cal_how_far_near": "Ved døren (m)",
+    "cal_how_far_far": "For enden (m)",
+    "cal_how_far_go": "Beregn afstanden",
+    "cal_how_far_done": "Beregnet ud fra {near} m og {far} m: {focal} px på en meter, med en afvigelse på {residual}. Afstandssensoren tilbydes, når denne måling er gemt.",
+    "cal_how_far_refused": "Der kunne ikke beregnes en afstand ud fra de to steder: {why}",
+    "cal_how_far_forget": "Glem afstanden",
+    "cal_distance_measured": "Afstand beregnet ved din dør den {at}."
   }
 }

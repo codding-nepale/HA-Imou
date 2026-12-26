@@ -75,6 +75,9 @@
       },
       "wakes_last_hour": {
         "name": "Aufwachvorgänge (letzte Stunde)"
+      },
+      "face_distance": {
+        "name": "Entfernung"
       }
     },
     "binary_sensor": {
@@ -326,6 +329,14 @@
     "face_why_spoof": "Die Erkennung hielt dies für ein vor das Objektiv gehaltenes Bild und nicht für jemanden, der dort steht. Es wird nie als Gesicht einer Person gespeichert: eine gespeicherte Fälschung ist ein Schlüssel für den, der sie hochgehalten hat.",
     "face_why_unbound": "Dieser Durchlauf hat sich nie auf ein einzelnes Gesicht festgelegt — eine Lücke in der Spur oder mehrere Personen im Bild — daher gibt es hier nichts, dem sich ehrlich ein Name geben ließe.",
     "face_why_same_sighting": "Das erneut aus der Aufnahme geholte Bild zeigt nicht das Gesicht, das beurteilt wurde. Es wurde nichts gespeichert.",
-    "face_check_same_sighting": "Wie sehr das gespeicherte Bild dem beurteilten Gesicht ähnelt"
+    "face_check_same_sighting": "Wie sehr das gespeicherte Bild dem beurteilten Gesicht ähnelt",
+    "cal_how_far_ask": "Wenn Sie schon dabei sind: Wie weit waren die beiden Standorte entfernt? Ein Zollstock, eine Zahl von Bodenfliesen, der Flur einmal mit dem Maßband. Es wird nichts neu aufgenommen — die Augen wurden bei jedem gefundenen Gesicht mitgemessen.",
+    "cal_how_far_near": "An der Tür (m)",
+    "cal_how_far_far": "Am anderen Ende (m)",
+    "cal_how_far_go": "Entfernung anpassen",
+    "cal_how_far_done": "Aus {near} m und {far} m bestimmt: {focal} px auf einen Meter, Abweichung {residual}. Der Entfernungssensor wird angeboten, sobald diese Messung gespeichert ist.",
+    "cal_how_far_refused": "Aus diesen beiden Standorten ließ sich keine Entfernung bestimmen: {why}",
+    "cal_how_far_forget": "Entfernung verwerfen",
+    "cal_distance_measured": "Entfernung an Ihrer Tür bestimmt am {at}."
   }
 }

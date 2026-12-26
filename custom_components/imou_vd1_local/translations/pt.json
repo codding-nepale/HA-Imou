@@ -75,6 +75,9 @@
       },
       "wakes_last_hour": {
         "name": "Ativações (última hora)"
+      },
+      "face_distance": {
+        "name": "Distância"
       }
     },
     "binary_sensor": {
@@ -326,6 +329,14 @@
     "face_why_spoof": "O motor considerou que era uma imagem colocada à frente da objetiva e não alguém ali de pé. Nunca é guardada como o rosto de ninguém: uma falsificação guardada é uma chave feita para quem a levantou.",
     "face_why_unbound": "Esta passagem nunca se fixou num único rosto — uma falha no seguimento, ou mais do que uma pessoa no enquadramento — por isso não há aqui nada a que se possa honestamente dar um nome.",
     "face_why_same_sighting": "A imagem retirada de novo da gravação não traz o rosto que foi avaliado. Nada foi guardado.",
-    "face_check_same_sighting": "Quanto a imagem guardada se parece com o rosto avaliado"
+    "face_check_same_sighting": "Quanto a imagem guardada se parece com o rosto avaliado",
+    "cal_how_far_ask": "Já que está aqui: a que distância estavam as duas posições? Uma fita métrica, uma contagem de ladrilhos, o corredor medido uma vez. Nada é captado de novo — os olhos foram medidos em cada rosto encontrado pelo caminho.",
+    "cal_how_far_near": "À porta (m)",
+    "cal_how_far_far": "Ao fundo (m)",
+    "cal_how_far_go": "Ajustar a distância",
+    "cal_how_far_done": "Ajustada a partir de {near} m e {far} m: {focal} px a um metro, com um desvio de {residual}. O sensor de distância será oferecido assim que esta medição for guardada.",
+    "cal_how_far_refused": "Não foi possível ajustar uma distância a partir dessas duas posições: {why}",
+    "cal_how_far_forget": "Esquecer a distância",
+    "cal_distance_measured": "Distância ajustada à sua porta em {at}."
   }
 }

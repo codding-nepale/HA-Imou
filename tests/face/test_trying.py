@@ -52,6 +52,21 @@ def seen(name: str = "live", at: float | None = 1.75, **conditions) -> Sighting:
     )
 
 
+@pytest.fixture(autouse=True)
+def let_sightings_go(hass):
+    """What unloading the door does, for a test that walked away.
+
+    A held sighting owns a timer that will drop it on time. A test that
+    holds one and ends without taking it would leave that timer running,
+    which is what Home Assistant's own harness complains about -- and
+    what a real unload does something about.
+    """
+    yield
+    from custom_components.imou_vd1_local.face import sightings
+
+    sightings.forget(hass)
+
+
 @pytest.fixture
 def clip(hass, monkeypatch, tmp_path):
     """A door, an engine and a decode, none of them real."""

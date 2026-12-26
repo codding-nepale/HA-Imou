@@ -254,6 +254,14 @@
     "cal_retry": "Start again",
     "cal_measured": "Measured at your door on {at}.",
     "cal_by_hand": "Set by hand. Nothing was measured for this figure.",
+    "cal_how_far_ask": "While you are here: how far away were the two stands? A metre stick, a count of floor tiles, the corridor measured once with a tape. Nothing is taken again — the eyes were measured with every face found on the way.",
+    "cal_how_far_near": "At the door (m)",
+    "cal_how_far_far": "At the far end (m)",
+    "cal_how_far_go": "Fit the distance",
+    "cal_how_far_done": "Fitted from {near} m and {far} m: {focal} px at a metre, missing by {residual}. The distance sensor will be offered once this measurement is kept.",
+    "cal_how_far_refused": "No distance could be fitted from those two stands: {why}",
+    "cal_how_far_forget": "Forget the distance",
+    "cal_distance_measured": "Distance fitted at your door on {at}.",
     "cal_threshold": "Threshold",
     "cal_size": "Input size",
     "cal_size_note": "{size} px. The smaller costs a quarter of the larger and hands the recogniser the same face, because the picture it is cut from is the full-size one.",
@@ -1061,6 +1069,7 @@
           }),
           "cal-note",
         ),
+        howFar(panel, line, button, actions),
         actions(
           button(t("cal_accept"), () => panel.calibrateKeep()),
           button(t("cal_retry"), () => panel.calibrateReset()),
@@ -1097,6 +1106,73 @@
       slider(panel, threshold),
       actions(button(t("cal_again"), () => panel.calibrateReset("near"))),
     );
+    const fit = settings.face_distance_fit;
+    if (fit && fit.at) {
+      box.append(
+        line(t("cal_distance_measured", { at: panel.when(fit.at) }), "cal-note"),
+        actions(
+          button(t("cal_how_far_forget"), () => panel.calibrateForgetDistance()),
+        ),
+      );
+    }
+  }
+
+  // Asking how far the two stands were.
+  //
+  // Offered here and nowhere else because this is where the two stands
+  // still exist: accepting the measurement writes the fit and lets the
+  // walk go. A peephole is a fisheye and nobody's eyes are the average,
+  // so neither number can be shipped in a file -- it is measured at the
+  // door, like the threshold, or it is not offered at all.
+  function howFar(panel, line, button, actions) {
+    const { h, t } = panel;
+    const box = h("div", { className: "cal-howfar" });
+    // A real label around a real input: a placeholder is not a label, and
+    // this is a number somebody is reading off a tape measure.
+    const field = (words) => {
+      const input = h("input", {
+        type: "number",
+        className: "cal-metres",
+        min: "0.1",
+        max: "25",
+        step: "0.1",
+        inputMode: "decimal",
+      });
+      return [h("label", { className: "cal-field" }, words, input), input];
+    };
+    const [nearField, near] = field(t("cal_how_far_near"));
+    const [farField, far] = field(t("cal_how_far_far"));
+    const answer = panel.cal.howFar;
+    box.append(
+      line(t("cal_how_far_ask"), "cal-note"),
+      nearField,
+      farField,
+      actions(
+        button(t("cal_how_far_go"), () =>
+          panel.calibrateHowFar(Number(near.value), Number(far.value)),
+        ),
+      ),
+    );
+    if (answer) {
+      const got = answer.fit;
+      box.append(
+        got && got.good
+          ? line(
+              t("cal_how_far_done", {
+                near: panel.num(answer.near.metres, 1),
+                far: panel.num(answer.far.metres, 1),
+                focal: panel.num(got.focal_px, 0),
+                residual: panel.num(got.residual, 3),
+              }),
+              "cal-note",
+            )
+          : h("ha-alert", {
+              alertType: "warning",
+              textContent: t("cal_how_far_refused", { why: answer.why || "" }),
+            }),
+      );
+    }
+    return box;
   }
 
   // A plain range input, not an `ha-` element: this card has to work on a
@@ -1982,6 +2058,16 @@
     .cal-readout { font-variant-numeric: tabular-nums; min-inline-size: 3ch;
       text-align: end; }
     .cal-slider { inline-size: 100%; accent-color: var(--primary-color); }
+    .cal-howfar { display: flex; flex-wrap: wrap; align-items: end; gap: 8px;
+      padding-top: 12px; }
+    .cal-howfar > .cal-note { flex: 1 1 100%; }
+    .cal-field { display: flex; flex-direction: column; gap: 4px;
+      flex: 1 1 10em; font-size: 0.9em; color: var(--secondary-text-color); }
+    .cal-metres { font: inherit; padding: 8px;
+      color: var(--primary-text-color);
+      background: var(--card-background-color);
+      border: 1px solid var(--divider-color);
+      border-radius: var(--ha-card-border-radius, 12px); }
     .add-person { display: flex; flex-wrap: wrap; align-items: center;
       gap: 8px; padding-top: 12px; }
     .name { flex: 1 1 12em; }
@@ -2494,7 +2580,59 @@
      */
 
     calibrateReset(step = "idle") {
-      this.cal = { step, busy: false, near: null, far: null, result: null, error: null };
+      this.cal = {
+        step, busy: false, near: null, far: null, result: null, error: null,
+        // The distance, fitted from the two stands just walked. It lives
+        // here and not in the settings until the measurement is accepted,
+        // because accepting is what writes both of them.
+        howFar: null,
+      };
+      this._draw();
+    }
+
+    // How far away the two stands were. Nothing is taken and nothing is
+    // woken: the eyes were returned with every face found on the way, so
+    // this is the one number only the person who walked it knows.
+    async calibrateHowFar(near, far) {
+      const entry = this.entry;
+      if (!entry || this.cal.busy) return;
+      this.cal.busy = true;
+      this.cal.error = null;
+      this._draw();
+      try {
+        const answer = await this._hass.callWS({
+          type: `${DOMAIN}/face/calibrate/distance`,
+          entry_id: entry.entry_id,
+          near_metres: near,
+          far_metres: far,
+        });
+        if (entry !== this.entry) return;
+        this.cal.howFar = answer;
+      } catch (err) {
+        if (entry !== this.entry) return;
+        this.cal.error = (err && err.message) || String(err);
+      }
+      this.cal.busy = false;
+      this._draw();
+    }
+
+    async calibrateForgetDistance() {
+      const entry = this.entry;
+      if (!entry || this.cal.busy) return;
+      this.cal.busy = true;
+      this._draw();
+      try {
+        const settings = await this._hass.callWS({
+          type: `${DOMAIN}/face/calibrate/distance/forget`,
+          entry_id: entry.entry_id,
+        });
+        if (entry !== this.entry) return;
+        this.setSettings(settings);
+      } catch (err) {
+        if (entry !== this.entry) return;
+        this.cal.error = (err && err.message) || String(err);
+      }
+      this.cal.busy = false;
       this._draw();
     }
 

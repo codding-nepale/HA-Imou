@@ -75,6 +75,9 @@
       },
       "wakes_last_hour": {
         "name": "Réveils (dernière heure)"
+      },
+      "face_distance": {
+        "name": "Distance"
       }
     },
     "binary_sensor": {
@@ -326,6 +329,14 @@
     "face_why_spoof": "Le moteur a jugé qu'il s'agissait d'une image présentée devant l'objectif et non de quelqu'un debout là. Elle n'est jamais gardée comme le visage de quelqu'un : un faux enregistré, c'est une clé taillée pour celui qui l'a brandi.",
     "face_why_unbound": "Ce passage ne s'est jamais fixé sur un seul visage — un trou dans le suivi, ou plusieurs personnes dans le champ — il n'y a donc rien ici à qui donner un nom honnêtement.",
     "face_why_same_sighting": "L'image reprise dans l'enregistrement ne porte pas le visage qui a été jugé. Rien n'a été gardé.",
-    "face_check_same_sighting": "Ressemblance entre l'image gardée et le visage jugé"
+    "face_check_same_sighting": "Ressemblance entre l'image gardée et le visage jugé",
+    "cal_how_far_ask": "Tant que vous y êtes : à quelle distance étaient les deux positions ? Un mètre, un nombre de carreaux, le couloir mesuré une fois au ruban. Rien n'est repris — les yeux ont été mesurés à chaque visage trouvé en chemin.",
+    "cal_how_far_near": "À la porte (m)",
+    "cal_how_far_far": "Au fond (m)",
+    "cal_how_far_go": "Ajuster la distance",
+    "cal_how_far_done": "Ajusté depuis {near} m et {far} m : {focal} px à un mètre, à {residual} près. Le capteur de distance sera proposé une fois cette mesure gardée.",
+    "cal_how_far_refused": "Aucune distance n'a pu être ajustée depuis ces deux positions : {why}",
+    "cal_how_far_forget": "Oublier la distance",
+    "cal_distance_measured": "Distance ajustée à votre porte le {at}."
   }
 }

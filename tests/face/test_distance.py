@@ -17,6 +17,7 @@ from custom_components.imou_vd1_local.face.distance import (
     Fit,
     fit,
     metres,
+    off_centre,
     steady,
 )
 
@@ -215,3 +216,58 @@ def test_the_owners_own_door_steadies_to_within_a_tenth_of_a_metre():
     # smoothing is taken out.
     assert one_frame > 0.02
     assert smoothed < one_frame / 3
+
+
+# -- where in the picture the face stood --------------------------------------
+
+
+def test_a_face_in_the_middle_of_the_picture_is_not_out_at_its_edge():
+    assert off_centre((310, 230, 20, 20), 640, 480) == pytest.approx(0.0, abs=0.02)
+
+
+def test_a_face_in_the_corner_is_as_far_out_as_a_face_can_be():
+    assert off_centre((0, 0, 20, 20), 640, 480) == pytest.approx(1.0, abs=0.06)
+
+
+def test_a_face_halfway_out_is_read_against_the_half_diagonal():
+    # Dead centre across, at the very top: half the picture's height out of
+    # a half-diagonal of 400 px, which is 240/400.
+    assert off_centre((310, 0, 20, 0), 640, 480) == pytest.approx(0.6, abs=0.001)
+
+
+def test_a_face_the_fisheye_bent_worst_is_refused_a_distance():
+    fitted = fit([at(1.0), at(3.0)])
+    corner = off_centre((0, 0, 20, 20), 640, 480)
+
+    assert corner > FURTHEST_OUT
+    assert steady([FOCAL] * OVER_FRAMES, fitted, corner) is None
+
+
+def test_a_shape_nobody_checked_is_as_far_out_as_a_face_can_be():
+    """A refusal, not a nought.
+
+    Reading an unusable box as "in the middle" would let exactly the runs
+    nothing is known about through the one gate that keeps the fisheye's
+    worst corner from being quoted to a tenth of a metre.
+    """
+    assert off_centre(None, 640, 480) == 1.0
+    assert off_centre((0, 0), 640, 480) == 1.0
+    assert off_centre(("x", 0, 20, 20), 640, 480) == 1.0
+    assert off_centre((10, 10, 20, 20), 0, 480) == 1.0
+
+
+def test_a_box_of_nonsense_is_at_the_edge_and_not_in_the_middle():
+    """The gate's own words, made true.
+
+    NaN compares false against everything, so a share that is NaN would
+    sail through `out_of_middle > FURTHEST_OUT` -- the one gate keeping
+    the fisheye's worst corner from being quoted to a tenth of a metre.
+    """
+    nowhere = float("nan")
+
+    assert off_centre((nowhere, 0.0, 10.0, 10.0), 640.0, 480.0) == 1.0
+    assert metres(
+        50.0,
+        Fit(focal_px=1000.0, residual=0.0, points=2),
+        off_centre((nowhere, 0.0, 10.0, 10.0), 640.0, 480.0),
+    ) is None

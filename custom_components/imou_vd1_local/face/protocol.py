@@ -48,6 +48,12 @@ SCORES = "scores"
 # near the top of a float is infinity.
 MAX_FACE = 1 << 16
 
+# How many eye spacings a reply may carry: one a kept frame. A take is
+# capped at 150 frames on the asking side, and this is comfortably above
+# that and finite -- the point of the ceiling is that the list is read
+# into memory whole before anything looks at it.
+MOST_SPACINGS = 512
+
 _DTYPES = frozenset({"|u1", "<u2", "<f4", "<f8"})
 _ARRAYS = "_arrays"
 _LENGTH = struct.Struct(">I")
@@ -281,11 +287,25 @@ def seen_from_header(data: Any) -> dict:
     # recording, which is the only place the range is known.
     if when is not None and not _number(when):
         raise ProtocolError(f"not a time: {when!r:.80}")
+    # One a kept frame, because a distance read off a single frame wobbles
+    # by 4.9 % at the median and 72 % at worst, and a running median over
+    # seven brings that to 0.1 % and 20 %. The spacing of every frame is
+    # therefore what travels, not the one the name came off.
+    spacings = data.get("spacings") or []
+    if (
+        not isinstance(spacings, list)
+        or len(spacings) > MOST_SPACINGS
+        or not all(
+            _number(one) and 0.0 <= one <= MAX_FACE for one in spacings
+        )
+    ):
+        raise ProtocolError(f"not eye spacings: {spacings!r:.80}")
     return {
         "boxes": boxes,
         "landmarks": kept_marks,
         "vector": vector,
         "at": None if when is None else float(when),
+        "spacings": [float(one) for one in spacings],
     }
 
 

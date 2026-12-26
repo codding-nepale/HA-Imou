@@ -614,7 +614,7 @@ def digest(path: Path) -> str:
 
 def run(tests: str) -> tuple[int, str]:
     got = subprocess.run(
-        [PY, "-m", "pytest", tests, "-q", "-x", "--no-header", "-p",
+        [PY, "-m", "pytest", *tests.split(), "-q", "-x", "--no-header", "-p",
          "no:cacheprovider"],
         cwd=BASE, capture_output=True, text=True,
     )
@@ -676,7 +676,36 @@ T_PORTRAIT = "tests/test_portrait.py"
 T_PANEL_PY = "tests/test_panel.py"
 T_REPLAY_PY = "tests/face/test_replay.py"
 
+DISTANCE = "custom_components/imou_vd1_local/face/distance.py"
+SENSOR = "custom_components/imou_vd1_local/sensor.py"
+T_FAR = "tests/face/test_distance.py tests/face/test_how_far.py"
+T_SENSOR = "tests/test_sensor.py"
+
 MUTATIONS += [
+    ("distance: the residual is the gate", DISTANCE,
+     "    if fitted is None or not fitted.good:\n        return None",
+     "    if fitted is None:\n        return None", T_FAR, "new"),
+    ("distance: a face at the fisheye's edge is refused", DISTANCE,
+     "    if eyes_px < SMALLEST_SPACING or out_of_middle > FURTHEST_OUT:",
+     "    if eyes_px < SMALLEST_SPACING:", T_FAR, "new"),
+    ("sensor: nothing is reported with no fit behind it", SENSOR,
+     "        return super().available and self._fit() is not None",
+     "        return super().available", T_SENSOR, "new"),
+    ("page: a household's eyes are not everybody's", PANEL,
+     "    if admin or not isinstance(fit, dict):", "    if True:",
+     T_PANEL_PY, "audit"),
+    ("distance: nonsense is at the edge, not in the middle", DISTANCE,
+     "    if not isfinite(share):\n        return 1.0",
+     "    pass", T_FAR, "audit"),
+    ("page: a stand is a number the schema insists on", PANEL,
+     '        vol.Required("near_metres"): vol.Coerce(float),',
+     '        vol.Required("near_metres"): object,', T_PANEL_PY, "new"),
+    ("page: fitting a distance is admin work", PANEL,
+     "@websocket_api.require_admin\n@websocket_api.websocket_command(\n"
+     '    {\n        vol.Required("type"): f"{DOMAIN}/face/calibrate/distance",',
+     "@websocket_api.websocket_command(\n"
+     '    {\n        vol.Required("type"): f"{DOMAIN}/face/calibrate/distance",',
+     T_PANEL_PY, "new"),
     ("reply: the eyes of every frame, not just the named one", WORKER,
      '        "spacings": [round(_apart(one.landmarks), 1) '
      "for one in stretch.faces],",

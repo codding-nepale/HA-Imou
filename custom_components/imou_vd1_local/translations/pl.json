@@ -75,6 +75,9 @@
       },
       "wakes_last_hour": {
         "name": "Wybudzenia (ostatnia godzina)"
+      },
+      "face_distance": {
+        "name": "Odległość"
       }
     },
     "binary_sensor": {
@@ -326,6 +329,14 @@
     "face_why_spoof": "Silnik uznał to za obraz podstawiony przed obiektyw, a nie kogoś stojącego w drzwiach. Nigdy nie zostaje zachowany jako czyjaś twarz: zapisany fałsz to klucz dorobiony dla tego, kto go podniósł.",
     "face_why_unbound": "To przejście nigdy nie ustaliło jednej twarzy — przerwa w śledzeniu albo więcej niż jedna osoba w kadrze — więc nie ma tu nic, czemu można by uczciwie nadać imię.",
     "face_why_same_sighting": "Klatka pobrana ponownie z nagrania nie zawiera twarzy, która została oceniona. Nic nie zapisano.",
-    "face_check_same_sighting": "Jak bardzo zapisana klatka przypomina ocenioną twarz"
+    "face_check_same_sighting": "Jak bardzo zapisana klatka przypomina ocenioną twarz",
+    "cal_how_far_ask": "Skoro już tu jesteś: jak daleko były te dwa miejsca? Miarka, liczba płytek, korytarz zmierzony raz taśmą. Nic nie jest nagrywane ponownie — oczy mierzono przy każdej znalezionej po drodze twarzy.",
+    "cal_how_far_near": "Przy drzwiach (m)",
+    "cal_how_far_far": "Na końcu (m)",
+    "cal_how_far_go": "Dopasuj odległość",
+    "cal_how_far_done": "Dopasowano z {near} m i {far} m: {focal} px na metr, z błędem {residual}. Czujnik odległości pojawi się po zapisaniu tego pomiaru.",
+    "cal_how_far_refused": "Z tych dwóch miejsc nie dało się dopasować odległości: {why}",
+    "cal_how_far_forget": "Zapomnij odległość",
+    "cal_distance_measured": "Odległość dopasowana przy drzwiach dnia {at}."
   }
 }

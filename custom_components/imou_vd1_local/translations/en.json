@@ -75,6 +75,9 @@
       },
       "wakes_last_hour": {
         "name": "Wake-ups (last hour)"
+      },
+      "face_distance": {
+        "name": "Distance"
       }
     },
     "binary_sensor": {
@@ -326,6 +329,14 @@
     "face_why_spoof": "The engine called this a picture held up to the lens rather than somebody standing there. It is never kept as anybody's face: a fake kept is a key cut for whoever held it up.",
     "face_why_unbound": "This run never settled on one face — a gap in the track, or more than one person in shot — so there is nothing here that can honestly be given a name.",
     "face_why_same_sighting": "The frame fetched back out of the recording does not carry the face that was judged. Nothing was kept.",
-    "face_check_same_sighting": "How much the frame kept resembles the face that was judged"
+    "face_check_same_sighting": "How much the frame kept resembles the face that was judged",
+    "cal_how_far_ask": "While you are here: how far away were the two stands? A metre stick, a count of floor tiles, the corridor measured once with a tape. Nothing is taken again — the eyes were measured with every face found on the way.",
+    "cal_how_far_near": "At the door (m)",
+    "cal_how_far_far": "At the far end (m)",
+    "cal_how_far_go": "Fit the distance",
+    "cal_how_far_done": "Fitted from {near} m and {far} m: {focal} px at a metre, missing by {residual}. The distance sensor will be offered once this measurement is kept.",
+    "cal_how_far_refused": "No distance could be fitted from those two stands: {why}",
+    "cal_how_far_forget": "Forget the distance",
+    "cal_distance_measured": "Distance fitted at your door on {at}."
   }
 }

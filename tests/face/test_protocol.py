@@ -527,3 +527,35 @@ def test_a_time_that_is_not_a_number_is_refused(when):
 
 def test_no_time_at_all_is_not_a_fault():
     assert protocol.seen_from_header(_seen())["at"] is None
+
+
+def test_the_eye_spacings_of_every_frame_come_back_as_numbers():
+    """One number a frame, which is what a running median needs.
+
+    A distance read off a single frame wobbles by 4.9 % at the median and
+    72 % at worst; over seven frames it is 0.1 % and 20 %. So the spacing
+    of every kept frame travels, not just the one the name came off.
+    """
+    got = protocol.seen_from_header(_seen(spacings=[20.0, 21, 19.5]))
+
+    assert got["spacings"] == [20.0, 21.0, 19.5]
+
+
+@pytest.mark.parametrize(
+    "spacings",
+    [
+        "20",
+        [["20"]],
+        [float("nan")],
+        [-1.0],
+        [protocol.MAX_FACE + 1],
+        [1.0] * (protocol.MOST_SPACINGS + 1),
+    ],
+)
+def test_spacings_that_are_not_spacings_are_refused(spacings):
+    with pytest.raises(protocol.ProtocolError, match="not eye spacings"):
+        protocol.seen_from_header(_seen(spacings=spacings))
+
+
+def test_no_spacings_at_all_is_not_a_fault():
+    assert protocol.seen_from_header(_seen())["spacings"] == []

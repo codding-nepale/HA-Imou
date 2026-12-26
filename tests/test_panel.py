@@ -930,6 +930,13 @@ async def test_every_face_command_is_an_administrators(
         ("people/remove", {"person_id": person["id"]}),
         ("people/photo/add", {"person_id": person["id"], "image": _photo()}),
         ("people/photo/remove", {"person_id": person["id"], "photo_id": photo["id"]}),
+        # Measuring the door, and fitting a distance to it, are the same
+        # kind of work as setting the threshold by hand.
+        (
+            "face/calibrate/distance",
+            {"entry_id": "any", "near_metres": 0.4, "far_metres": 6.0},
+        ),
+        ("face/calibrate/distance/forget", {"entry_id": "any"}),
         # A face off the peephole is a photograph like any other, and is
         # kept behind the same door.
         (
@@ -1355,8 +1362,8 @@ def test_the_page_and_the_version_the_browser_caches_it_by_move_together():
     """
     digest = hashlib.sha256(PAGE.read_bytes()).hexdigest()
     assert (panel_module.PANEL_VERSION, digest) == (
-        "12",
-        "fcaf1cf519e8be33d9787aad1a9a758c151dcf75c0b59caa47986e43372f3ef1",
+        "13",
+        "f87260f18b03625998e83ba5bed0efcb0f5d34f9651c49b8e4a5612d597e5953",
     ), "panel.js changed: bump PANEL_VERSION and pin the new digest here"
 
 
@@ -1998,6 +2005,128 @@ async def test_accepting_with_nothing_measured_says_so(
     assert not reply["success"]
     assert reply["error"]["code"] == "not_allowed"
     assert "no measurement" in reply["error"]["message"]
+
+
+async def test_the_measurement_of_a_households_eyes_is_not_everybodys(
+    hass, hass_ws_client, hass_read_only_access_token, entry, media
+):
+    """Everyone of the house may read this page. Not everything on it.
+
+    Whoever lives here is entitled to see who is at the door, so the
+    panel is registered with no admin requirement and the settings reach
+    every account on this instance -- a child's, a guest's, a scoped
+    token's. The distance fit is the one thing in them that measures a
+    *person* rather than a door: two eye spacings at two distances, and
+    the lens constant to divide them by sitting in the same record.
+    """
+    from custom_components.imou_vd1_local.recorder import async_recorder_for
+
+    admin = await hass_ws_client(hass)
+    # Written where the wizard writes it. The page cannot set this key at
+    # all -- there is one writer, and it is the measurement.
+    recorder = await async_recorder_for(
+        hass, hass.data[DOMAIN][entry.entry_id], entry.entry_id
+    )
+    fit = {
+        "at": "2026-12-26T19:00:00+01:00",
+        "focal_px": 1100.0,
+        "residual": 0.01,
+        "points": 2,
+        "size": 640,
+        "near_metres": 0.4,
+        "near_eyes_px": 160.0,
+        "far_metres": 6.0,
+        "far_eyes_px": 10.7,
+    }
+    await recorder.store.async_set(entry.entry_id, {"face_distance_fit": fit})
+
+    theirs = await call(admin, "settings/get", entry_id=entry.entry_id)
+    assert theirs["result"]["face_distance_fit"] == fit
+
+    client = await hass_ws_client(hass, hass_read_only_access_token)
+    anybody = await call(client, "settings/get", entry_id=entry.entry_id)
+
+    # When it was measured, and nothing else: that is all the page shows.
+    assert anybody["result"]["face_distance_fit"] == {"at": fit["at"]}
+    # And the rest of the settings still come through, or the page breaks
+    # for everybody but the owner.
+    assert anybody["result"]["face_detect_threshold"] == (
+        theirs["result"]["face_detect_threshold"]
+    )
+
+
+async def test_putting_a_distance_to_stands_nobody_walked_says_so(
+    hass, hass_ws_client, entry, media
+):
+    """The two stands come from the threshold measurement, not from here.
+
+    Nothing is woken and nothing is taken: the detector returned the two
+    eyes with every face it found on the way, so both points of the fit
+    were in hand before anybody typed a number. Without that walk there
+    is nothing to put a distance to, and saying so is better than
+    fitting a lens to one point.
+    """
+    client = await hass_ws_client(hass)
+
+    reply = await call(
+        client,
+        "face/calibrate/distance",
+        entry_id=entry.entry_id,
+        near_metres=0.4,
+        far_metres=6.0,
+    )
+
+    assert not reply["success"]
+    assert reply["error"]["code"] == "not_allowed"
+    assert "no stand was measured" in reply["error"]["message"]
+
+
+async def test_a_distance_for_an_entry_that_is_not_there_says_so(
+    hass, hass_ws_client, entry, media
+):
+    client = await hass_ws_client(hass)
+
+    reply = await call(
+        client,
+        "face/calibrate/distance",
+        entry_id="nobody",
+        near_metres=0.4,
+        far_metres=6.0,
+    )
+
+    assert reply["error"]["code"] == "not_found"
+
+
+async def test_a_stand_that_is_not_a_number_never_reaches_the_arithmetic(
+    hass, hass_ws_client, entry, media
+):
+    client = await hass_ws_client(hass)
+
+    reply = await call(
+        client,
+        "face/calibrate/distance",
+        entry_id=entry.entry_id,
+        near_metres="an arm's length",
+        far_metres=6.0,
+    )
+
+    # Refused by the command's own schema, before anything is imported.
+    assert reply["error"]["code"] == "invalid_format"
+
+
+async def test_the_fitted_distance_can_be_thrown_away(
+    hass, hass_ws_client, entry, media
+):
+    """An owner who moves house is better served by an entity gone
+    unavailable than by one still quoting their old corridor."""
+    client = await hass_ws_client(hass)
+
+    reply = await call(
+        client, "face/calibrate/distance/forget", entry_id=entry.entry_id
+    )
+
+    assert reply["success"], reply
+    assert reply["result"]["face_distance_fit"] is None
 
 
 # -- trying the recogniser on a clip ------------------------------------------

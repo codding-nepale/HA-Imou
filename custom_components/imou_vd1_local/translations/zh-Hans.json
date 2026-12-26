@@ -75,6 +75,9 @@
       },
       "wakes_last_hour": {
         "name": "唤醒次数（最近一小时）"
+      },
+      "face_distance": {
+        "name": "距离"
       }
     },
     "binary_sensor": {
@@ -326,6 +329,14 @@
     "face_why_spoof": "引擎判定这是举到镜头前的影像，而不是真的站在那里的人。它绝不会被保存为任何人的脸：保存一个假脸，等于给举着它的人配了一把钥匙。",
     "face_why_unbound": "这一次判定始终没有锁定到唯一一张脸——轨迹中有断口，或画面中不止一个人——因此这里没有可以诚实命名的对象。",
     "face_why_same_sighting": "从录像中重新取回的那一帧，并不是被判定的那张脸。什么都没有保存。",
-    "face_check_same_sighting": "保存的画面与被判定的脸有多相似"
+    "face_check_same_sighting": "保存的画面与被判定的脸有多相似",
+    "cal_how_far_ask": "既然您在这里：那两个站位各有多远？一把卷尺、数一数地砖、把走廊量一次就够了。不会重新录制——沿途找到的每张脸都已顺带量过双眼。",
+    "cal_how_far_near": "门口（米）",
+    "cal_how_far_far": "走廊尽头（米）",
+    "cal_how_far_go": "拟合距离",
+    "cal_how_far_done": "由 {near} 米与 {far} 米拟合：一米处 {focal} 像素，残差 {residual}。保存这次测量后即可使用距离传感器。",
+    "cal_how_far_refused": "无法从这两个站位拟合出距离：{why}",
+    "cal_how_far_forget": "忘记距离",
+    "cal_distance_measured": "已于 {at} 在您门前拟合距离。"
   }
 }

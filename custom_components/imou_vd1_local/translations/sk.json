@@ -75,6 +75,9 @@
       },
       "wakes_last_hour": {
         "name": "Prebudenia (posledná hodina)"
+      },
+      "face_distance": {
+        "name": "Vzdialenosť"
       }
     },
     "binary_sensor": {
@@ -326,6 +329,14 @@
     "face_why_spoof": "Engine to vyhodnotil ako obrázok nastavený pred objektív, nie ako niekoho, kto tam stál. Nikdy sa neuloží ako niečia tvár: uložený podvrh je kľúč ušitý tomu, kto ho nastavil.",
     "face_why_unbound": "Tento priechod sa nikdy neustálil na jedinej tvári — diera v stope alebo viac ľudí v zábere — takže tu nie je nič, čomu by sa dalo poctivo dať meno.",
     "face_why_same_sighting": "Snímka znovu vytiahnutá zo záznamu nenesie tvár, ktorá bola posúdená. Nič sa neuložilo.",
-    "face_check_same_sighting": "Nakoľko sa uložená snímka podobá posudzovanej tvári"
+    "face_check_same_sighting": "Nakoľko sa uložená snímka podobá posudzovanej tvári",
+    "cal_how_far_ask": "Keď už tu ste: ako ďaleko boli obe miesta? Meter, počet dlaždíc, chodba raz premeraná pásmom. Nič sa nesníma znova — oči sa merali pri každej tvári nájdenej cestou.",
+    "cal_how_far_near": "Pri dverách (m)",
+    "cal_how_far_far": "Na konci (m)",
+    "cal_how_far_go": "Dopočítať vzdialenosť",
+    "cal_how_far_done": "Dopočítané z {near} m a {far} m: {focal} px na meter, s odchýlkou {residual}. Senzor vzdialenosti sa ponúkne, hneď ako toto meranie uložíte.",
+    "cal_how_far_refused": "Z týchto dvoch miest sa vzdialenosť dopočítať nedala: {why}",
+    "cal_how_far_forget": "Zabudnúť vzdialenosť",
+    "cal_distance_measured": "Vzdialenosť dopočítaná pri vašich dverách {at}."
   }
 }

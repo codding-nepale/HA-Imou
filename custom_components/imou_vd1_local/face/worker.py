@@ -418,7 +418,10 @@ def _seen(engine, models, take, judged, liveness) -> dict:
     """
     stretch = take.settled_part
     if not stretch.frames:
-        return {"boxes": [], "landmarks": [], "vector": None, "at": None}
+        return {
+            "boxes": [], "landmarks": [], "vector": None,
+            "at": None, "spacings": [],
+        }
     # The frame showing the face largest, and **the same one** the vector
     # is taken from: a box drawn over one frame while the name came off
     # another is two answers about two pictures, and whoever looks at it
@@ -446,6 +449,11 @@ def _seen(engine, models, take, judged, liveness) -> dict:
         # again at its full size for the one frame that matters, instead
         # of enrolling somebody from the narrow copy the engine saw.
         "at": float(stretch.times[at]),
+        # How far apart the eyes were in every kept frame. Free -- the
+        # landmarks are already computed -- and the whole run is sent
+        # because the one number a distance is worth reading from is a
+        # median over several.
+        "spacings": [round(_apart(one.landmarks), 1) for one in stretch.faces],
     }
 
 

@@ -30,22 +30,27 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from statistics import median
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 from ..const import (
+    CONF_FACE_DISTANCE_FIT,
     DOMAIN,
     FACE_CALIBRATION_DATA,
     FACE_CALIBRATION_SECONDS,
     FACE_DATA,
+    FACE_FURTHEST_STAND,
     FACE_MODELS,
+    FACE_NEAREST_STAND,
     FACE_SCORE_BATCH,
     FACE_SCORE_SIZES,
     FACE_THRESHOLD_FLOOR,
     POWER_MODE_AOV,
 )
+from . import distance
 from .asking import _Faces, _import, _mode
 
 _LOGGER = logging.getLogger(__name__)
@@ -53,6 +58,9 @@ _LOGGER = logging.getLogger(__name__)
 NEAR = "near"
 FAR = "far"
 PHASES = (NEAR, FAR)
+#: The third step, which is not a phase: it takes no frames and wakes
+#: nothing. Both stands have already been walked by the time it is asked.
+HOW_FAR = "distance"
 
 #: The bundle whose own threshold is the ceiling, and whose input size the
 #: measurement may change.
@@ -69,9 +77,15 @@ class _Calibration:
     answer somebody accepts or throws away."""
 
     near: dict[int, list] = field(default_factory=dict)
+    far: dict[int, list] = field(default_factory=dict)
     near_frames: int = 0
     far_frames: int = 0
     choice: Any = None
+    #: What the same two stands came to once a tape measure was put to
+    #: them, or ``None`` while nobody has. Kept beside the choice because
+    #: it is the same two stands: see ``how_far``.
+    fit: Any = None
+    fit_from: dict[str, Any] = field(default_factory=dict)
 
 
 def _held(hass: HomeAssistant) -> dict[str, _Calibration]:
@@ -177,6 +191,11 @@ async def _measure(
         }
 
     state.far_frames = len(pictures)
+    # Kept, and not only weighed. The far phase is a person standing at the
+    # end of the corridor, so its readings carry that person's eyes as
+    # surely as the near ones do -- which is the whole of what `how_far`
+    # needs, and is why measuring a distance costs no second take.
+    state.far = readings
     ceiling = await _ceiling(hass, bundles[DETECTOR])
     state.choice = await hass.async_add_executor_job(
         calibrate.choose, state.near, readings, ceiling, FACE_THRESHOLD_FLOOR
@@ -187,6 +206,154 @@ async def _measure(
         "near_frames": state.near_frames,
         "choice": _plain(state.choice),
     }
+
+
+async def how_far(
+    hass: HomeAssistant, entry: ConfigEntry, near_metres: Any, far_metres: Any
+) -> dict[str, Any]:
+    """What the two stands already taken come to in metres, or a refusal.
+
+    **Nothing is taken and nothing is woken.** The owner stood at the door
+    and then at the end of the corridor for the threshold measurement, and
+    the detector returned the two eyes with every face it found on the way,
+    so both points of this fit were in hand before anybody asked for it.
+    All that is missing is how far away those two stands were, and only the
+    person who walked them knows that -- a metre stick, a floor-tile count,
+    the corridor measured once with a tape.
+
+    Two points, and **the fit's own residual is the gate**: a tape read off
+    by a metre, somebody who leaned in, a second person standing in, or a
+    face out where the fisheye bends worst all look alike from here and all
+    of them show up in the residual rather than in the answer.
+
+    What comes back is a refusal as readily as a figure, and a refusal is a
+    result: ``fit`` is ``None`` when there was nothing to divide by, and
+    carries ``good: False`` when the two stands do not describe one lens.
+    """
+    state = _held(hass).get(entry.entry_id)
+    if state is None or not state.near or not state.far:
+        raise CalibrationError(
+            "no stand was measured to put a distance to: both phases of a "
+            "calibration have to be walked first"
+        )
+    near, far = _stand(near_metres), _stand(far_metres)
+    if far <= near:
+        raise CalibrationError(
+            "the far stand has to be further away than the near one"
+        )
+    size = _size_of(state)
+    near_eyes, far_eyes = _eyes(state.near[size]), _eyes(state.far[size])
+    state.fit = distance.fit([(near_eyes, near), (far_eyes, far)])
+    state.fit_from = {
+        "size": size,
+        "near": {"metres": near, "eyes_px": near_eyes},
+        "far": {"metres": far, "eyes_px": far_eyes},
+    }
+    return {
+        "phase": HOW_FAR,
+        **state.fit_from,
+        "fit": _fit_plain(state.fit),
+        "why": _why_far(state.fit, near, far, near_eyes, far_eyes),
+    }
+
+
+def _stand(metres: Any) -> float:
+    """One distance somebody says they stood at, or a refusal.
+
+    Bounded on both sides because this is typed in: a peephole sees a
+    landing, not a field, and a stand of nought metres is divided by.
+    """
+    try:
+        stand = float(metres)
+    except (TypeError, ValueError):
+        stand = float("nan")
+    # Written this way round so that a number that is not one fails it:
+    # every comparison against NaN is false.
+    if not FACE_NEAREST_STAND <= stand <= FACE_FURTHEST_STAND:
+        raise CalibrationError(
+            f"{metres!r:.20} is not a distance somebody stood at -- a stand "
+            f"is between {FACE_NEAREST_STAND} and {FACE_FURTHEST_STAND} metres"
+        )
+    return stand
+
+
+def _size_of(state: _Calibration) -> int:
+    """The input size whose readings are taken as being of the face.
+
+    The eye spacing is in the source frame whatever the detector ran at, so
+    any size gives about the same number. The one that separated is the one
+    whose readings were *shown* to be the face rather than the corridor, so
+    it is preferred, and the cheapest is the fallback when nothing did.
+    """
+    chosen = getattr(state.choice, "size", None)
+    if chosen in state.near and chosen in state.far:
+        return int(chosen)
+    both = set(state.near) & set(state.far)
+    if not both:
+        raise CalibrationError("the two stands were not scored at one size")
+    return min(both)
+
+
+def _eyes(readings: Any) -> float:
+    """How far apart the eyes were over one stand, in pixels of the frame.
+
+    The median of the frames that held a face. A stand is eight seconds of
+    somebody standing still, and the odd frame of it is a blink, a turn
+    away, or the detector having found a door frame instead.
+    """
+    seen = [one.eyes_px for one in readings if one.eyes_px > 0]
+    return round(median(seen), 1) if seen else 0.0
+
+
+def _fit_plain(fitted: Any) -> dict[str, Any] | None:
+    """A ``Fit`` as the page reads it, or ``None`` where there is none."""
+    if fitted is None:
+        return None
+    return {
+        "focal_px": round(fitted.focal_px, 1),
+        "residual": round(fitted.residual, 4),
+        "points": fitted.points,
+        "good": fitted.good,
+    }
+
+
+def _why_far(
+    fitted: Any, near: float, far: float, near_eyes: float, far_eyes: float
+) -> str:
+    """Why the distance was fitted or refused, in words to show somebody."""
+    stands = (
+        f"{near_eyes} px at {near} m and {far_eyes} px at {far} m"
+    )
+    if fitted is None:
+        return (
+            f"the eyes were never far enough apart to divide by -- {stands}, "
+            f"where {distance.SMALLEST_SPACING:.0f} px is the least a tenth "
+            "of a metre can be read from"
+        )
+    if not fitted.good:
+        return (
+            f"the two stands miss one another by {fitted.residual * 100:.0f}% "
+            f"-- {stands} -- so one of those four numbers is not what it says "
+            "it is, and which one cannot be told from here"
+        )
+    return (
+        f"{stands}, which agree to {fitted.residual * 100:.0f}% about one "
+        "lens and one pair of eyes"
+    )
+
+
+async def forget_distance(
+    hass: HomeAssistant, entry: ConfigEntry, recorder: Any
+) -> dict:
+    """Throws the fitted distance away, and with it the sensor.
+
+    The owner who moves house, changes door or lends the peephole to
+    somebody with a different face is better served by an entity that has
+    gone unavailable than by one still quoting their old corridor.
+    """
+    return await recorder.store.async_set(
+        entry.entry_id, {CONF_FACE_DISTANCE_FIT: None}
+    )
 
 
 async def accept(hass: HomeAssistant, entry: ConfigEntry, recorder: Any) -> dict:
@@ -212,22 +379,33 @@ async def accept(hass: HomeAssistant, entry: ConfigEntry, recorder: Any) -> dict
         raise CalibrationError(
             f"a threshold of {choice.threshold} is outside what may be set"
         )
-    written = await recorder.store.async_set(
-        entry.entry_id,
-        {
-            "face_detect_threshold": float(choice.threshold),
-            "face_detect_size": int(choice.size),
-            "face_detect_calibration": {
-                "at": datetime.now(timezone.utc)
-                .astimezone()
-                .isoformat(timespec="seconds"),
-                "why": choice.why,
-                "near_frames": state.near_frames,
-                "far_frames": state.far_frames,
-                **choice.evidence,
-            },
+    at = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+    changes: dict[str, Any] = {
+        "face_detect_threshold": float(choice.threshold),
+        "face_detect_size": int(choice.size),
+        "face_detect_calibration": {
+            "at": at,
+            "why": choice.why,
+            "near_frames": state.near_frames,
+            "far_frames": state.far_frames,
+            **choice.evidence,
         },
-    )
+    }
+    # Only a fit that holds together. A fit whose two stands disagree is
+    # written nowhere, because the only thing that reads this key offers a
+    # sensor on the strength of it, and "measured" is what that sensor
+    # claims by existing at all.
+    if state.fit is not None and state.fit.good:
+        changes[CONF_FACE_DISTANCE_FIT] = {
+            **_fit_plain(state.fit),
+            "at": at,
+            "size": state.fit_from["size"],
+            "near_metres": state.fit_from["near"]["metres"],
+            "near_eyes_px": state.fit_from["near"]["eyes_px"],
+            "far_metres": state.fit_from["far"]["metres"],
+            "far_eyes_px": state.fit_from["far"]["eyes_px"],
+        }
+    written = await recorder.store.async_set(entry.entry_id, changes)
     forget(hass, entry.entry_id)
     return written
 

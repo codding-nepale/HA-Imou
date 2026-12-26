@@ -42,6 +42,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_FACE_CALIBRATION,
+    CONF_FACE_DISTANCE_FIT,
     CONF_FACE_DEBUG,
     CONF_FACE_SIZE,
     CONF_FACE_THRESHOLD,
@@ -59,7 +60,7 @@ PANEL_URL_PATH = "imou_vd1_recordings"
 PANEL_MODULE_PATH = "/imou_vd1_local/panel.js"
 # Bumped by hand whenever panel.js changes, like prepare.js's version, so a
 # browser that cached the previous page fetches the new one.
-PANEL_VERSION = "12"
+PANEL_VERSION = "13"
 PANEL_REGISTERED = f"{DOMAIN}_panel"
 MOTION_DATA = f"{DOMAIN}_last_motion"
 SWEEP_EVERY = timedelta(hours=1)
@@ -128,6 +129,8 @@ async def async_register_panel(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_people_photo_remove)
     websocket_api.async_register_command(hass, ws_calibrate_phase)
     websocket_api.async_register_command(hass, ws_calibrate_accept)
+    websocket_api.async_register_command(hass, ws_calibrate_distance)
+    websocket_api.async_register_command(hass, ws_calibrate_distance_forget)
     websocket_api.async_register_command(hass, ws_face_try)
     websocket_api.async_register_command(
         hass, ws_people_photo_from_sighting
@@ -365,7 +368,34 @@ def ws_entries(hass: HomeAssistant, connection, msg) -> None:
 async def ws_settings_get(hass: HomeAssistant, connection, msg) -> None:
     recorder = await _recorder(hass, connection, msg)
     if recorder is not None:
-        connection.send_result(msg["id"], recorder.store.settings(msg["entry_id"]))
+        connection.send_result(
+            msg["id"],
+            _readable_by(
+                recorder.store.settings(msg["entry_id"]),
+                bool(getattr(connection.user, "is_admin", False)),
+            ),
+        )
+
+
+def _readable_by(settings: dict[str, Any], admin: bool) -> dict[str, Any]:
+    """The settings, with the measurement of a household's eyes kept back.
+
+    **Everyone of the house may read this page** -- it is registered with
+    no admin requirement, because whoever is in the house is entitled to
+    see who is at the door. The settings therefore reach every account on
+    this instance, including a child's, a guest's and a scoped token's.
+
+    The distance fit is the one thing in them that measures a *person*
+    rather than a door: two eye spacings in pixels at two distances the
+    owner typed. The pair gives their eyes' separation up to the lens
+    constant, and the lens constant is in the same record. What the page
+    needs of it is **when it was measured**, so that is what everybody
+    else gets.
+    """
+    fit = settings.get(CONF_FACE_DISTANCE_FIT)
+    if admin or not isinstance(fit, dict):
+        return settings
+    return {**settings, CONF_FACE_DISTANCE_FIT: {"at": fit.get("at")}}
 
 
 @websocket_api.require_admin
@@ -962,6 +992,73 @@ async def ws_calibrate_accept(hass: HomeAssistant, connection, msg) -> None:
         connection.send_error(
             msg["id"], websocket_api.ERR_NOT_ALLOWED, str(refused)
         )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/face/calibrate/distance",
+        vol.Required("entry_id"): str,
+        vol.Required("near_metres"): vol.Coerce(float),
+        vol.Required("far_metres"): vol.Coerce(float),
+    }
+)
+@websocket_api.async_response
+async def ws_calibrate_distance(hass: HomeAssistant, connection, msg) -> None:
+    """How far away the two stands already walked actually were.
+
+    Nothing is taken and nothing is woken: both points were in hand the
+    moment the threshold was measured, because the detector returns the
+    two eyes with every face it finds. All that is missing is the number
+    only the person who walked it knows.
+    """
+    entry = hass.config_entries.async_get_entry(msg["entry_id"])
+    if entry is None:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_FOUND, "no such entry"
+        )
+        return
+    wizard = await _wizard(hass)
+    try:
+        connection.send_result(
+            msg["id"],
+            await wizard.how_far(
+                hass, entry, msg["near_metres"], msg["far_metres"]
+            ),
+        )
+    except wizard.CalibrationError as refused:
+        # The door answering, not a fault of the page: these words are
+        # meant to be read by whoever is standing at it with a tape.
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_ALLOWED, str(refused)
+        )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/face/calibrate/distance/forget",
+        vol.Required("entry_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_calibrate_distance_forget(
+    hass: HomeAssistant, connection, msg
+) -> None:
+    """Throws the fitted distance away, and the sensor with it."""
+    entry = hass.config_entries.async_get_entry(msg["entry_id"])
+    if entry is None:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_FOUND, "no such entry"
+        )
+        return
+    recorder = await _recorder(hass, connection, msg)
+    if recorder is None:
+        return
+    wizard = await _wizard(hass)
+    connection.send_result(
+        msg["id"], await wizard.forget_distance(hass, entry, recorder)
+    )
 
 
 async def _wizard(hass: HomeAssistant):
