@@ -149,6 +149,32 @@ MUTATIONS += [
 ]
 
 
+STREAM = "custom_components/imou_vd1_local/local_stream.py"
+T_STREAM = "tests/test_local_stream.py"
+
+# Task 8: the two ways a reader was left on the viewer list, so the
+# peephole never slept. Both were found by reading, so each row puts the
+# defect back exactly as it was written.
+MUTATIONS += [
+    ("a cancelled start is caught too", STREAM,
+     "except BaseException as exc:", "except Exception as exc:  # noqa",
+     T_STREAM, "new"),
+    ("a cancelled start arms the cool-down", STREAM,
+     "                    self._let_go(queue)\n",
+     "                    self._subscribers.discard(queue)\n"
+     "                    self._viewers.discard(queue)\n",
+     T_STREAM, "new"),
+    ("the readers are woken before they are forgotten", STREAM,
+     "            await self._stop()\n"
+     "            self._subscribers.clear()\n"
+     "            self._viewers.clear()",
+     "            self._subscribers.clear()\n"
+     "            self._viewers.clear()\n"
+     "            await self._stop()",
+     T_STREAM, "new"),
+]
+
+
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 

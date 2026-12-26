@@ -297,10 +297,21 @@ class VD1Stream:
             if self._ffmpeg is None:
                 try:
                     await self._start()
-                except Exception as exc:  # noqa: BLE001
-                    self._subscribers.discard(queue)
-                    self._viewers.discard(queue)
-                    _LOGGER.warning("VD1: could not start stream: %s", exc)
+                except BaseException as exc:
+                    # BaseException, not Exception: a cancellation is not an
+                    # Exception, and this is where two of them land -- the
+                    # first-chunk timeout in http_view, and the prewarm
+                    # cancel at shutdown. Missing one costs the same as
+                    # missing a failure: the queue stays in `_viewers`,
+                    # `_viewers` is never empty again, no cool-down is ever
+                    # armed, and the peephole never sleeps. Cleaned up here,
+                    # while the lock is still held, rather than in a
+                    # `finally` that would have to take it again -- a
+                    # cancellation unwinding must not be given a second
+                    # chance to be cancelled before the reader is let go of.
+                    self._let_go(queue)
+                    if isinstance(exc, Exception):
+                        _LOGGER.warning("VD1: could not start stream: %s", exc)
                     raise
         try:
             while True:
@@ -310,22 +321,27 @@ class VD1Stream:
                 yield chunk
         finally:
             async with self._lock:
-                self._subscribers.discard(queue)
-                was_viewer = queue in self._viewers
-                self._viewers.discard(queue)
-                if (
-                    not self._viewers
-                    and self._cooldown_task is None
-                    and not self._closed
-                ):
-                    if was_viewer:
-                        _LOGGER.debug(
-                            "VD1: last viewer left, sleeping in %.0f s",
-                            self._cooldown,
-                        )
-                    self._cooldown_task = self._loop.create_task(
-                        self._cooldown_then_stop()
-                    )
+                self._let_go(queue)
+
+    def _let_go(self, queue: asyncio.Queue[bytes | None]) -> None:
+        """Take one reader off the lists, and arm the cool-down if it was
+        the last one watching.
+
+        Synchronous, and the caller holds `self._lock`. Both are deliberate:
+        it runs on the path a cancellation unwinds through, and nothing on
+        that path may await.
+        """
+        self._subscribers.discard(queue)
+        was_viewer = queue in self._viewers
+        self._viewers.discard(queue)
+        if not self._viewers and self._cooldown_task is None and not self._closed:
+            if was_viewer:
+                _LOGGER.debug(
+                    "VD1: last viewer left, sleeping in %.0f s", self._cooldown
+                )
+            self._cooldown_task = self._loop.create_task(
+                self._cooldown_then_stop()
+            )
 
     async def async_prewarm(
         self, timeout: float = PREWARM_TIMEOUT, grace: float = PREWARM_GRACE
@@ -1210,6 +1226,13 @@ class VD1Stream:
         async with self._lock:
             if self._cooldown_task:
                 self._cooldown_task.cancel()
+            # `_stop` is what wakes the readers: it puts `None` into every
+            # queue still in `_subscribers`. Clearing first left it nothing
+            # to put into, so a reader parked on `queue.get()` waited for
+            # ever. The `cancel()` that used to release one was removed in
+            # Task 5, and rightly -- cancelling a subscriber is what strands
+            # its queue in the first place. So the order is the fix: wake
+            # them, then forget them.
+            await self._stop()
             self._subscribers.clear()
             self._viewers.clear()
-            await self._stop()
