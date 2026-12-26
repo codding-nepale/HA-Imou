@@ -297,3 +297,140 @@ async def test_a_still_that_is_not_a_picture_is_refused(monkeypatch):
 
     with pytest.raises(replay.ReplayError, match="no picture"):
         await replay.still_at(Path("/clips/arrival.mp4"), 1.0)
+
+
+# -- a window, read at the clip's own rate -----------------------------------
+
+
+def test_a_window_is_read_at_the_clips_own_rate_not_spread_over_it():
+    """What the engine would have seen, rather than a flick-book of it.
+
+    Spreading frames over a recording puts them further apart than the
+    measures can read: the pulse refuses past an eighth of a second and
+    the landmark measures past a fifth, while 48 frames over a 30 s clip
+    are six tenths of a second apart. Every temporal measure then
+    refuses by construction, and the tool built to show what the
+    liveness layer makes of a face shows nothing of it at all.
+    """
+    argv = replay.window_command(Path("/clips/arrival.mp4"), 12.5, 7.7, 100)
+
+    assert "-ss" in argv and argv.index("-ss") < argv.index("-i")
+    assert argv[argv.index("-ss") + 1] == "12.500"
+    assert argv[argv.index("-t") + 1] == "7.700"
+    assert argv[argv.index("-frames:v") + 1] == "100"
+    # No `fps` filter at all: the clip's own frames, scaled and no more.
+    assert "fps=" not in " ".join(argv)
+    assert f"scale={FACE_TAP_WIDTH}:-2" in " ".join(argv)
+
+
+@pytest.mark.parametrize("start", [-0.5, float("nan"), float("inf"), 1e9, "soon"])
+def test_a_window_starting_nowhere_is_refused(start):
+    with pytest.raises(replay.ReplayError, match="not a moment"):
+        replay.window_command(Path("/clips/arrival.mp4"), start, 7.7, 100)
+
+
+@pytest.mark.parametrize("seconds", [0.0, -1.0, float("nan"), 1e9, "a while"])
+def test_a_window_of_no_length_is_refused(seconds):
+    with pytest.raises(replay.ReplayError, match="not a length"):
+        replay.window_command(Path("/clips/arrival.mp4"), 1.0, seconds, 100)
+
+
+def test_the_times_of_a_window_are_the_clips_own_and_not_invented():
+    """An interval invented here would be an invented heartbeat.
+
+    Spread frames can have their times worked out, because this side
+    asked for the rate. A window is whatever the file holds, so the
+    times are read from what ffmpeg says it passed on.
+    """
+    said = (
+        b"[Parsed_showinfo_0 @ 0x1] n:0 pts:1 pts_time:12.5 s:640x360 \n"
+        b"[Parsed_showinfo_0 @ 0x1] n:1 pts:2 pts_time:12.6 s:640x360 \n"
+        b"[Parsed_showinfo_0 @ 0x1] n:2 pts:3 pts_time:12.7 s:640x360 \n"
+    )
+
+    assert replay.said_times(said) == [12.5, 12.6, 12.7]
+
+
+def test_a_window_that_said_nothing_about_when_is_refused():
+    with pytest.raises(replay.ReplayError, match="did not say when"):
+        replay.said_times(b"[Parsed_showinfo_0 @ 0x1] n:0 s:640x360 \n")
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg is not here")
+async def test_a_real_window_comes_back_dense_enough_to_measure(tmp_path):
+    clip = tmp_path / "made-here.mp4"
+    subprocess.run(
+        [
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "testsrc=size=320x180:rate=15:duration=10",
+            "-pix_fmt", "yuv420p", str(clip),
+        ],
+        check=True,
+    )
+
+    frames, times = await replay.window_of(clip, 2.0, 2.0, most=60)
+
+    # Fifteen a second for two seconds, at the clip's own rate: dense
+    # enough for every measure that reads an interval.
+    assert 25 <= len(frames) <= 31
+    steps = [after - before for before, after in zip(times, times[1:])]
+    assert max(steps) < 0.125, steps
+    assert times[0] >= 2.0
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg is not here")
+async def test_the_window_keeps_the_clips_own_rate_and_not_a_made_up_one(tmp_path):
+    """An interval invented here would be an invented heartbeat.
+
+    The clip below runs at fifteen a second, so the frames must come
+    back a fifteenth apart. A rate this side made up would be plausible
+    and wrong, and every temporal measure reads the interval.
+    """
+    clip = tmp_path / "made-here.mp4"
+    subprocess.run(
+        [
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "testsrc=size=320x180:rate=15:duration=8",
+            "-pix_fmt", "yuv420p", str(clip),
+        ],
+        check=True,
+    )
+
+    _frames, times = await replay.window_of(clip, 1.0, 3.0, most=90)
+
+    steps = sorted(after - before for before, after in zip(times, times[1:]))
+    assert steps[len(steps) // 2] == pytest.approx(1 / 15, abs=0.005)
+
+
+async def test_a_picture_nothing_said_a_time_for_is_refused(monkeypatch):
+    """Announced and missing is ordinary; arrived and undated is not.
+
+    `showinfo` sits in the filter graph and logs a frame as it passes
+    while `-frames:v` cuts the output after it, so the last one or two
+    can be announced and never arrive. The other way round would have a
+    frame measured against a time belonging to another.
+    """
+    said = b"[Parsed_showinfo_0 @ 0x1] n:0 pts:1 pts_time:0 s:4x2 \n"
+
+    async def short(*argv, **kwargs):
+        class Odd:
+            returncode = 0
+
+            async def communicate(self):
+                # Three pictures of 4x2 in three channels, and one time
+                # for them.
+                return b"\x01" * (4 * 2 * 3 * 3), said
+
+            def kill(self):
+                pass
+
+            async def wait(self):
+                return 0
+
+        return Odd()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", short)
+    monkeypatch.setattr(replay, "_said_size", lambda complaint: (4, 2))
+
+    with pytest.raises(replay.ReplayError, match="pictures and"):
+        await replay.window_of(Path("/clips/arrival.mp4"), 0.0, 3.0, most=10)

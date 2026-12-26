@@ -94,6 +94,109 @@ def command(path: Path, most: int, seconds: float) -> tuple[str, ...]:
     )
 
 
+#: How ffmpeg's ``showinfo`` states when a frame it passed on was taken.
+#: Read rather than worked out, because a window is whatever the file
+#: holds: unlike a spread, this side did not choose the rate, and an
+#: interval invented here would be an invented heartbeat.
+_WHEN = re.compile(rb"\bpts_time:(-?[0-9]+(?:\.[0-9]+)?)")
+
+
+def window_command(
+    path: Path, start: float, seconds: float, most: int
+) -> tuple[str, ...]:
+    """ffmpeg, told to hand back ``seconds`` of the clip **as it is**.
+
+    **Why a window and not a spread.** Spreading frames over a recording
+    puts them further apart than the measures can read: the pulse
+    refuses past an eighth of a second and the landmark measures past a
+    fifth, while 48 frames over a 30 s clip are six tenths of a second
+    apart. Every temporal measure then refuses by construction, and the
+    tool built to show what the liveness layer makes of a face shows
+    nothing of it at all.
+
+    So: no ``fps`` filter. The clip's own frames, scaled to the width
+    the engine reads at and no more, from ``start`` for ``seconds``,
+    with ``most`` as the ceiling on how many come back.
+    """
+    if not isinstance(start, (int, float)) or isinstance(start, bool):
+        raise ReplayError("that is not a moment in a clip")
+    start = float(start)
+    if not 0.0 <= start <= LONGEST or start != start:
+        raise ReplayError("that is not a moment in a clip")
+    if not isinstance(seconds, (int, float)) or isinstance(seconds, bool):
+        raise ReplayError("that is not a length of clip")
+    seconds = float(seconds)
+    if not 0.0 < seconds <= LONGEST or seconds != seconds:
+        raise ReplayError("that is not a length of clip")
+    return (
+        "ffmpeg", "-hide_banner", "-nostats", "-loglevel", "info",
+        "-ss", f"{start:.3f}",
+        "-i", str(path), "-an",
+        "-t", f"{seconds:.3f}",
+        "-vf", f"scale={FACE_TAP_WIDTH}:-2,showinfo",
+        "-frames:v", str(max(1, int(most))),
+        "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1",
+    )
+
+
+def said_times(complaint: bytes) -> list[float]:
+    """When each frame was taken, as ffmpeg said it, in the clip's clock."""
+    found = [float(one) for one in _WHEN.findall(complaint)]
+    if not found:
+        raise ReplayError("the clip did not say when its pictures were taken")
+    return found
+
+
+async def window_of(
+    path: Path, start: float, seconds: float, most: int = 150
+) -> tuple[list[np.ndarray], list[float]]:
+    """``seconds`` of the clip from ``start``, at the clip's own rate.
+
+    The times are the clip's own, read from what ffmpeg says it passed
+    on rather than worked out from a rate this side chose -- because
+    this side did not choose one.
+    """
+    process = await asyncio.create_subprocess_exec(
+        *window_command(path, start, seconds, most),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        async with asyncio.timeout(TIMEOUT):
+            raw, complaint = await process.communicate()
+    except TimeoutError as error:
+        process.kill()
+        await process.wait()
+        raise ReplayError("the clip took too long to read") from error
+    if process.returncode:
+        said = complaint.decode(errors="replace").strip().splitlines()
+        raise ReplayError(
+            "the clip could not be read: "
+            f"{said[-1][:200] if said else 'no reason given'}"
+        )
+    width, height = _said_size(complaint)
+    # Seeking before the input shifts the output's clock to zero, so what
+    # ffmpeg reports is time **within the window**. Put back where it came
+    # from, because the one thing an absolute time is for is going back to
+    # the file for that frame again. The intervals, which is all the
+    # measures read, are the same either way.
+    times = [start + one for one in said_times(complaint)]
+    # Split against the ceiling that was asked for, not against how many
+    # times came back: letting the count of times cap the pictures would
+    # hide the one case that matters below behind a different refusal.
+    frames, _invented = split(raw, (width, height), max(1, int(most)), 1.0)
+    # `showinfo` sits in the filter graph and logs a frame as it passes,
+    # while `-frames:v` cuts the output after it: the last one or two can
+    # be announced and never arrive. Announced and missing is ordinary;
+    # **arrived and undated is not**, because then a frame would be
+    # measured against a time belonging to another.
+    if len(times) < len(frames):
+        raise ReplayError(
+            f"the clip gave {len(frames)} pictures and {len(times)} times"
+        )
+    return frames, times[: len(frames)]
+
+
 def still_command(path: Path, when: float) -> tuple[str, ...]:
     """ffmpeg, told to hand back the single frame at ``when`` as a JPEG.
 

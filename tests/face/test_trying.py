@@ -83,12 +83,26 @@ def clip(hass, monkeypatch, tmp_path):
     made = SimpleNamespace(
         entry=entry, answer=seen(), named=(None, 0.0), frames=12,
         decode_fails=None, asked=[], stills=[], still_fails=None,
+        swept=[], sweep_fails=None, windows=[], window_fails=None, dense=90,
+        spacing=0.25,
     )
 
     class Worker:
         async def ask(self, frames, times, light, bars, detect=None):
             made.asked.append((len(frames), light, detect))
             return made.answer
+
+        async def score(self, frames, sizes=()):
+            made.swept.append((len(frames), tuple(sizes)))
+            if made.sweep_fails is not None:
+                raise made.sweep_fails
+            # The face grows as somebody walks up: largest at the end.
+            return {
+                320: [
+                    SimpleNamespace(score=0.9, face_px=10.0 + at, eyes_px=5.0)
+                    for at in range(len(frames))
+                ]
+            }
 
     asking.shared(hass).worker = Worker()
 
@@ -101,12 +115,21 @@ def clip(hass, monkeypatch, tmp_path):
             raise made.still_fails
         return b"\xff\xd8a-full-size-frame"
 
+    async def window_of(path, start, seconds, most=150):
+        made.windows.append((path, round(start, 3), seconds, most))
+        if made.window_fails is not None:
+            raise made.window_fails
+        return (
+            [np.zeros((8, 8, 3), np.uint8) for _ in range(made.dense)],
+            [start + at / 12.6 for at in range(made.dense)],
+        )
+
     async def frames_of(path, most, seconds):
         if made.decode_fails is not None:
             raise made.decode_fails
         return (
             [np.zeros((8, 8, 3), np.uint8) for _ in range(made.frames)],
-            [at / 4 for at in range(made.frames)],
+            [at * made.spacing for at in range(made.frames)],
         )
 
     class Bars:
@@ -119,6 +142,7 @@ def clip(hass, monkeypatch, tmp_path):
     fake = {
         ".replay": SimpleNamespace(
             frames_of=frames_of,
+            window_of=window_of,
             still_at=still_at,
             ReplayError=ReplayError,
             spread=lambda times: f"{len(times)} pictures",
@@ -152,11 +176,12 @@ def clip(hass, monkeypatch, tmp_path):
 async def test_a_clip_is_judged_by_the_very_engine_the_door_uses(hass, clip):
     got = await trying.on_clip(hass, clip.entry, CLIP, seconds=30.0)
 
-    # It really asked the worker, with the frames the decode gave.
-    assert clip.asked and clip.asked[0][0] == clip.frames
+    # It really asked the worker -- with the dense window, which is what
+    # the engine is given now rather than the spread used to find it.
+    assert clip.asked and clip.asked[0][0] == clip.dense
     assert got["name"] == "live"
     assert got["signals"] == {"pulse": 0.8}
-    assert got["frames"] == clip.frames
+    assert got["frames"] == clip.dense
     assert got["picture"] == "a-drawn-picture"
 
 
@@ -344,3 +369,71 @@ async def test_a_name_nothing_vouched_for_is_not_offered_to_be_kept(hass, clip):
     assert got["outcome"] == naming.KNOWN_UNSURE
     assert got["maybe_person"] == "maman" and got["person"] is None
     assert got["certain"] is False
+
+
+# -- a window at the clip's own rate, not a flick-book of the whole clip ------
+
+
+async def test_the_window_is_read_where_the_face_was_largest(hass, clip):
+    """What the door itself reads, rather than a sample of a recording.
+
+    A run is taken as somebody arrives, so the biggest face belongs at
+    the end of the window. Spreading frames across a clip puts them
+    further apart than any temporal measure can read, so the tool built
+    to show what the liveness layer makes of a face showed nothing of it.
+    """
+    from custom_components.imou_vd1_local.const import (
+        FACE_LOOK_SECONDS,
+        FACE_MAX_FRAMES,
+    )
+
+    # Twelve frames two and a half seconds apart: a spread across a
+    # thirty-second clip, which is exactly what cannot be measured.
+    clip.spacing = 2.5
+
+    await trying.on_clip(hass, clip.entry, CLIP, seconds=30.0)
+
+    # Swept first, over the spread, for nothing but where the face is.
+    assert clip.swept == [(clip.frames, ())]
+    # The face grows to the last of the twelve, at 27.5 s, and the window
+    # ends there because a run is taken as somebody arrives.
+    [(path, start, seconds, most)] = clip.windows
+    assert path == CLIP and seconds == FACE_LOOK_SECONDS
+    assert most == FACE_MAX_FRAMES
+    assert start == round(27.5 - FACE_LOOK_SECONDS, 3)
+    # And the engine judged the dense window, not the spread.
+    assert clip.asked == [(clip.dense, "daylight", None)]
+
+
+async def test_a_clip_nothing_was_found_in_is_judged_over_the_spread(hass, clip):
+    """There is no moment to centre on, and the answer is "nobody"."""
+
+    class Nothing:
+        async def ask(self, frames, times, light, bars, detect=None):
+            clip.asked.append((len(frames), light, detect))
+            return clip.answer
+
+        async def score(self, frames, sizes=()):
+            clip.swept.append((len(frames), tuple(sizes)))
+            return {320: [
+                SimpleNamespace(score=0.0, face_px=0.0, eyes_px=0.0)
+                for _ in frames
+            ]}
+
+    asking.shared(hass).worker = Nothing()
+
+    await trying.on_clip(hass, clip.entry, CLIP, seconds=30.0)
+
+    assert clip.windows == []
+    assert clip.asked == [(clip.frames, "daylight", None)]
+
+
+async def test_a_sweep_that_failed_still_gives_an_answer(hass, clip):
+    """Going back for a denser window is extra. The answer is not."""
+    clip.sweep_fails = RuntimeError("the models went away")
+
+    got = await trying.on_clip(hass, clip.entry, CLIP, seconds=30.0)
+
+    assert clip.windows == []
+    assert clip.asked == [(clip.frames, "daylight", None)]
+    assert got["outcome"]

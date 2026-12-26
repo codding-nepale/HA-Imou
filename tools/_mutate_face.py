@@ -719,6 +719,26 @@ MUTATIONS += [
      "    _unrecorded_attributes = FACE_PRIVATE",
      "    _unrecorded_attributes = frozenset()",
      "tests/test_face_sensor.py", "audit"),
+    ("clip: a window at the clip's own rate", REPLAY_PY,
+     '        "-vf", f"scale={FACE_TAP_WIDTH}:-2,showinfo",\n'
+     '        "-frames:v", str(max(1, int(most))),',
+     '        "-vf", f"fps=6,scale={FACE_TAP_WIDTH}:-2,showinfo",\n'
+     '        "-frames:v", str(max(1, int(most))),', T_REPLAY_PY, "new"),
+    ("clip: the times of a window are the clip's own", REPLAY_PY,
+     "    times = [start + one for one in said_times(complaint)]",
+     "    times = [start + at / 25.0 for at in range(len(raw) // 100)]",
+     T_REPLAY_PY, "new"),
+    ("clip: an undated picture is refused", REPLAY_PY,
+     "    if len(times) < len(frames):", "    if False:", T_REPLAY_PY, "new"),
+    ("clip: the window is where the face was largest", TRYING,
+     "    start = max(0.0, times[biggest] - FACE_LOOK_SECONDS)",
+     "    start = 0.0", T_TRYING, "new"),
+    ("clip: a sweep that failed still gives an answer", TRYING,
+     "    except Exception:  # noqa: BLE001\n"
+     '        _LOGGER.debug("VD1: a clip could not be swept", exc_info=True)\n'
+     "        return spread, times",
+     "    except ZeroDivisionError:\n        return spread, times",
+     T_TRYING, "new"),
     ("sighting: who it was never reaches the bus", TRIGGER,
      "                    if key not in FACE_PRIVATE",
      "                    if True", "tests/test_trigger.py", "audit"),

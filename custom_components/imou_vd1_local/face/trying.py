@@ -32,7 +32,13 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
-from ..const import DOMAIN, FACE_BARS_FILE, FACE_MODELS
+from ..const import (
+    DOMAIN,
+    FACE_BARS_FILE,
+    FACE_LOOK_SECONDS,
+    FACE_MAX_FRAMES,
+    FACE_MODELS,
+)
 from . import asking
 
 _LOGGER = logging.getLogger(__name__)
@@ -89,9 +95,13 @@ async def on_clip(
     for name in FACE_MODELS:
         await fetch.async_fetch_model(hass, name)
 
+    faces = asking.shared(hass)
+    if faces.worker is None:
+        faces.worker = client.Worker(hass)
+    detect = await asking._measured_at(hass, runtime, entry)
     try:
-        frames, times = await replay.frames_of(
-            path, MOST_FRAMES, seconds or ASSUMED_SECONDS
+        frames, times = await _window(
+            hass, faces.worker, replay, path, seconds or ASSUMED_SECONDS, detect
         )
     except replay.ReplayError as refused:
         raise TryError(str(refused)) from refused
@@ -104,12 +114,7 @@ async def on_clip(
         conditions.light_of, frames[:: max(1, len(frames) // 8)], bars.daylight
     )
 
-    faces = asking.shared(hass)
-    if faces.worker is None:
-        faces.worker = client.Worker(hass)
-    sighting = await faces.worker.ask(
-        frames, times, light, bars, await asking._measured_at(hass, runtime, entry)
-    )
+    sighting = await faces.worker.ask(frames, times, light, bars, detect)
     verdict = sighting.verdict
     if verdict.conditions.get("refused"):
         raise TryError(verdict.why)
@@ -192,6 +197,55 @@ async def _held(
     except Exception:  # noqa: BLE001
         _LOGGER.debug("VD1: a clip's own frame could not be kept", exc_info=True)
         return None
+
+
+async def _window(
+    hass: HomeAssistant,
+    worker: Any,
+    replay: Any,
+    path: Path,
+    seconds: float,
+    detect: Any,
+) -> tuple[list, list[float]]:
+    """The part of the clip worth judging, at the clip's own rate.
+
+    **Spreading frames over a recording cannot exercise what this tool
+    exists to show.** The pulse refuses past an eighth of a second
+    between frames and the landmark measures past a fifth, while the 48
+    frames this used to take across a thirty-second clip are six tenths
+    of a second apart. Every temporal measure then refused by
+    construction, and the only thing a clip could ever test was
+    detection, identity and the single-frame model.
+
+    So: two passes. The first is the old spread, and it is asked nothing
+    but **where the face is largest** -- detection alone, which is cheap.
+    The second reads ``FACE_LOOK_SECONDS`` ending at that moment, at the
+    clip's own frame rate, which is what the door itself reads: a run is
+    taken as somebody arrives, so the biggest face belongs at the end.
+
+    A clip nothing was found in is judged as it always was, over the
+    spread -- there is no moment to centre on, and the answer is going to
+    be "nobody" either way.
+    """
+    spread, times = await replay.frames_of(path, MOST_FRAMES, seconds)
+    size = int((detect or {}).get("size") or 0) or None
+    try:
+        readings = await worker.score(spread, (size,) if size else ())
+    except Exception:  # noqa: BLE001
+        _LOGGER.debug("VD1: a clip could not be swept", exc_info=True)
+        return spread, times
+    rows = max(readings.values(), key=len, default=[])
+    biggest = max(
+        range(min(len(rows), len(times))),
+        key=lambda at: rows[at].face_px,
+        default=None,
+    )
+    if biggest is None or not rows[biggest].face_px:
+        return spread, times
+    start = max(0.0, times[biggest] - FACE_LOOK_SECONDS)
+    return await replay.window_of(
+        path, start, FACE_LOOK_SECONDS, FACE_MAX_FRAMES
+    )
 
 
 async def _drawn(
