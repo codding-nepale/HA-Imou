@@ -412,10 +412,22 @@ def read(take: Take, light: str) -> dict[str, Signal]:
     are a caller's mistake. Everything about the scene is a ``Signal``.
     """
     _check_light(light)
+    # **The two measures that read landmarks get the detections only.**
+    # Where a box was carried between detections its five landmarks are
+    # the anchor's moved along, not a measurement -- and fed to
+    # `parallax` they invent depth: measured, a flat recording went from
+    # 0.355 to 0.614 against a live bar of 0.40, which is a photograph
+    # reading as a person. `pulse`, `moire` and the liveness ensemble
+    # read inside the box and are entitled to the whole run.
+    #
+    # Identical today, because nothing asks for a carried box yet. It is
+    # written here so that the day something does, this is already true
+    # rather than a paragraph somebody has to remember.
+    spot = take.detected
     return {
         "pulse": pulse(take.frames, take.faces, take.times, light),
-        "micro_motion": micro_motion(take.faces, take.times),
-        "parallax": parallax(take.faces, take.times),
+        "micro_motion": micro_motion(spot.faces, spot.times),
+        "parallax": parallax(spot.faces, spot.times),
         "moire": moire(take.frames, take.faces),
     }
 

@@ -27,6 +27,8 @@ exactly that reason.
 
 from __future__ import annotations
 
+import dataclasses
+
 import itertools
 import json
 from dataclasses import replace
@@ -43,6 +45,7 @@ from custom_components.imou_vd1_local.vision.conditions import (
 from custom_components.imou_vd1_local.vision.detect import Face
 from custom_components.imou_vd1_local.vision.signal import Signal
 from custom_components.imou_vd1_local.vision.take import Take
+from custom_components.imou_vd1_local.vision import verdict as verdict_module
 from custom_components.imou_vd1_local.vision.verdict import (
     LIVE,
     MEASURES,
@@ -1474,3 +1477,53 @@ def test_the_provisional_stirring_clock_is_tighter_than_this_camera_s_slowest():
     frames a second its pairs fall 0.143 s apart, a quarter of its reach
     gone. The bar has to exclude that clock rather than sit on it."""
     assert PROVISIONAL_FACE_BARS["stir_step"] < 0.143
+
+
+def test_the_landmark_measures_are_given_only_the_frames_detected(monkeypatch):
+    """The one rule a carried box comes with, enforced where it is read.
+
+    A carried box's five landmarks are the anchor's moved along, not a
+    measurement of where those points now are. Fed to ``parallax`` they
+    invent depth -- measured, a flat recording went from 0.355 to 0.614
+    against a live bar of 0.40, which is a photograph reading as a
+    person. ``pulse`` and ``moire`` read inside the box and are entitled
+    to the whole run.
+    """
+    from custom_components.imou_vd1_local.vision.follow import Carried
+
+    made = run(count=6)
+    # Every second face carried rather than detected, as `every=2` leaves.
+    faces = tuple(
+        one
+        if at % 2 == 0
+        else Carried(
+            box=one.box, score=one.score, landmarks=one.landmarks,
+            held=0.9, since=1,
+        )
+        for at, one in enumerate(made.faces)
+    )
+    made = dataclasses.replace(made, faces=faces)
+
+    given: dict[str, tuple] = {}
+    for name in ("micro_motion", "parallax"):
+        monkeypatch.setattr(
+            verdict_module, name,
+            lambda faces_, times_, _name=name: given.setdefault(
+                _name, tuple(faces_)
+            ) and None,
+        )
+    for name in ("pulse", "moire"):
+        monkeypatch.setattr(
+            verdict_module, name,
+            lambda *args, _name=name: given.setdefault(_name, tuple(args[1]))
+            and None,
+        )
+
+    verdict_module.read(made, "daylight")
+
+    detected = tuple(made.detected.faces)
+    assert given["micro_motion"] == detected
+    assert given["parallax"] == detected
+    assert len(detected) == 3
+    # And the two that read inside the box still see every frame.
+    assert given["pulse"] == faces and given["moire"] == faces

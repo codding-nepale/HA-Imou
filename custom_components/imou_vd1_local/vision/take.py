@@ -92,6 +92,15 @@ What it costs: the detector is the whole of the expense. Reading the level is
 about a millisecond a frame on top of it -- a hundred and fifty frames of a
 five-second visit cost a sixth of a second of measuring against several
 seconds of detecting -- and it allocates nothing that outlives the call.
+
+Which is why ``of`` takes ``every``. Past one, the detector is asked about
+one frame in ``every`` and ``follow.py`` carries its box over the rest at
+8.4 ms a frame instead of 106 -- and hands back no box at all wherever it
+has lost the face, so that a shorter run is what a reader sees rather than
+a wrong one. It is **one** by default and nothing in this integration
+passes anything else: ``follow.py``'s docstring says what a gap costs the
+two measures that read landmarks, and that is a choice to make with the
+camera's frame rate in hand.
 """
 
 from __future__ import annotations
@@ -104,6 +113,7 @@ import numpy as np
 
 from .detect import Face
 from .exposure import STEP, Exposure, look
+from .follow import Carried, Track
 
 
 class Finder(Protocol):
@@ -173,6 +183,8 @@ class Take:
         frames: Sequence[np.ndarray],
         times: Sequence[float],
         detector: Finder,
+        *,
+        every: int = 1,
     ) -> Take:
         """Run ``detector`` over ``frames`` and keep those carrying one face.
 
@@ -181,19 +193,43 @@ class Take:
         stirring? Both are dropped and both are counted, so that a run
         shortened by a face coming and going is visibly shortened rather than
         quietly short.
+
+        ``every`` is how often the detector is really asked. At its default
+        of one it is asked about every frame, which is what this layer has
+        always done. Past that, the detector runs on every ``every``-th
+        frame and ``follow.Track`` carries its box across the gap, which
+        costs 8.4 ms a frame against the detector's 106 and is the whole of
+        the reason this parameter exists. **A carried box that no longer
+        holds the face is not handed on at all**: that frame is counted
+        among the missed, with no face found, because that is what this
+        layer then knows about it.
+
+        What a gap costs is the *landmarks*: a carried face carries the
+        anchor's, moved along, and ``micro_motion`` and ``parallax`` read
+        exactly the difference between those and where the points really
+        went. Give them ``detected`` and not the whole take -- and read
+        ``follow.py`` on what a gap does to micro-motion's own floor before
+        choosing an ``every``.
         """
         if len(frames) != len(times):
             raise ValueError(
                 f"{len(frames)} frames and {len(times)} times: a take needs "
                 "one time for each frame"
             )
+        if every < 1:
+            raise ValueError(
+                f"every {every} frames is no frame at all: the detector has "
+                "to run on at least one in each"
+            )
         kept_frames: list[np.ndarray] = []
         kept_faces: list[Face] = []
         kept_times: list[float] = []
         missed: list[tuple[float, int]] = []
         levels: list[Exposure] = []
-        for frame, when in zip(frames, times):
-            # The level is read from every frame, kept or dropped alike. The
+        track: Track | None = None
+        for at, (frame, when) in enumerate(zip(frames, times)):
+            # The level is read from every frame, kept or dropped alike --
+            # and whether the detector was asked about it or not. The
             # corridor light blowing the picture out and the detector losing
             # the face are the same instant, so a level read only from the
             # frames that were kept would miss the whole of the transition it
@@ -207,19 +243,85 @@ class Take:
             # micro-motion reads. Correct the picture a person looks at and
             # the patch a face is recognised from, downstream of here.
             levels.append(look(frame))
-            found = detector.faces(frame)
-            if len(found) == 1:
-                kept_frames.append(frame)
-                kept_faces.append(found[0])
-                kept_times.append(float(when))
+            face: Face | None
+            if at % every == 0:
+                found = detector.faces(frame)
+                face = found[0] if len(found) == 1 else None
+                # A detection that found no single face ends the track as
+                # well as dropping its own frame. There is nothing to carry
+                # from a frame nobody found a face in, and carrying from an
+                # older anchor across it would be reaching past the evidence.
+                #
+                # Not started at all where no frame will ever ask it
+                # anything: at ``every == 1`` reading the frame's brightness
+                # for a template costs about a millisecond a frame for
+                # nothing, and -- which matters more -- this layer would
+                # start reading a face's ``score`` on a
+                # path where it never has, which is a behaviour change
+                # dressed up as an optimisation.
+                #
+                # ``on`` and not the constructor: a box whose middle is
+                # outside the picture is something a real detector hands
+                # back at a peephole, and it is nothing to carry rather
+                # than something to crash a doorbell over.
+                track = (
+                    Track.on(frame, face, float(when))
+                    if face is not None and every > 1
+                    else None
+                )
+                if face is None:
+                    missed.append((float(when), len(found)))
+            elif track is None:
+                face = None
+                missed.append((float(when), 0))
             else:
-                missed.append((float(when), len(found)))
+                face = track.carry(frame, float(when))
+                if face is None:
+                    # Refused, not guessed. The track itself lives on: one
+                    # blurred frame is one frame, and its anchor is as good
+                    # for the next frame as it was for this one.
+                    missed.append((float(when), 0))
+            if face is not None:
+                kept_frames.append(frame)
+                kept_faces.append(face)
+                kept_times.append(float(when))
         return cls(
             frames=tuple(kept_frames),
             faces=tuple(kept_faces),
             times=tuple(kept_times),
             missed=tuple(missed),
             settled=_settled(levels, times),
+        )
+
+    @property
+    def detected(self) -> Take:
+        """The part of this run the detector itself read, landmarks and all.
+
+        The same take wherever the detector was asked about every frame.
+        Where it was not, this is the subset whose five landmarks are a
+        measurement rather than the anchor's moved along -- which is what
+        ``micro_motion`` and ``parallax`` have to be given, and only those
+        two: ``pulse``, ``moire`` and the liveness ensemble read inside the
+        box and should have the whole take.
+
+        What was dropped is kept whole rather than filtered with the
+        frames. A frame the detector never saw was not dropped out of
+        *this* stretch, and counting it as dropped would make a run that
+        was followed look broken.
+        """
+        keep = [
+            index
+            for index, face in enumerate(self.faces)
+            if not isinstance(face, Carried)
+        ]
+        if len(keep) == len(self.faces):
+            return self
+        return Take(
+            frames=tuple(self.frames[index] for index in keep),
+            faces=tuple(self.faces[index] for index in keep),
+            times=tuple(self.times[index] for index in keep),
+            missed=self.missed,
+            settled=self.settled,
         )
 
     def after(self, when: float | None) -> Take:

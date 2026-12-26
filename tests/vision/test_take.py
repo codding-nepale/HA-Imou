@@ -22,12 +22,16 @@ passed on a lucky point.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
 from custom_components.imou_vd1_local.vision.conditions import DAYLIGHT
 from custom_components.imou_vd1_local.vision.detect import Face
 from custom_components.imou_vd1_local.vision.exposure import STEP, look
+from custom_components.imou_vd1_local.vision.follow import REACH as FOLLOW_REACH
+from custom_components.imou_vd1_local.vision.follow import Carried
 from custom_components.imou_vd1_local.vision.pulse import pulse
 from custom_components.imou_vd1_local.vision.take import Take
 from tests.vision import frames
@@ -784,8 +788,393 @@ def test_measuring_the_light_leaves_every_frame_exactly_as_it_was():
 
 
 # ===========================================================================
+# A box on every frame, without a detection on every frame
+# ===========================================================================
+#
+# The frames here carry a made-up face on a made-up wall, because what the
+# carry has to do is geometric. Whether its refusals are set at the right
+# numbers was measured on the owner's own arrival at his own door and is
+# written down in ``docs/superpowers/records/2026-12-26-carrying-the-box.md``
+# and in ``vision/follow.py``'s own docstring; none of it can be committed.
+
+
+def _wall(rng: np.random.Generator, height: int, width: int, block: int = 10):
+    small = rng.integers(
+        40, 216, (height // block + 2, width // block + 2, 3), dtype=np.int64
+    )
+    big = np.kron(small, np.ones((block, block, 1), dtype=np.int64))
+    return big[:height, :width].astype(np.uint8)
+
+
+FACE_SIDE = 60
+
+
+def _corridor(at: tuple[float, float], face: bool = True) -> np.ndarray:
+    """The same wall every time, with a face pasted at ``at``, or without."""
+    frame = _wall(np.random.default_rng(7), 240, 320)
+    if face:
+        frame[
+            int(at[1]) : int(at[1]) + FACE_SIDE,
+            int(at[0]) : int(at[0]) + FACE_SIDE,
+        ] = _wall(np.random.default_rng(107), FACE_SIDE, FACE_SIDE, block=5)
+    return frame
+
+
+def _approach(count: int, step: float = 3.0, gone: tuple[int, ...] = ()):
+    """A face walking across the wall, absent from the frames in ``gone``."""
+    places = [(60.0 + step * at, 70.0) for at in range(count)]
+    frames = [
+        _corridor(where, face=at not in gone)
+        for at, where in enumerate(places)
+    ]
+    return frames, places
+
+
+class _Spotter:
+    """A detector that knows each frame by sight, and counts what it saw.
+
+    It answers from the frame it is handed rather than from how many times
+    it has been called, because the whole point of this section is that it
+    is **not** called for every frame.
+    """
+
+    def __init__(self, frames, places, blind: tuple[int, ...] = (),
+                 crowded: tuple[int, ...] = ()) -> None:
+        self._said = {}
+        for at, (frame, where) in enumerate(zip(frames, places)):
+            if at in blind:
+                self._said[id(frame)] = []
+            elif at in crowded:
+                self._said[id(frame)] = [_box(where), _box((10.0, 10.0))]
+            else:
+                self._said[id(frame)] = [_box(where)]
+        self.shown: list[np.ndarray] = []
+
+    def faces(self, frame: np.ndarray) -> list[Face]:
+        self.shown.append(frame)
+        return self._said[id(frame)]
+
+
+def _box(at: tuple[float, float]) -> Face:
+    x, y = at
+    return Face(
+        box=(int(x), int(y), FACE_SIDE, FACE_SIDE),
+        score=0.8,
+        landmarks=np.array(
+            [[x + 18, y + 21], [x + 42, y + 21], [x + 30, y + 33],
+             [x + 21, y + 45], [x + 39, y + 45]],
+            dtype=np.float32,
+        ),
+    )
+
+
+def test_a_box_arrives_on_every_frame_though_the_detector_saw_one_in_five():
+    frames, places = _approach(10)
+    spotter = _Spotter(frames, places)
+
+    take = Take.of(frames, _even(10, 12.6), spotter, every=5)
+
+    assert len(spotter.shown) == 2
+    assert take.count == 10
+    assert take.dropped == 0
+
+
+def test_a_carried_box_lands_where_the_face_really_went():
+    frames, places = _approach(5)
+
+    take = Take.of(frames, _even(5, 12.6), _Spotter(frames, places), every=5)
+
+    for face, where in zip(take.faces, places):
+        assert abs(face.box[0] - where[0]) <= 2
+        assert abs(face.box[1] - where[1]) <= 2
+
+
+def test_only_the_frames_the_detector_itself_read_are_handed_to_the_landmarks():
+    # ``micro_motion`` and ``parallax`` read the five landmarks, and a
+    # carried face's are the anchor's moved along: a face that stirred by
+    # exactly nothing, which is what a photograph looks like.
+    frames, places = _approach(10)
+
+    take = Take.of(frames, _even(10, 12.6), _Spotter(frames, places), every=5)
+
+    assert take.count == 10
+    assert take.detected.count == 2
+    assert take.detected.times == (0.0, 5 / 12.6)
+    assert not any(isinstance(face, Carried) for face in take.detected.faces)
+    assert sum(isinstance(face, Carried) for face in take.faces) == 8
+
+
+def test_a_frame_whose_track_was_lost_is_dropped_rather_than_guessed_at():
+    # The face steps out of the picture for two frames in the middle of a
+    # gap. A take that carried a box over those frames would hand the pulse
+    # a stretch of wall to read a heartbeat in.
+    frames, places = _approach(5, gone=(2, 3))
+
+    take = Take.of(frames, _even(5, 12.6), _Spotter(frames, places), every=5)
+
+    assert take.count == 3
+    assert take.dropped == 2
+    assert [found for _, found in take.missed] == [0, 0]
+
+
+def test_a_track_recovers_from_one_frame_it_could_not_hold():
+    # One frame lost is one frame lost: the anchor is still good and the
+    # face is still where it was.
+    frames, places = _approach(5, gone=(2,))
+
+    take = Take.of(frames, _even(5, 12.6), _Spotter(frames, places), every=5)
+
+    assert take.count == 4
+    assert take.dropped == 1
+
+
+def test_a_detection_that_found_nobody_leaves_nothing_to_carry():
+    frames, places = _approach(5)
+
+    take = Take.of(
+        frames, _even(5, 12.6), _Spotter(frames, places, blind=(0,)), every=5
+    )
+
+    assert take.empty
+    assert take.dropped == 5
+
+
+def test_a_crowded_detection_leaves_nothing_to_carry_either():
+    # Whose face would be followed?
+    frames, places = _approach(5)
+
+    take = Take.of(
+        frames, _even(5, 12.6), _Spotter(frames, places, crowded=(0,)), every=5
+    )
+
+    assert take.empty
+    assert take.crowded == 1
+    assert take.dropped == 5
+
+
+def test_a_detection_nothing_can_be_carried_from_keeps_its_own_frame():
+    # The detector's box "may run off the frame", in its own words. A box
+    # whose middle is outside the picture is an ordinary afternoon at a
+    # peephole, and it must cost the gap rather than the doorbell.
+    frames, places = _approach(5)
+    spotter = _Spotter(frames, places)
+    spotter._said[id(frames[0])] = [
+        Face(box=(400, 400, 60, 60), score=0.8,
+             landmarks=np.zeros((5, 2), np.float32))
+    ]
+
+    take = Take.of(frames, _even(5, 12.6), spotter, every=5)
+
+    assert take.count == 1
+    assert take.dropped == 4
+    assert take.faces[0].box == (400, 400, 60, 60)
+
+
+def test_nothing_is_carried_further_than_the_carry_was_measured():
+    frames, places = _approach(FOLLOW_REACH + 3, step=0.0)
+
+    take = Take.of(
+        frames,
+        _even(FOLLOW_REACH + 3, 30.0),
+        _Spotter(frames, places),
+        every=FOLLOW_REACH + 3,
+    )
+
+    assert take.count == FOLLOW_REACH + 1
+    assert take.dropped == 2
+
+
+def test_the_light_is_read_from_the_frames_the_detector_never_saw():
+    # The corridor light blowing the picture out and the detector losing
+    # the face are the same instant, and detecting one frame in five must
+    # not make the exposure's own transition one fifth as visible.
+    frames, times = _arrival(rate=12.6)
+    detector = _blind_to_blown(frames)
+
+    take = Take.of(frames, times, detector, every=5)
+
+    assert take.settled is not None
+    assert len(detector.shown) < len(frames)
+
+
+def test_detecting_every_frame_asks_a_face_for_nothing_but_its_own_box():
+    """The old path reads no more of a face than it ever did.
+
+    ``face/worker.py``'s own tests hand this layer a stand-in face with a
+    box and five landmarks and nothing else, which is all a take has ever
+    needed of one. Starting a track on it would read its ``score`` -- a
+    behaviour change dressed up as an optimisation, and one that would have
+    gone unnoticed until a caller's own stand-in broke.
+    """
+    bare = SimpleNamespace(box=(0, 0, 4, 4), landmarks=[(0.0, 0.0)] * 5)
+
+    class Bare:
+        def faces(self, frame):
+            return [bare]
+
+    take = Take.of([_flat(90)] * 3, _even(3), Bare())
+
+    assert take.count == 3
+    assert take.faces[0] is bare
+
+
+def test_detecting_every_frame_is_the_path_that_was_always_there():
+    frames, places = _approach(6)
+
+    take = Take.of(frames, _even(6, 12.6), spotter := _Spotter(frames, places))
+
+    assert len(spotter.shown) == 6
+    assert not any(isinstance(face, Carried) for face in take.faces)
+    assert take.detected.count == take.count
+
+
+#: A head walking across a doorway with a heart behind it, built the way
+#: ``tests/vision/test_pulse.py`` builds one -- the same colours, the same
+#: five counts of green, the same grain -- and then moved, so that a carried
+#: box has something to get wrong. It is the one measure that reads *inside*
+#: the box frame by frame, which is what a drifting box would poison, and the
+#: only way to ask it here is to give it a run it can actually read: four
+#: seconds at thirty frames a second clears its own gate with room to spare.
+_BEAT = np.array([2.0, 5.0, 1.0])
+_SKIN = np.array([120.0, 140.0, 175.0])
+_HAIR = np.array([40.0, 45.0, 55.0])
+_DOORWAY = np.array([60.0, 70.0, 80.0])
+_HEAD = 24
+
+
+def _beating(count: int = 120, rate: float = 30.0, beat: float = 1.2,
+             step: float = 0.35, grow: float = 10.0, seed: int = 11):
+    """``count`` frames of one head, beating, moving and nearing the lens.
+
+    It **grows** across the run, which is what a visitor walking up to a door
+    really does and is the one thing the carry handles in three discrete
+    steps rather than continuously. A head that only slid would be followed
+    exactly and the comparison below would be asking nothing.
+    """
+    rng = np.random.default_rng(seed)
+    doorway = rng.uniform(0.6, 1.4, (72, 96, 3))
+    frames, times, faces = [], [], []
+    for at in range(count):
+        when = at / rate
+        left = int(round(12 + step * at))
+        side = int(round(_HEAD + grow * at / max(count - 1, 1)))
+        # The head's own pattern, in the head's own coordinates, so that it
+        # is the same hair at every size rather than a new one each frame.
+        across = np.linspace(0, 1, side)[None, :, None]
+        down = np.linspace(0, 1, side)[:, None, None]
+        hair = 0.7 + 0.6 * (np.sin(9 * across) * np.cos(7 * down) > 0)
+        frame = _DOORWAY * doorway
+        frame[24 : 24 + side, left : left + side] = _HAIR * hair
+        skin = _SKIN + _BEAT * np.cos(2 * np.pi * beat * when)
+        # Well inside the box rather than exactly half of it: the measure
+        # refuses a thing that moves right up to the edge of its box, and a
+        # fixture built on that edge would be testing the fixture.
+        inset, wide = int(side * 0.3), int(side * 0.4)
+        frame[
+            24 + inset : 24 + inset + wide,
+            left + inset : left + inset + wide,
+        ] = skin
+        frames.append(
+            np.clip(
+                frame + rng.normal(0, 1.5, frame.shape), 0, 255
+            ).astype(np.uint8)
+        )
+        times.append(when)
+        faces.append(
+            Face(
+                box=(left, 24, side, side),
+                score=0.9,
+                landmarks=np.zeros((5, 2), np.float32),
+            )
+        )
+    return frames, times, faces
+
+
+class _Seen:
+    """A detector that answers with the face really in the frame it is shown."""
+
+    def __init__(self, frames, faces) -> None:
+        self._said = {id(frame): [face] for frame, face in zip(frames, faces)}
+        self.shown: list[np.ndarray] = []
+
+    def faces(self, frame: np.ndarray) -> list[Face]:
+        self.shown.append(frame)
+        return self._said[id(frame)]
+
+
+@pytest.mark.parametrize("every", [2, 3])
+def test_the_pulse_reads_the_same_through_a_carried_box(every):
+    # The measure that would be poisoned first, asked the same question
+    # twice over the same run. On the owner's own arrival the pulse refuses
+    # on both paths alike -- 12.6 frames a second is too slow for it -- so
+    # the only place it can be asked at all is a run made for it.
+    frames, times, faces = _beating()
+
+    whole = Take.of(frames, times, _Seen(frames, faces))
+    followed = Take.of(frames, times, _Seen(frames, faces), every=every)
+
+    first = pulse(whole.frames, whole.faces, whole.times, DAYLIGHT)
+    second = pulse(followed.frames, followed.faces, followed.times, DAYLIGHT)
+    assert first.score is not None, first.why
+    assert second.score is not None, second.why
+    # A twentieth, where over a gap this short the carried box here is the
+    # detector's own box to the pixel and the difference is 0.0000. The bar
+    # is not tighter than that because the evidence behind it is not: over
+    # the owner's own arrival the single-frame liveness model moved by
+    # 0.0025 and micro-motion by 0.0026 between the two paths, and a
+    # tolerance stated tighter than its evidence is a trap for whoever next
+    # runs this on another machine's rounding.
+    assert abs(first.score - second.score) < 0.05
+
+
+@pytest.mark.parametrize("every", [4, 5])
+def test_a_wider_gap_makes_the_pulse_refuse_rather_than_answer_differently(
+    every,
+):
+    """The honest shape of what a carried box costs the pulse.
+
+    Four frames and more from its anchor the carry picks the size off a
+    ladder of three -- 0.90, 1.00 and 1.11 of the anchor's box -- and on a
+    head that is growing steadily, that box steps rather than glides. It
+    lands within two pixels of the detector's own either way, and the
+    measure's own check on what the corners of the box are doing stops
+    trusting it. **It refuses; it does not answer differently**, which is
+    the only property worth promising here.
+
+    The track itself is in no trouble: every frame of the run is still kept.
+    """
+    frames, times, faces = _beating()
+
+    whole = Take.of(frames, times, _Seen(frames, faces))
+    followed = Take.of(frames, times, _Seen(frames, faces), every=every)
+
+    assert followed.count == len(frames)
+    assert pulse(whole.frames, whole.faces, whole.times, DAYLIGHT).score
+    refused = pulse(
+        followed.frames, followed.faces, followed.times, DAYLIGHT
+    )
+    assert refused.score is None
+    assert "box" in refused.why
+
+
+def test_the_frames_handed_on_by_a_followed_run_are_the_arrays_that_came_in():
+    frames, places = _approach(5)
+
+    take = Take.of(frames, _even(5, 12.6), _Spotter(frames, places), every=5)
+
+    for kept in take.frames:
+        assert any(kept is given for given in frames)
+
+
+# ===========================================================================
 # A caller's own mistakes
 # ===========================================================================
+
+
+@pytest.mark.parametrize("every", [0, -1])
+def test_a_run_that_detects_on_no_frame_at_all_is_refused(every):
+    with pytest.raises(ValueError, match="every"):
+        Take.of([_flat(90)], [0.0], _Detector([1]), every=every)
 
 
 def test_a_time_for_every_frame_is_required():
