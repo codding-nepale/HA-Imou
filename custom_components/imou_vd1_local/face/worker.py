@@ -363,12 +363,16 @@ def _measured(engine, models, header: dict):
 #: afternoon, from filling a reply header.
 MOST_FACES = 6
 
-#: How alike two vectors of one face, taken seconds apart in one run, have
-#: to be before they are called one person. Two pictures of the same
-#: face a second apart are far closer than two of different people, so
-#: this is set where a swap cannot pass rather than where a turn of the
-#: head fails.
-SAME_FACE = 0.80
+#: How far a face may jump between two consecutive frames -- across, or
+#: in size -- as a share of its own size, before the run is called two
+#: faces rather than one.
+#:
+#: Measured, not chosen: over a real arrival at a real door the centre
+#: moved a median of 0.035 and at worst 0.31, and the size changed a
+#: median of 0.022 and at worst 0.29. This is 0.5, which that arrival
+#: never approaches, and which a face put in another's place would have
+#: to be remarkably well aimed to stay under.
+FURTHEST_JUMP = 0.5
 
 
 def _seen(engine, models, take, judged) -> dict:
@@ -405,42 +409,62 @@ def _seen(engine, models, take, judged) -> dict:
 def _one_identity(engine, stretch):
     """One identity for the whole run, or none at all.
 
-    **Identity has to be measured over the same frames liveness was.**
-    Taking the vector off the last frame alone opened a door this layer
-    exists to close: be a living person for the run, hold a photograph of
-    whoever lives here up for the final frame, and the answer comes back
-    "it is them, and they were really there". The two halves of that
-    sentence would have been about two different faces.
+    **Identity has to be bound to the frames liveness was measured over.**
+    Taking a vector off one frame and nothing else opens the door this
+    layer exists to close: be a living person for the run, hold a
+    photograph of whoever lives here up for one frame, and the two halves
+    of "it is them, and they were really there" are about two faces.
 
-    So three frames across the settled stretch -- its first, its middle
-    and its last -- and they must agree with each other. If they do not,
-    the face changed during the run, and the honest answer about who it
-    was is none.
+    **The binding is geometry, not resemblance, and that correction cost
+    a measurement to find.** The first draft required the vector taken at
+    the start, the middle and the end of a run to agree with each other.
+    Run against a real arrival at a real door, those three agreed to
+    0.267 where the bar was 0.80 -- so it would have refused to name
+    every genuine visitor. A person walking up does not look like herself
+    to a recogniser: far and blurry at the start, close and turned to the
+    lock at the end. Measured over that arrival, a face agrees with
+    itself to a **median of 0.36** and at worst to nothing at all.
 
-    Nothing is said either when any frame of the stretch held more than
-    one face. "Whose pulse" is the question the run already refuses on;
-    "whose name" is the same question, and a second person in shot is
-    exactly how one face is made to answer for another.
+    What a real face does do is move smoothly. Measured over the same
+    arrival, between consecutive kept frames the centre moves 3.5 % of
+    the face across and 31 % at the very worst, and the size changes 2 %
+    and 29 % at the worst. A face replaced by one held up on a card
+    appears somewhere else, or at another size, or both. So the track has
+    to be unbroken, and the vector is taken from the frame that shows the
+    face largest -- the one a recogniser has the best chance with.
     """
     if stretch.crowded:
         return None
-    count = len(stretch.frames)
-    # The frames liveness was scored on, and both ends of the run besides.
-    # Identity has to be checked on the very frames the other half of the
-    # sentence was measured over -- a sample that misses them leaves a gap
-    # between "they were alive" and "it was them" for a face to be swapped
-    # into.
-    picked = sorted(
-        {0, count - 1}
-        | {at * count // SINGLE_FRAMES for at in range(SINGLE_FRAMES)}
-    )
+    faces = stretch.faces
+    if not _unbroken(faces):
+        return None
+    best = max(range(len(faces)), key=lambda at: max(faces[at].box[2], faces[at].box[3]))
     namer = engine.open_namer()
-    vectors = [namer.vector(stretch.frames[at], stretch.faces[at]) for at in picked]
-    for at in range(1, len(vectors)):
-        if engine.similarity(vectors[0], vectors[at]) < SAME_FACE:
-            return None
-    # The last of them: the one closest to now, among three that agree.
-    return [float(one) for one in vectors[-1]]
+    return [float(one) for one in namer.vector(stretch.frames[best], faces[best])]
+
+
+def _unbroken(faces) -> bool:
+    """Whether one face moved through these frames, rather than two.
+
+    Both bars are set where a measured arrival does not reach them, with
+    room to spare: the worst real jump was 0.31 of a face across and 0.29
+    in size, and these are 0.50. They are here to catch a face put in
+    another's place, not to referee somebody turning their head.
+    """
+    for before, after in zip(faces, faces[1:]):
+        size = max(
+            before.box[2], before.box[3], after.box[2], after.box[3], 1
+        )
+        across = (
+            (before.box[0] + before.box[2] / 2 - after.box[0] - after.box[2] / 2) ** 2
+            + (before.box[1] + before.box[3] / 2 - after.box[1] - after.box[3] / 2) ** 2
+        ) ** 0.5
+        grew = abs(
+            max(after.box[2], after.box[3]) - max(before.box[2], before.box[3])
+        )
+        if across / size > FURTHEST_JUMP or grew / size > FURTHEST_JUMP:
+            return False
+    return True
 
 
 def answer(engine, models, header: dict, frames: list):

@@ -1088,11 +1088,21 @@ def test_landmarks_that_are_not_the_five_expected_give_no_spacing(landmarks):
     assert module._apart(landmarks) == 0.0
 
 
-# -- identity measured over the same frames liveness was ---------------------
+# -- identity bound to the run by geometry -----------------------------------
+#
+# The first version of this bound it by resemblance: the vector at the
+# start, the middle and the end had to agree. Run against a real arrival
+# it refused every genuine visitor -- a person walking up does not look
+# like herself to a recogniser, far and blurry at one end and turned to
+# the lock at the other. What a real face does do is move smoothly.
+
+
+def _face(x, y, side):
+    return SimpleNamespace(box=(x, y, side, side), landmarks=[(0.0, 0.0)] * 5)
 
 
 def _stretch(faces, crowded=0):
-    """A settled stretch of a take, as `_seen` reads one."""
+    """A settled stretch of a take, as `_one_identity` reads one."""
     return SimpleNamespace(
         frames=[np.full((8, 8, 3), at, np.uint8) for at in range(len(faces))],
         faces=list(faces),
@@ -1100,61 +1110,78 @@ def _stretch(faces, crowded=0):
     )
 
 
-def _namer(by_frame):
-    """A stand-in SFace: one vector per frame, chosen by the test."""
+def _engine(seen=None):
+    """A stand-in SFace that records which frame it was given."""
+    seen = [] if seen is None else seen
 
     class Namer:
         def vector(self, frame, face):
-            return by_frame[int(frame[0, 0, 0])]
+            seen.append((int(frame[0, 0, 0]), face.box))
+            return np.asarray([1.0, 0.0], dtype=np.float32)
 
-    return Namer()
-
-
-def _engine(by_frame):
-    return SimpleNamespace(
-        open_namer=lambda: _namer(by_frame),
-        similarity=lambda a, b: float(np.dot(a, b)),
-    )
+    return SimpleNamespace(open_namer=lambda: Namer()), seen
 
 
-def _unit(*values):
-    vector = np.asarray(values, dtype=np.float32)
-    return vector / np.linalg.norm(vector)
+def _walking_up(count=9):
+    """A face growing and drifting as somebody comes closer, smoothly."""
+    return [_face(100 - at * 3, 50 - at * 2, 40 + at * 6) for at in range(count)]
 
 
-ME = _unit(1.0, 0.0)
-SOMEBODY_ELSE = _unit(0.0, 1.0)
+def test_a_face_walking_up_gives_an_identity():
+    """The case the first version refused.
 
-
-def test_one_face_through_a_run_gives_one_identity():
+    Measured over a real arrival, a face agrees with itself to a median
+    of 0.36 and at worst to nothing. Any bar on resemblance across a run
+    turns away the people who live here.
+    """
     module = _load_worker()
-    stretch = _stretch([object()] * 9)
+    engine, _seen = _engine()
 
-    got = module._one_identity(_engine([ME] * 9), stretch)
-
-    assert got == pytest.approx(list(ME))
+    assert module._one_identity(engine, _stretch(_walking_up())) is not None
 
 
-def test_a_face_swapped_at_the_end_of_a_run_gives_no_identity():
+def test_the_vector_is_taken_where_the_face_is_largest():
+    # The frame a recogniser has the best chance with.
+    module = _load_worker()
+    engine, seen = _engine()
+    faces = _walking_up()
+
+    module._one_identity(engine, _stretch(faces))
+
+    assert seen == [(len(faces) - 1, faces[-1].box)]
+
+
+def test_a_face_put_in_anothers_place_gives_no_identity():
     """The attack this binding exists for.
 
     Be a living person for the run, hold a photograph of whoever lives
-    here up for the final frame, and the old code answered "it is them,
-    and they were really there" -- two halves of a sentence about two
-    different faces.
+    here up partway through, and the old code answered "it is them, and
+    they were really there".
     """
     module = _load_worker()
-    stretch = _stretch([object()] * 9)
-    swapped = [SOMEBODY_ELSE] * 8 + [ME]
+    faces = _walking_up()
+    # One frame where the face is suddenly somewhere else entirely.
+    faces[4] = _face(500, 400, 60)
 
-    assert module._one_identity(_engine(swapped), stretch) is None
+    assert module._one_identity(_engine()[0], _stretch(faces)) is None
 
 
-def test_a_face_swapped_at_the_start_gives_no_identity_either():
+def test_a_face_that_changes_size_at_a_stroke_gives_no_identity():
     module = _load_worker()
-    stretch = _stretch([object()] * 9)
+    faces = _walking_up()
+    faces[5] = _face(faces[5].box[0], faces[5].box[1], 400)
 
-    assert module._one_identity(_engine([ME] + [SOMEBODY_ELSE] * 8), stretch) is None
+    assert module._one_identity(_engine()[0], _stretch(faces)) is None
+
+
+def test_a_jump_right_on_the_bar_is_still_one_face():
+    # A bar is a bar, not a gap.
+    module = _load_worker()
+    side = 100
+    moved = int(side * module.FURTHEST_JUMP)
+    faces = [_face(0, 0, side), _face(moved, 0, side)]
+
+    assert module._one_identity(_engine()[0], _stretch(faces)) is not None
 
 
 def test_a_second_person_in_shot_gives_no_identity():
@@ -1162,32 +1189,5 @@ def test_a_second_person_in_shot_gives_no_identity():
     # name" is the same question, and somebody standing behind is exactly
     # how one face is made to answer for another.
     module = _load_worker()
-    stretch = _stretch([object()] * 9, crowded=2)
 
-    assert module._one_identity(_engine([ME] * 9), stretch) is None
-
-
-def test_the_identity_is_measured_across_the_run_and_not_on_one_frame():
-    module = _load_worker()
-    asked: list[int] = []
-    stretch = _stretch([object()] * 9)
-
-    class Namer:
-        def vector(self, frame, face):
-            asked.append(int(frame[0, 0, 0]))
-            return ME
-
-    module._one_identity(
-        SimpleNamespace(
-            open_namer=lambda: Namer(), similarity=lambda a, b: 1.0
-        ),
-        stretch,
-    )
-
-    # Both ends of the run, and every frame liveness was scored on. A
-    # sample that missed those would leave a gap between "they were
-    # alive" and "it was them" for a face to be swapped into.
-    module = _load_worker()
-    assert asked == sorted(
-        {0, 8} | {at * 9 // module.SINGLE_FRAMES for at in range(module.SINGLE_FRAMES)}
-    )
+    assert module._one_identity(_engine()[0], _stretch(_walking_up(), crowded=2)) is None
