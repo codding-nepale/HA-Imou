@@ -205,6 +205,38 @@ that a fixture built by someone who already believes the measure always
 agrees with it. **The first real frames of a visitor turning their head
 should be put through this before any bar is set.**
 
+**Depth from the walk rather than from a turn was measured here and is not
+in this file.** The trigger is motion in a corridor, so a visitor is already
+coming at the lens, and a head was expected to deform as it neared -- the
+nose closing faster than the ears -- while a print carried closer grew as a
+similarity. Of the five points a detector gives, the only one out of the
+plane is the nose, and the nose sits at the lateral centre of a face, so a
+thing closing along its own line of sight closes **without deforming**.
+Measured on the canonical head through a pinhole: a walk from two metres to
+half a metre dead on the axis, fourfold larger by the end, leaves 0.000 --
+which is a print's own answer -- while the same walk three hundred
+millimetres to one side leaves 0.72, and crossing the field at one metre
+without approaching at all leaves 0.70. Such a measure reads the face's
+**bearing**; a walk supplies one only by changing it.
+
+Read anyway, it does separate: on the owner's own arrival a living person
+leaves 2.58 of a face where thirty-six flat prints carried up her own path
+-- through this peephole's own lens, laid into its own corridor and read by
+the real detector -- leave a deepest 1.14 and a median of nothing. It is
+still not here, for three things measured beside that one. 2.58 is three
+times the 0.85 a real head can show at this door, and neither the lens
+(0.056 on a flat print through a field half again as wide), nor motion blur
+(a deepest 0.24 on prints smeared by a whole frame's travel), nor the
+renderer accounts for the difference. A panel replaying that same arrival
+leaves 1.0 to 1.6, and the gap there is the renderer's own losses rather
+than anything about the attack. And the stirring above reads the same
+arrival 0.961 against those same prints' median 0.000 -- so a second
+measure that speaks where the first speaks, and is defeated by the same
+replay, is one measure counted twice, which is the opposite of what a
+verdict wanting two witnesses needs. The numbers, and which of them came
+from a real camera, are in
+``docs/superpowers/records/2026-12-27-depth-from-the-approach.md``.
+
 Nothing here is calibration. Where the bar between a stir and no stir lies,
 and where the bar between flat and deep lies, are numbers for a real door to
 settle, and they live with the other bars.

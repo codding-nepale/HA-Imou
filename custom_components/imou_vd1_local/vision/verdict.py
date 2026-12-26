@@ -151,6 +151,19 @@ UNDETERMINED = "undetermined"
 # a line that loud leaks past the band's edge. Its own prose carries the rest
 # of the numbers, and so does
 # docs/superpowers/records/2026-12-26-the-beat-a-screen-leaves-in-time.md.
+#
+# **The depth of an approach is not among them either**, and it was not
+# written: measured, a head closing along the lens's own axis deforms not at
+# all in five landmarks, since the only one out of the plane is the nose and
+# the nose sits at the lateral centre of a face. What the reading follows is
+# the face's bearing. On the owner's own arrival it does separate her from
+# flat prints carried up her path -- 2.58 of a face against a deepest 1.14 --
+# but 2.58 is three times the depth a head can show at this door with nothing
+# accounting for it, a panel replaying that arrival leaves 1.0 to 1.6, and
+# `micro_motion` separates the same material further: 0.961 against a median
+# of 0.000. A second witness that speaks only where the first already speaks,
+# and falls to the same replay, is one witness counted twice. See
+# docs/superpowers/records/2026-12-27-depth-from-the-approach.md.
 MEASURES = ("pulse", "micro_motion", "parallax", "moire")
 
 # How many frames of a run the light is read from when it has to be read
