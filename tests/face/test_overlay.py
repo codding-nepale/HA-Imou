@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import sys
+import time
 import types
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -141,14 +142,54 @@ def test_the_label_of_a_face_at_the_top_stays_inside_the_picture():
     assert columns.min() < 560, "the label was cut instead of moved left"
 
 
-def test_every_face_is_boxed_and_only_the_largest_is_labelled():
+def test_several_faces_are_boxed_and_none_is_given_the_verdict_or_the_name():
+    # Nothing says which of them was judged, so none is said to be.
     still = picture(640, 360)
     small, large = face(50, 200, 40, 40), face(300, 200, 100, 100)
-    drawn = overlay.draw(still, [small, large], verdict(), "Alice", 1.0)
+    drawn = overlay.draw(still, [small, large], verdict(SPOOF), "Alice", 1.0)
     marked = changed(still, drawn)
     assert marked[220, 50] and marked[250, 300]
-    assert marked[150:199, 300:400].any()
-    assert not marked[:199, :200].any()
+    assert not marked[:199].any()
+    assert not (drawn == overlay.COLOURS[SPOOF]).all(axis=2).any()
+    assert np.array_equal(
+        drawn,
+        overlay.draw(still, [small, large], verdict(LIVE), None, 1.0),
+    )
+
+
+def test_the_age_is_written_beside_the_verdict():
+    still = picture(640, 360)
+    box = [face(200, 200, 80, 80)]
+
+    def said(age, name=None) -> np.ndarray:
+        return overlay.draw(
+            still, box, verdict(), name, 1.0, age=age
+        )
+
+    assert changed(still, said(40.0))[:199].sum() > changed(
+        still, said(None)
+    )[:199].sum()
+    assert not np.array_equal(said(40.0), said(90.0))
+    # The very characters, in the dots the name line is written in.
+    drawn = said(40.0, "LIVE 0.87 -40S")
+
+    def letters(colour) -> np.ndarray:
+        dots = (drawn == colour).all(axis=2)[:199]
+        return dots[dots.any(axis=1)][:, dots.any(axis=0)]
+
+    assert np.array_equal(
+        letters(overlay.COLOURS[LIVE]), letters((255, 255, 255))
+    )
+
+
+def test_the_age_is_written_where_several_faces_are_boxed():
+    # Old boxes must look old, whether or not one of them carries a verdict.
+    still = picture(640, 360)
+    boxes = [face(50, 200, 40, 40), face(300, 200, 100, 100)]
+    fresh = overlay.draw(still, boxes, verdict(), None, 1.0)
+    aged = overlay.draw(still, boxes, verdict(), None, 1.0, age=40.0)
+    assert changed(fresh, aged)[:30, :80].any()
+    assert not changed(fresh, aged)[40:].any()
 
 
 def test_no_face_draws_nothing():
@@ -241,22 +282,37 @@ def a_camera(camera, hass, options: dict, *, waking: bool = False):
     return made
 
 
-def see(made) -> None:
-    made.show_sighting([face(200, 100, 100, 100)], verdict(SPOOF), "Alice", 1.0)
+def see(made, captured: float | None = None) -> None:
+    made.show_sighting(
+        [face(200, 100, 100, 100)],
+        verdict(SPOOF),
+        "Alice",
+        1.0,
+        time.monotonic() if captured is None else captured,
+    )
 
 
-async def test_nothing_is_drawn_when_the_setting_is_off(camera, hass, monkeypatch):
-    # Not so much as imported, which would bring numpy with it.
-    monkeypatch.setitem(
-        sys.modules, "custom_components.imou_vd1_local.face.overlay", None
-    )
-    monkeypatch.delattr(
-        "custom_components.imou_vd1_local.face.overlay", raising=False
-    )
+async def test_nothing_is_drawn_when_the_setting_is_off(
+    camera, hass, monkeypatch
+):
+    # Watched rather than inferred from the answer: a drawing that fails also
+    # gives the picture back as it was.
+    drawing = MagicMock(return_value=b"drawn")
+    monkeypatch.setattr(camera.VD1Camera, "_draw_sighting", drawing)
+    name = "custom_components.imou_vd1_local.face.overlay"
+    monkeypatch.delitem(sys.modules, name)
+    monkeypatch.delattr(name)
     for options in ({}, {CONF_FACE_DEBUG: False}):
         made = a_camera(camera, hass, options)
         see(made)
         assert await made.async_camera_image() is made._last_image
+    drawing.assert_not_called()
+    # Not so much as imported, which would bring numpy with it.
+    assert name not in sys.modules
+    # And the watch is on the right door.
+    made = a_camera(camera, hass, {CONF_FACE_DEBUG: True})
+    see(made)
+    assert await made.async_camera_image() == b"drawn"
 
 
 async def test_the_setting_draws_on_what_is_served_and_keeps_the_frame(camera, hass):
@@ -272,9 +328,30 @@ async def test_the_setting_draws_on_what_is_served_and_keeps_the_frame(camera, h
     # A spoof is red, which tells the channels were not swapped on the way.
     assert red > 180 and green < 80 and blue < 80
 
-    # The assistants' camera serves the same picture.
+
+
+async def test_the_assistants_are_never_shown_the_overlay(camera, hass):
+    # A voice assistant asking for a doorbell picture did not ask who it is.
+    made = a_camera(camera, hass, {CONF_FACE_DEBUG: True})
+    see(made)
     assistant = camera.VD1AssistantCamera(made._runtime, made)
-    assert await assistant.async_camera_image() == served
+    assert await assistant.async_camera_image() is made._last_image
+    assert await made.async_camera_image() != made._last_image
+
+
+async def test_the_age_is_from_the_capture_and_the_stay_from_the_showing(
+    camera, hass, monkeypatch
+):
+    now = [1000.0]
+    monkeypatch.setattr(camera.time, "monotonic", lambda: now[0])
+    drawing = MagicMock(return_value=b"drawn")
+    monkeypatch.setattr(camera.VD1Camera, "_draw_sighting", drawing)
+    made = a_camera(camera, hass, {CONF_FACE_DEBUG: True})
+    # Judged long after it was taken: still shown, and said to be old.
+    see(made, captured=960.0)
+    now[0] += 5.0
+    assert await made.async_camera_image() == b"drawn"
+    assert drawing.call_args.args[-1] == 45.0
 
 
 async def test_an_old_sighting_is_let_go(camera, hass, monkeypatch):

@@ -1,7 +1,9 @@
 """What the engine saw, drawn where it saw it: the owner's debug picture.
 
-A box round each face, and on the largest one the word of the verdict, its
-score, and the name where somebody was recognised.
+A box round each face. Where there is one, the word of the verdict, its score,
+how old the pictures it was judged from are, and the name where somebody was
+recognised. Where there are several, nothing says which was judged, so none
+is given a word or a name: the boxes are plain and only the age is written.
 
 **The picture and the engine do not share a coordinate system.** The tap hands
 the engine frames 640 wide, the still is up to 2880, and a face's box is in the
@@ -35,6 +37,7 @@ COLOURS = {
     UNDETERMINED: (0, 180, 255),
 }
 _PLATE = (20, 20, 20)
+# The name, and whatever is said of no face in particular.
 _NAME = (255, 255, 255)
 _LONGEST_NAME = 24
 
@@ -63,13 +66,18 @@ def draw(
     verdict: Verdict,
     name: str | None,
     scale: float,
+    *,
+    age: float | None = None,
 ) -> np.ndarray:
     """A copy of ``picture`` with each face boxed and the verdict written.
 
     ``picture`` is ``(height, width, 3)`` ``uint8``, blue first. ``faces`` are
     in the pixels of the frames the engine was given, and ``scale`` is how
-    many pixels of ``picture`` one of those is. A verdict is about one face,
-    so where there are several only the largest carries it and the name.
+    many pixels of ``picture`` one of those is. ``age`` is how many seconds
+    ago the frames were taken.
+
+    A verdict is about one face. For it and the name to be written, pass the
+    face that was judged and no other.
     """
     if not (math.isfinite(scale) and scale > 0):
         raise ValueError(f"the scale must be a positive number, not {scale!r}")
@@ -78,7 +86,9 @@ def draw(
         return drawn
     height, width = drawn.shape[:2]
     line = max(2, width // 480)
-    colour = COLOURS[verdict.name]
+    judged = len(faces) == 1
+    colour = COLOURS[verdict.name] if judged else _NAME
+    since = "" if age is None else f"-{round(max(0.0, age))}S"
     boxes = []
     for face in faces:
         x, y, wide, tall = (round(one * scale) for one in face.box)
@@ -88,12 +98,15 @@ def draw(
         _fill(drawn, x, y, x + line, y + tall, colour)
         _fill(drawn, x + wide - line, y, x + wide, y + tall, colour)
 
-    left, top, right, bottom = max(
-        boxes, key=lambda box: (box[2] - box[0]) * (box[3] - box[1])
-    )
+    if not judged:
+        if since:
+            _label(drawn, [(since, _NAME)], 0, 0)
+        return drawn
+    left, top, right, bottom = boxes[0]
     if right <= 0 or bottom <= 0 or left >= width or top >= height:
         return drawn  # no face to be seen, so nothing to write beside it
-    lines = [(_plain(f"{verdict.name} {verdict.score:.2f}"), colour)]
+    said = f"{verdict.name} {verdict.score:.2f} {since}".rstrip()
+    lines = [(_plain(said), colour)]
     if name:
         lines.append((_plain(name)[:_LONGEST_NAME], _NAME))
     _label(drawn, lines, left, top)

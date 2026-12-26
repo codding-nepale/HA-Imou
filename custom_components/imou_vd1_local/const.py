@@ -751,6 +751,7 @@ FACE_LOOK_SECONDS = 7.7
 
 # The entry's option that puts the boxes on the still, off unless set.
 CONF_FACE_DEBUG = "face_debug"
-# How long after a run its boxes stay. The person moves on and the boxes do
-# not, so an old one over a later picture would say what was never seen.
+# How long after it is shown a run's boxes stay. **This does not bound how old
+# they are**: the analysis comes first and takes far longer than this. The age
+# written beside them, counted from the capture, is what says that.
 FACE_OVERLAY_SECONDS = 15.0

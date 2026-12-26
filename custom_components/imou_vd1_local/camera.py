@@ -339,19 +339,34 @@ class VD1Camera(VD1Entity, Camera):
         verdict: Verdict,
         name: str | None,
         scale: float,
+        captured: float,
     ) -> None:
         """Puts what the engine saw on the stills of the next few seconds.
 
         Only where the entry's ``face_debug`` option is on. ``scale`` is how
-        many pixels of the still one pixel of the engine's frames is. Held in
-        memory and nowhere else, and never drawn into the saved frame.
+        many pixels of the still one pixel of the engine's frames is.
+        ``captured`` is when the frames were taken, on ``time.monotonic``, and
+        not when the answer came: the age written beside the box is counted
+        from it. Pass the judged face alone for the verdict and the name to be
+        written. Held in memory and nowhere else, and never drawn into the
+        saved frame.
         """
-        self._sighting = (tuple(faces), verdict, name, scale, time.monotonic())
+        self._sighting = (
+            tuple(faces), verdict, name, scale, captured, time.monotonic()
+        )
 
     async def async_camera_image(
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
-        """Still image. Never wakes the device.
+        """Still image, with the debug overlay where it is wanted."""
+        # Asked before the still is made, with no await in between, so that
+        # this and ``_async_still`` cannot disagree about what was returned.
+        if self._runtime.stream.is_waking:
+            return await self._async_still()
+        return await self._async_with_sighting(await self._async_still())
+
+    async def _async_still(self) -> bytes | None:
+        """The still as it is. Never wakes the device.
 
         - waking: the loading screen, redrawn on every call so it animates;
         - streaming: the saved frame, refreshed at most every GRAB_INTERVAL;
@@ -370,21 +385,28 @@ class VD1Camera(VD1Entity, Camera):
             if now - self._last_grab >= GRAB_INTERVAL:
                 self._last_grab = now
                 await self._async_grab()
-        return await self._async_with_sighting(self._last_image)
+        return self._last_image
 
     async def _async_with_sighting(self, image: bytes | None) -> bytes | None:
         """``image``, with the debug overlay where it is wanted."""
         if self._sighting is None:
             return image
-        *sighting, seen = self._sighting
-        if time.monotonic() - seen > FACE_OVERLAY_SECONDS:
+        faces, verdict, name, scale, captured, shown = self._sighting
+        now = time.monotonic()
+        if now - shown > FACE_OVERLAY_SECONDS:
             self._sighting = None
             return image
         options = self.coordinator.config_entry.options
         if not image or not options.get(CONF_FACE_DEBUG, False):
             return image
         return await self.hass.async_add_executor_job(
-            self._draw_sighting, image, *sighting
+            self._draw_sighting,
+            image,
+            faces,
+            verdict,
+            name,
+            scale,
+            now - captured,
         )
 
     @staticmethod
@@ -394,6 +416,7 @@ class VD1Camera(VD1Entity, Camera):
         verdict: Verdict,
         name: str | None,
         scale: float,
+        age: float,
     ) -> bytes:
         """A new JPEG with the overlay, or ``jpeg`` itself if it cannot be."""
         try:
@@ -405,7 +428,7 @@ class VD1Camera(VD1Entity, Camera):
 
             picture = np.asarray(Image.open(io.BytesIO(jpeg)).convert("RGB"))
             drawn = overlay.draw(
-                picture[:, :, ::-1], faces, verdict, name, scale
+                picture[:, :, ::-1], faces, verdict, name, scale, age=age
             )
             out = io.BytesIO()
             Image.fromarray(drawn[:, :, ::-1].copy()).save(
@@ -583,7 +606,9 @@ class VD1AssistantCamera(VD1Camera):
     async def async_camera_image(
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
-        return await self._primary.async_camera_image(width, height)
+        # Never the overlay: an assistant is handed this picture by URL, and
+        # asking to see the door is not asking who is at it.
+        return await self._primary._async_still()
 
     @callback
     def _async_get_webrtc_client_configuration(self) -> WebRTCClientConfiguration:
