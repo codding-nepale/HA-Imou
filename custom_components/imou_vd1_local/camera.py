@@ -33,6 +33,7 @@ from .const import (
     ATTR_PREPARES,
     ATTR_WARMING,
     CONF_FACE_DEBUG,
+    FACE_DEBUG_DATA,
     DOMAIN,
     FACE_OVERLAY_SECONDS,
     PREPARE_GRACE,
@@ -640,25 +641,49 @@ class VD1FaceDebugCamera(VD1Entity, Camera):
         # What the engine last saw, and when.
         self._sighting: tuple | None = None
 
+    async def async_added_to_hass(self) -> None:
+        """Say where this camera is, so a run can hand it what it saw.
+
+        By device rather than by entry: a run holds the runtime, and the
+        runtime holds the coordinator that knows the device. Put here and
+        taken away below, so the shelf is empty exactly when the option is
+        off and the entity does not exist.
+        """
+        await super().async_added_to_hass()
+        self.hass.data.setdefault(FACE_DEBUG_DATA, {})[
+            self._runtime.coordinator.device_id
+        ] = self
+
+    async def async_will_remove_from_hass(self) -> None:
+        self.hass.data.get(FACE_DEBUG_DATA, {}).pop(
+            self._runtime.coordinator.device_id, None
+        )
+        await super().async_will_remove_from_hass()
+
     @callback
     def show_sighting(
         self,
         faces: Sequence[Face],
         verdict: Verdict,
         name: str | None,
-        scale: float,
+        frame_width: int,
         captured: float,
     ) -> None:
         """Puts what the engine saw on the stills of the next few seconds.
 
-        ``scale`` is how many pixels of the still one pixel of the engine's
-        frames is. ``captured`` is when the frames were taken, on
+        ``frame_width`` is how wide the frames the engine was given were,
+        and the scale is worked out from it **here**, against the still
+        this camera is about to draw on. The caller cannot do that sum: the
+        still's width depends on the encoder settings in force at the
+        moment it is served, and a scale decided earlier would put every
+        box in the wrong place with nothing to show that it had. ``captured`` is when the frames were taken, on
         ``time.monotonic``, and not when the answer came: the age written
         beside the box is counted from it. Pass the judged face alone for the
         verdict and the name to be written. Held in memory and nowhere else.
         """
         self._sighting = (
-            tuple(faces), verdict, name, scale, captured, time.monotonic()
+            tuple(faces), verdict, name, int(frame_width), captured,
+            time.monotonic(),
         )
 
     async def async_camera_image(
@@ -671,7 +696,7 @@ class VD1FaceDebugCamera(VD1Entity, Camera):
         image = await self._primary.async_camera_image(width, height)
         if waking or not image or self._sighting is None:
             return image
-        faces, verdict, name, scale, captured, shown = self._sighting
+        faces, verdict, name, frame_width, captured, shown = self._sighting
         now = time.monotonic()
         if now - shown > FACE_OVERLAY_SECONDS:
             self._sighting = None
@@ -682,7 +707,7 @@ class VD1FaceDebugCamera(VD1Entity, Camera):
             faces,
             verdict,
             name,
-            scale,
+            frame_width,
             now - captured,
         )
 
@@ -692,7 +717,7 @@ class VD1FaceDebugCamera(VD1Entity, Camera):
         faces: tuple[Face, ...],
         verdict: Verdict,
         name: str | None,
-        scale: float,
+        frame_width: int,
         age: float,
     ) -> bytes:
         """A new JPEG with the overlay, or ``jpeg`` itself if it cannot be."""
@@ -704,8 +729,21 @@ class VD1FaceDebugCamera(VD1Entity, Camera):
             from .face import overlay
 
             picture = np.asarray(Image.open(io.BytesIO(jpeg)).convert("RGB"))
+            # Said here, from the two widths that really exist, and never
+            # guessed: one pixel of the frames the engine saw is this many
+            # pixels of the still about to be drawn on.
+            #
+            # No guard of its own against a width of nought or less:
+            # `overlay.draw` refuses any scale that is not positive, and
+            # that refusal is where the rule lives. A second copy here
+            # would be a second place for it to drift.
             drawn = overlay.draw(
-                picture[:, :, ::-1], faces, verdict, name, scale, age=age
+                picture[:, :, ::-1],
+                faces,
+                verdict,
+                name,
+                picture.shape[1] / frame_width,
+                age=age,
             )
             out = io.BytesIO()
             Image.fromarray(drawn[:, :, ::-1].copy()).save(

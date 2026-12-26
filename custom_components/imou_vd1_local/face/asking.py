@@ -14,8 +14,10 @@ yet: whoever calls ``look`` has decided that it is.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import importlib
 import logging
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -27,6 +29,7 @@ from ..const import (
     DOMAIN,
     FACE_BARS_FILE,
     FACE_DATA,
+    FACE_DEBUG_DATA,
     FACE_LOOK_SECONDS,
     FACE_MAX_TEXT,
     FACE_MAX_WAITING,
@@ -204,15 +207,145 @@ async def _judge(
 
         if faces.worker is None:
             faces.worker = client.Worker(hass)
-        return await faces.worker.ask(
+        sighting = await faces.worker.ask(
             pictures, times, light, bars, await _measured_at(hass, runtime, entry)
         )
+        return await _name_and_show(hass, entry, runtime, sighting, pictures)
     # Cancellation is not an Exception and goes through.
     except Exception as error:
         _LOGGER.debug("VD1: a face run failed", exc_info=True)
         return await _refused(
             hass, f"{type(error).__name__}: {error}", run.measured
         )
+
+
+async def _name_and_show(
+    hass: HomeAssistant, entry: ConfigEntry, runtime: Any, sighting: Any, pictures: Any
+) -> Verdict:
+    """Who it was, and the drawing of it on the camera meant for debugging.
+
+    Two answers in one, because that is how the question is really asked:
+    not "is somebody there" and separately "who", but **"is it them, and
+    were they really there"**. A picture of the person who lives here held
+    up to the peephole is the attack this whole layer exists for, and it
+    must never come back wearing the same words as that person walking up.
+
+    What is added to the verdict's conditions travels on the bus: the
+    outcome, who it was and how close. **The vector does not.** It is
+    compared here against the people enrolled on this machine and goes no
+    further -- not on the bus, not in a log, not drawn.
+    """
+    verdict = sighting.verdict
+    if verdict.conditions.get("refused"):
+        return verdict
+
+    naming, people_ = [
+        await _import(hass, name) for name in (".naming", "..people")
+    ]
+    named, best = None, 0.0
+    if sighting.vector is not None:
+        try:
+            store = await people_.async_people_store(hass)
+            certain, doubt = await _bars_for_people(hass, runtime, entry)
+            named, best = naming.closest(
+                _np().asarray(sighting.vector, dtype="float32"),
+                {
+                    person["id"]: store.vectors(person["id"])
+                    for person in store.people()
+                },
+                certain,
+                doubt,
+            )
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("VD1: nobody could be compared against", exc_info=True)
+
+    outcome = naming.outcome(named, verdict.name, faces=len(sighting.boxes))
+    verdict = dataclasses.replace(
+        verdict,
+        conditions={
+            **verdict.conditions,
+            "outcome": outcome,
+            "person": None if named is None else named.person_id,
+            "resembles": round(float(best), 4),
+        },
+    )
+    await _show(hass, entry, runtime, sighting, verdict, named, pictures)
+    return verdict
+
+
+async def _show(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    runtime: Any,
+    sighting: Any,
+    verdict: Any,
+    named: Any,
+    pictures: Any,
+) -> None:
+    """Put what was seen on the camera meant for debugging, if there is one.
+
+    **On that camera and on no other.** Everything the debug camera was
+    built on stands: the cameras for use are incapable of carrying a
+    drawn name, not merely configured not to.
+
+    A name is drawn only for a match the engine was sure of. "Probably
+    maman" written over a face reads as "maman" to everyone who glances
+    at it, and a glance is all a picture ever gets.
+    """
+    camera = _debug_camera(hass, runtime)
+    if camera is None or not sighting.boxes:
+        return
+    detect = await _import(hass, "..vision.detect")
+    faces = [
+        detect.Face(
+            box=tuple(int(one) for one in box),
+            score=1.0,
+            landmarks=_np().asarray(marks, dtype="float32"),
+        )
+        for box, marks in zip(sighting.boxes, sighting.landmarks)
+    ]
+    name = None
+    if named is not None and named.certain:
+        name = await _person_called(hass, named.person_id)
+    # The width the boxes are in. The camera works the scale out from it
+    # against the still it is about to draw on -- said, never guessed.
+    camera.show_sighting(
+        faces, verdict, name, int(pictures[-1].shape[1]), time.monotonic()
+    )
+
+
+def _debug_camera(hass: HomeAssistant, runtime: Any) -> Any:
+    """The face debug camera of this entry, or None when it is switched off."""
+    return (hass.data.get(FACE_DEBUG_DATA) or {}).get(
+        runtime.coordinator.device_id
+    )
+
+
+async def _person_called(hass: HomeAssistant, person_id: str) -> str | None:
+    people_ = await _import(hass, "..people")
+    store = await people_.async_people_store(hass)
+    person = store.person(person_id)
+    return None if person is None else person.get("name")
+
+
+async def _bars_for_people(
+    hass: HomeAssistant, runtime: Any, entry: ConfigEntry
+) -> tuple[float, float]:
+    """The two bars the owner set, as cosines rather than percentages."""
+    from ..recorder import async_recorder_for
+
+    recorder = await async_recorder_for(hass, runtime, entry.entry_id)
+    settings = recorder.store.settings(entry.entry_id)
+    return (
+        float(settings["face_certain"]) / 100.0,
+        float(settings["face_doubt"]) / 100.0,
+    )
+
+
+def _np():
+    import numpy as np
+
+    return np
 
 
 async def _measured_at(

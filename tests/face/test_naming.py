@@ -1,0 +1,182 @@
+"""Which of the enrolled people a face is, and the gap between two bars.
+
+No model and no store: vectors in, a name or nobody out. What is pinned
+here is mostly what it refuses to claim.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from custom_components.imou_vd1_local.face import naming
+from custom_components.imou_vd1_local.face.naming import Named, closest
+
+CERTAIN, DOUBT = 0.75, 0.55
+
+
+def facing(angle: float) -> np.ndarray:
+    """A unit vector, so that two of them have a cosine between them."""
+    return np.array([np.cos(angle), np.sin(angle), 0.0], dtype=np.float32)
+
+
+HERE = facing(0.0)
+
+
+def like(score: float) -> np.ndarray:
+    """A vector whose cosine with ``HERE`` is ``score``."""
+    return facing(float(np.arccos(score)))
+
+
+def test_the_closest_enrolled_person_wins():
+    named, best = closest(
+        HERE, {"maman": [like(0.60)], "papa": [like(0.88)]}, CERTAIN, DOUBT
+    )
+
+    assert named == Named(
+        person_id="papa", similarity=pytest.approx(0.88), certain=True
+    )
+    assert best == pytest.approx(0.88)
+
+
+def test_a_person_is_scored_at_their_best_photograph():
+    """Three enrolments, one of them bad, is still the same person.
+
+    The whole reason to keep several is that one of them will be the one
+    that looks like today; averaging them would punish a household for
+    enrolling somebody in a hat.
+    """
+    named, _ = closest(
+        HERE, {"maman": [like(0.10), like(0.92), like(0.20)]}, CERTAIN, DOUBT
+    )
+
+    assert named.similarity == pytest.approx(0.92)
+
+
+def test_nobody_close_enough_is_nobody_and_the_best_is_still_said():
+    # "No match" and "no match, and the closest was 0.50" are the same
+    # answer and very different news.
+    named, best = closest(HERE, {"maman": [like(0.50)]}, CERTAIN, DOUBT)
+
+    assert named is None
+    assert best == pytest.approx(0.50)
+
+
+def test_a_match_between_the_two_bars_is_a_doubt_and_says_so():
+    named, _ = closest(HERE, {"maman": [like(0.65)]}, CERTAIN, DOUBT)
+
+    assert named is not None
+    assert named.person_id == "maman"
+    assert not named.certain
+
+
+def test_exactly_on_a_bar_counts_as_over_it():
+    # A bar is a bar, not a gap, at both ends.
+    named, _ = closest(HERE, {"maman": [like(CERTAIN)]}, CERTAIN, DOUBT)
+    assert named.certain
+
+    named, _ = closest(HERE, {"maman": [like(DOUBT)]}, CERTAIN, DOUBT)
+    assert named is not None and not named.certain
+
+
+def test_nobody_enrolled_is_nobody_and_no_score():
+    named, best = closest(HERE, {}, CERTAIN, DOUBT)
+
+    assert named is None and best == 0.0
+
+
+def test_a_person_with_no_photographs_is_never_the_answer():
+    named, best = closest(HERE, {"maman": []}, CERTAIN, DOUBT)
+
+    assert named is None and best == 0.0
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        np.array([2.0, 0.0, 0.0], dtype=np.float32),  # not normalised
+        np.array([[1.0, 0.0, 0.0]], dtype=np.float32),  # not one-dimensional
+        np.array([1.0, 0.0], dtype=np.float32),  # a different length
+        np.array([np.nan, 0.0, 0.0], dtype=np.float32),
+    ],
+)
+def test_a_stored_vector_that_cannot_be_compared_is_left_out(stored):
+    """It is not scored at all, rather than scored badly.
+
+    These come off a disk. One of the wrong shape must not raise in the
+    middle of a run, and must not quietly answer "far away" either --
+    which would read as "not this person" about somebody it could not
+    look at.
+    """
+    named, best = closest(HERE, {"maman": [stored, like(0.90)]}, CERTAIN, DOUBT)
+
+    assert named is not None and named.person_id == "maman"
+    assert best == pytest.approx(0.90)
+
+
+def test_a_person_with_nothing_comparable_at_all_is_nobody():
+    named, best = closest(
+        HERE,
+        {"maman": [np.array([2.0, 0.0, 0.0], dtype=np.float32)]},
+        CERTAIN,
+        DOUBT,
+    )
+
+    assert named is None and best == 0.0
+
+
+def test_the_answer_does_not_depend_on_the_order_people_were_added():
+    one = closest(HERE, {"a": [like(0.80)], "b": [like(0.80)]}, CERTAIN, DOUBT)
+    two = closest(HERE, {"b": [like(0.80)], "a": [like(0.80)]}, CERTAIN, DOUBT)
+
+    assert one[0].person_id == two[0].person_id
+
+
+# -- who, and whether they were there ----------------------------------------
+
+
+def known(certain: bool = True) -> Named:
+    return Named(person_id="maman", similarity=0.9, certain=certain)
+
+
+@pytest.mark.parametrize(
+    "named, liveness, expected",
+    [
+        (known(), "live", naming.KNOWN_LIVE),
+        (known(), "spoof", naming.KNOWN_SPOOF),
+        (known(), "undetermined", naming.KNOWN_UNSURE),
+        (None, "live", naming.STRANGER_LIVE),
+        (None, "spoof", naming.STRANGER_SPOOF),
+        (None, "undetermined", naming.STRANGER_UNSURE),
+    ],
+)
+def test_the_answer_is_both_questions_at_once(named, liveness, expected):
+    assert naming.outcome(named, liveness) == expected
+
+
+def test_a_photograph_of_somebody_known_is_never_said_like_somebody_known():
+    """The attack, and the reason the liveness layer exists at all.
+
+    Somebody holding a picture of the person who lives here is not a near
+    miss of "known". If these two ever answer alike, the photograph is a
+    key.
+    """
+    assert naming.outcome(known(), "spoof") != naming.outcome(known(), "live")
+
+
+def test_a_resemblance_worth_asking_about_is_not_known():
+    # "Probably maman" is a sentence for a person to weigh, not a state
+    # for anything to act on.
+    assert naming.outcome(known(certain=False), "live") == naming.STRANGER_LIVE
+
+
+def test_no_face_at_all_is_nobody_whatever_else_was_said():
+    assert naming.outcome(known(), "live", faces=0) == naming.NOBODY
+    assert naming.outcome(None, "spoof", faces=0) == naming.NOBODY
+
+
+def test_a_liveness_nobody_recognises_is_undecided_not_safe():
+    # Never the kindest of the ones it knows: a word this did not expect
+    # is a word it cannot weigh.
+    assert naming.outcome(known(), "excellent") == naming.KNOWN_UNSURE
+    assert naming.outcome(None, "") == naming.STRANGER_UNSURE

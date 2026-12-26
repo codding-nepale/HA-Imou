@@ -75,6 +75,27 @@ class _Refusal(Exception):
     """Why this question gets no answer from the engine."""
 
 
+@dataclasses.dataclass(frozen=True)
+class Sighting:
+    """What one run came back with: the verdict, and what was seen.
+
+    ``boxes`` and ``landmarks`` describe the **last** kept frame, which is
+    the one closest to now -- a box drawn over an older frame would be a
+    box in the wrong place. ``vector`` is the identity of the one face the
+    run was about, and ``None`` when there was not exactly one: a name put
+    to the wrong one of two is worse than no name.
+
+    The vector never leaves this process for anywhere but the comparison
+    against the people enrolled here. It is not put on the bus, not drawn
+    and not logged.
+    """
+
+    verdict: Verdict
+    boxes: tuple[tuple[float, ...], ...] = ()
+    landmarks: tuple[tuple[tuple[float, float], ...], ...] = ()
+    vector: tuple[float, ...] | None = None
+
+
 class ScoringFailed(Exception):
     """A calibration got no scores, and this says why in words to show.
 
@@ -136,7 +157,7 @@ class Worker:
         light: str,
         bars: Thresholds,
         detect: dict | None = None,
-    ) -> Verdict:
+    ) -> Sighting:
         """What the engine makes of ``frames``, taken at ``times``.
 
         ``detect`` is what this door was measured to need -- a threshold
@@ -165,7 +186,7 @@ class Worker:
             why = f"{type(error).__name__}: {error}"
         why = _cut(f"the face could not be judged: {why}")
         _LOGGER.warning("%s", why)
-        return Verdict(
+        return Sighting(verdict=Verdict(
             name=UNDETERMINED,
             score=0.0,
             why=why,
@@ -178,7 +199,7 @@ class Worker:
             },
             frames=0,
             seconds=0.0,
-        )
+        ))
 
     async def score(
         self,
@@ -307,7 +328,7 @@ class Worker:
         light: str,
         bars: Thresholds,
         detect: dict | None = None,
-    ) -> Verdict:
+    ) -> Sighting:
         """One request and its answer. The turn is the caller's to hold."""
         if self._closed:
             raise _Refusal("the worker has been closed")
@@ -339,8 +360,17 @@ class Worker:
                     "was discarded"
                 )
             if "refused" not in reply:
-                return _bounded(
-                    protocol.verdict_from_header(reply.get("verdict"), Verdict)
+                seen = protocol.seen_from_header(reply.get("seen") or {})
+                return Sighting(
+                    verdict=_bounded(
+                        protocol.verdict_from_header(reply.get("verdict"), Verdict)
+                    ),
+                    boxes=tuple(tuple(one) for one in seen["boxes"]),
+                    landmarks=tuple(
+                        tuple(tuple(point) for point in one)
+                        for one in seen["landmarks"]
+                    ),
+                    vector=None if seen["vector"] is None else tuple(seen["vector"]),
                 )
         except BaseException:
             await self._stop()

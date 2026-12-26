@@ -229,6 +229,70 @@ def scores_request(sizes: Sequence[int]) -> dict:
     return {"kind": SCORES, "sizes": [int(side) for side in sizes]}
 
 
+#: The longest identity vector this will carry. SFace's is 128 numbers;
+#: the bound is here so that a reply cannot be made large by claiming a
+#: longer one, and is checked against the model's own length by whoever
+#: compares it.
+LONGEST_VECTOR = 1024
+#: How many faces one frame may be described with. A doorstep holds one
+#: or two people.
+MOST_FACES = 6
+
+
+def seen_from_header(data: Any) -> dict:
+    """What the worker says it saw, or ``ProtocolError``.
+
+    Boxes and landmarks so the debug camera can draw them, and the
+    identity vector of the one face a run was about -- ``None`` when
+    there was not exactly one, because a name put to the wrong one of two
+    is worse than no name.
+
+    **Every number is checked.** This is the reply that becomes a drawing
+    and a comparison against the people who live here, and the worker is
+    the less trusted of the two sides.
+    """
+    if not isinstance(data, dict):
+        raise ProtocolError(f"not what was seen: {data!r:.200}")
+    # Absent is not malformed. A run that found nobody describes nothing,
+    # and so does a worker asked a question it had nothing to show for --
+    # whatever *is* there is still checked number by number.
+    boxes = _rows(data.get("boxes") or [], 4, "a box")
+    marks = data.get("landmarks") or []
+    if not isinstance(marks, list) or len(marks) != len(boxes):
+        raise ProtocolError(f"not landmarks for every box: {marks!r:.80}")
+    kept_marks = [_rows(one, 2, "a landmark", most=5, exactly=5) for one in marks]
+    vector = data.get("vector")
+    if vector is not None:
+        if (
+            not isinstance(vector, list)
+            or not 1 <= len(vector) <= LONGEST_VECTOR
+            or not all(_number(one) for one in vector)
+        ):
+            raise ProtocolError(f"not an identity vector: {vector!r:.80}")
+        vector = [float(one) for one in vector]
+    return {"boxes": boxes, "landmarks": kept_marks, "vector": vector}
+
+
+def _rows(
+    data: Any, width: int, what: str, most: int = MOST_FACES, exactly: int = 0
+) -> list[list[float]]:
+    """A list of rows of ``width`` finite numbers, or ``ProtocolError``."""
+    if not isinstance(data, list) or len(data) > most:
+        raise ProtocolError(f"not a list of {what}: {data!r:.80}")
+    if exactly and len(data) != exactly:
+        raise ProtocolError(f"{exactly} of {what} are needed: {data!r:.80}")
+    rows = []
+    for row in data:
+        if (
+            not isinstance(row, list)
+            or len(row) != width
+            or not all(_number(one) for one in row)
+        ):
+            raise ProtocolError(f"not {what}: {row!r:.80}")
+        rows.append([float(one) for one in row])
+    return rows
+
+
 def readings_from_header(
     data: Any,
 ) -> dict[int, list[tuple[float, float, float]]]:

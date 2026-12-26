@@ -287,12 +287,18 @@ def cameras(camera, hass, *, waking: bool = False):
     return made
 
 
-def see(debug, captured: float | None = None) -> None:
+def see(debug, captured: float | None = None, frame_width: int = 640) -> None:
+    """What a run hands the debug camera.
+
+    ``frame_width`` is the width the boxes are in -- the frames the engine
+    was given. The camera works the scale out from it against the still it
+    draws on, so passing the still's own width here means one for one.
+    """
     debug.show_sighting(
         [face(200, 100, 100, 100)],
         verdict(SPOOF),
         "Alice",
-        1.0,
+        frame_width,
         time.monotonic() if captured is None else captured,
     )
 
@@ -379,3 +385,53 @@ async def test_a_picture_that_cannot_be_read_is_served_as_it_is(
     with caplog.at_level("DEBUG"):
         assert await debug.async_camera_image() == b"not a picture"
     assert "Alice" not in caplog.text
+
+
+async def test_the_scale_is_worked_out_from_the_two_widths_that_exist(
+    camera, hass
+):
+    """The caller cannot do this sum, and must not try.
+
+    The still's width depends on the encoder settings in force when it is
+    served. A scale decided earlier would put every box in the wrong place
+    with nothing on the picture to show that it had.
+    """
+    _, _, debug = cameras(camera, hass)
+
+    # The engine saw frames half the width of the still, so a box at 200
+    # in those frames belongs at 400 in this one.
+    see(debug, frame_width=320)
+    shown = await debug.async_camera_image()
+
+    assert rgb(shown, 300, 401)[0] > 180  # the box, doubled
+    assert rgb(shown, 150, 201)[0] < 180  # and not where it was drawn at 1:1
+
+
+async def test_frames_with_no_width_draw_nothing_rather_than_anywhere(
+    camera, hass
+):
+    _, _, debug = cameras(camera, hass)
+    kept = await debug.async_camera_image()
+
+    see(debug, frame_width=0)
+
+    assert await debug.async_camera_image() == kept
+
+
+async def test_the_debug_camera_puts_itself_where_a_run_can_find_it(
+    camera, hass
+):
+    from custom_components.imou_vd1_local.const import FACE_DEBUG_DATA
+
+    _, _, debug = cameras(camera, hass)
+    debug.hass = hass
+    await debug.async_added_to_hass()
+
+    device = debug._runtime.coordinator.device_id
+    assert hass.data[FACE_DEBUG_DATA][device] is debug
+
+    await debug.async_will_remove_from_hass()
+
+    # Gone with the entity: the option is off, the camera does not exist,
+    # and nothing has anywhere to draw.
+    assert device not in hass.data[FACE_DEBUG_DATA]

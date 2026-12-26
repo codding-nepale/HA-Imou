@@ -1,0 +1,146 @@
+"""Which of the enrolled people a face is, if any.
+
+The worker returns a vector and never a name: the record of who lives
+here belongs on Home Assistant's side of the socket, and sending
+everybody's biometrics into a subprocess on every request is the wrong
+direction for them to travel. So the comparing happens here, with the
+same ``similarity`` the faces page already uses on a photograph somebody
+offers -- the same measure on a face from a frame instead of one from a
+file.
+
+**Two bars, and the gap between them is the point.** Above ``certain`` a
+face is taken for the person without asking. Between ``doubt`` and
+``certain`` it is a resemblance worth putting to somebody, which is a
+different answer from either. Below ``doubt`` it is nobody -- and the
+best score is still reported, because "no match" and "no match, and the
+closest was 0.72" are different things to whoever reads it.
+
+Nothing here decides anything. It says who the face most resembles and
+how much; what that is worth is the caller's to judge.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Mapping, Sequence
+
+import numpy as np
+
+from ..vision.embed import similarity
+
+
+@dataclass(frozen=True)
+class Named:
+    """The closest enrolled person to one face, and how close.
+
+    ``certain`` says which side of the upper bar the resemblance fell:
+    ``True`` is "this is them", ``False`` is "this looks like them, and
+    somebody should be asked".
+    """
+
+    person_id: str
+    similarity: float
+    certain: bool
+
+
+def closest(
+    vector: np.ndarray,
+    enrolled: Mapping[str, Sequence[np.ndarray]],
+    certain: float,
+    doubt: float,
+) -> tuple[Named | None, float]:
+    """The person ``vector`` most resembles, and the best score seen.
+
+    The score comes back whether or not anybody was named: a run that
+    matched nobody at 0.72 and one that matched nobody at 0.11 are the
+    same answer and very different news.
+
+    A person is scored at their **best** photograph, not their average.
+    Somebody enrolled three times -- once in a hat, once at night -- is
+    not less themselves for having been photographed badly once, and the
+    whole reason to keep several is that one of them will be the one that
+    looks like today.
+    """
+    best: Named | None = None
+    best_score = -1.0
+    for person_id, vectors in sorted(enrolled.items()):
+        for other in vectors:
+            try:
+                score = similarity(vector, np.asarray(other, dtype=np.float32))
+            except (ValueError, TypeError):
+                # A stored vector of the wrong shape or length is left out
+                # rather than allowed to raise in the middle of a run. It
+                # cannot be compared, which is not the same as being far
+                # away, so it is not scored at all.
+                continue
+            if score > best_score:
+                best_score = score
+                best = Named(
+                    person_id=person_id,
+                    similarity=score,
+                    certain=score >= certain,
+                )
+    if best is None or best.similarity < doubt:
+        return None, best_score if best_score > -1.0 else 0.0
+    return best, best_score
+
+
+# -- who, and whether they were there ----------------------------------------
+#
+# Two questions, and the answer is both at once. The owner put it in three
+# cases: "it really is X and it is not a fake", "it really looks like X but
+# it is a fake", and "nobody we know".
+#
+# **The middle one is the whole reason the liveness layer exists.** Somebody
+# holding a photograph of the person who lives here is not a near miss of
+# "known": it is the attack, and it must never be shown in the same words,
+# the same colour or the same sentence as a visitor walking up. Anything
+# that reads them as alike -- a single "recognised" flag, a name with a
+# footnote -- is a key cut for whoever held the photograph.
+
+#: Somebody enrolled here, and a living person.
+KNOWN_LIVE = "known_live"
+#: Somebody enrolled here, and **not** a living person: a picture of them
+#: held up to the peephole.
+KNOWN_SPOOF = "known_spoof"
+#: Somebody enrolled here, and whether they were really there could not be
+#: decided -- which at night, in infrared, is the ordinary answer rather
+#: than a fault.
+KNOWN_UNSURE = "known_undetermined"
+#: A living person nobody here knows.
+STRANGER_LIVE = "stranger_live"
+#: A picture of somebody nobody here knows.
+STRANGER_SPOOF = "stranger_spoof"
+#: Nobody here knows them, and whether they were there is undecided.
+STRANGER_UNSURE = "stranger_undetermined"
+#: No face was there to ask about.
+NOBODY = "nobody"
+
+_BY_LIFE = {
+    "live": (KNOWN_LIVE, STRANGER_LIVE),
+    "spoof": (KNOWN_SPOOF, STRANGER_SPOOF),
+    "undetermined": (KNOWN_UNSURE, STRANGER_UNSURE),
+}
+
+
+def outcome(named: Named | None, liveness: str, faces: int = 1) -> str:
+    """One answer out of who they are and whether they were there.
+
+    ``liveness`` is the verdict's own ``name``. ``faces`` is how many were
+    found: none at all is ``NOBODY``, whatever anything else says, because
+    a verdict about nobody is a verdict about nothing.
+
+    A face between the two bars -- a resemblance worth asking about, not a
+    certainty -- counts as **not known** here. This answer is read by
+    things that act; "probably maman" is a sentence for a person to weigh,
+    not a state for a door to be opened on.
+    """
+    if faces < 1:
+        return NOBODY
+    known = named is not None and named.certain
+    pair = _BY_LIFE.get(liveness)
+    if pair is None:
+        # A liveness this does not know is not treated as the safest of the
+        # ones it does; it is treated as undecided, which is what it is.
+        pair = _BY_LIFE["undetermined"]
+    return pair[0 if known else 1]

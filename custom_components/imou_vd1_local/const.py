@@ -732,6 +732,10 @@ FACE_CALIBRATION_DATA = f"{DOMAIN}_face_calibration"
 # then act on "a living person arrived" without this integration having
 # to guess what anyone would want done about it.
 FACE_EVENT = f"{DOMAIN}_face"
+# Where the face debug camera puts itself while it exists, by device, so
+# that a run can hand it what it saw. Empty whenever the option is off:
+# the entity is then not there at all, and nothing has anywhere to draw.
+FACE_DEBUG_DATA = f"{DOMAIN}_face_debug"
 
 # The three settings a calibration owns, named here so that the page and
 # the store cannot drift apart over their spelling.
@@ -764,7 +768,12 @@ FACE_TAP_SLACK = 2.0
 # Where the feature keeps its worker, its taps and its runs in ``hass.data``.
 FACE_DATA = f"{DOMAIN}_face"
 # The bundles a run needs, all of them the worker's: ``face/worker.py``.
-FACE_MODELS = ("yunet", "liveness_v2", "liveness_v1se")
+# Every bundle a run at the door needs: the detector, the two liveness
+# models, and the one that says who. `sface` joined this list when the
+# worker learned to answer "who" as well as "alive" -- it is the same
+# model the faces page already measures an offered photograph with, so
+# the two comparisons are the same comparison.
+FACE_MODELS = ("yunet", "sface", "liveness_v2", "liveness_v1se")
 
 # The frame budget, as seconds of the stream. **It keeps the pulse and gives up
 # the visitor's patience**, since without the pulse no verdict is ever ``live``.

@@ -157,7 +157,17 @@ async def make(home):
         await worker.close()
 
 
-def _ask(worker: client.Worker, count: int = 2):
+async def _ask(worker: client.Worker, count: int = 2):
+    """The verdict of one run.
+
+    A run answers with a `Sighting` now -- the verdict and what was seen.
+    Most of this file is about the worker's life rather than about what it
+    saw, so the verdict is unwrapped here and `_seen` is for the rest.
+    """
+    return (await _seen(worker, count)).verdict
+
+
+def _seen(worker: client.Worker, count: int = 2):
     frames = [FRAME] * count
     return worker.ask(frames, [at / 10 for at in range(count)], "daylight", BARS)
 
@@ -178,8 +188,13 @@ def _sockets(home: Path) -> list[Path]:
     return [one for one in home.rglob("*") if one.is_socket()]
 
 
-def _refused(verdict: Verdict, *words: str) -> None:
+def _refused(sighting, *words: str) -> None:
+    # Every run comes back as a Sighting now; the verdict is inside it,
+    # and a refusal carries nothing seen because nothing was.
+    verdict = sighting.verdict if hasattr(sighting, "verdict") else sighting
     assert isinstance(verdict, Verdict)
+    if hasattr(sighting, "boxes"):
+        assert sighting.boxes == () and sighting.vector is None
     assert verdict.name == "undetermined"
     assert verdict.score == 0.0
     assert verdict.conditions["refused"] is True
@@ -680,12 +695,18 @@ def _load_worker():
 def test_the_single_frame_score_is_the_median_over_a_few_kept_frames():
     from custom_components.imou_vd1_local.vision import take, verdict
 
-    face = object()
+    face = SimpleNamespace()
     scored: list[int] = []
 
     class Detector:
         def faces(self, frame):
             return [face]
+
+    # `_seen` describes the last kept frame back, so the stand-in face has
+    # to look like one. Landmarks of nothing: this test is about the
+    # median, and a vector is only taken when a namer is there to take it.
+    face.box = (0, 0, 4, 4)
+    face.landmarks = [(0.0, 0.0)] * 5
 
     class Liveness:
         def score(self, frame, found):
@@ -706,10 +727,12 @@ def test_the_single_frame_score_is_the_median_over_a_few_kept_frames():
         Take=take.Take, Thresholds=verdict.Thresholds, judge=judge
     )
 
-    assert (
-        _load_worker().answer(vision, (Detector(), Liveness()), header, frames)
-        == "judged"
+    verdict, seen = _load_worker().answer(
+        vision, (Detector(), Liveness(), object()), header, frames
     )
+    assert verdict == "judged"
+    # Nothing was seen worth describing: the stub's faces are not Faces.
+    assert seen["vector"] is None
     # The level holds from frame 8 on: the frames of the light still
     # settling are not shown to the model.
     assert scored == [8, 10, 13, 15, 18]

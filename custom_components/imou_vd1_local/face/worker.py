@@ -24,6 +24,8 @@ COMPONENT = Path(__file__).resolve().parents[1]
 THREAD_CAPS = ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS")
 
 DETECTOR = "yunet"
+# The one that says who. Opened on demand: see `open_namer`.
+NAMER = "sface"
 LIVENESS = ("liveness_v2", "liveness_v1se")
 # Frames the single-frame model is asked about, spread over the run. The
 # median of them is what is weighed: one odd frame neither vetoes a visitor
@@ -108,6 +110,7 @@ def main(argv: list[str]) -> int:
 
     from vision.alive import Liveness
     from vision.detect import Detector
+    from vision.embed import Embedder
     from vision.take import Take
     from vision.verdict import Thresholds, judge
     from vision.wrapper import size
@@ -122,12 +125,25 @@ def main(argv: list[str]) -> int:
             found,
         )
 
+    def open_namer():
+        """SFace, opened the first time somebody asks who, and not before.
+
+        It is the largest of the four -- tens of megabytes of weights --
+        and a worker that only ever scored a calibration has no use for
+        it. Memory on the machine this runs on is the scarce thing.
+        """
+        return Embedder(Engine.open(Path(models) / NAMER))
+
     _give_way()
     # After giving way: a process that is not dumpable no longer owns its own
     # /proc files, and could not raise its oom score.
     confinement["dumpable"] = _forbid_dumping()
     engine = SimpleNamespace(
-        Take=Take, Thresholds=Thresholds, judge=judge, Detector=Detector
+        Take=Take,
+        Thresholds=Thresholds,
+        judge=judge,
+        Detector=Detector,
+        open_namer=open_namer,
     )
     return asyncio.run(
         _serve(protocol, socket_path, confinement, engine, open_models)
@@ -205,9 +221,13 @@ async def _serve(protocol, path, confinement, engine, open_models) -> int:
                         {"id": number, "scores": score(engine, models, header, frames)}
                     )
                 else:
-                    verdict = answer(engine, models, header, frames)
+                    verdict, seen = answer(engine, models, header, frames)
                     await send(
-                        {"id": number, "verdict": protocol.verdict_to_header(verdict)}
+                        {
+                            "id": number,
+                            "verdict": protocol.verdict_to_header(verdict),
+                            "seen": seen,
+                        }
                     )
             except MemoryError:
                 raise
@@ -337,6 +357,46 @@ def _measured(engine, models, header: dict):
     return detector
 
 
+#: How many faces of one frame are described back. A doorstep holds one
+#: or two people; a number here stops a crowd, or a detector having a bad
+#: afternoon, from filling a reply header.
+MOST_FACES = 6
+
+
+def _seen(engine, models, take, judged) -> dict:
+    """What the engine saw, for the debug camera to draw and for naming.
+
+    The **last** kept frame, because that is the one closest to now, and
+    a box drawn over an older frame would be a box in the wrong place.
+
+    The vector is only computed when exactly one face was there to judge:
+    with two, there is no *one* face this run was about, and a name put
+    to the wrong one of two is worse than no name.
+    """
+    stretch = take.settled_part
+    if not stretch.frames:
+        return {"boxes": [], "landmarks": [], "vector": None}
+    face = stretch.faces[-1]
+    boxes = [[float(one) for one in face.box]]
+    marks = [[[float(x), float(y)] for x, y in face.landmarks]]
+    vector = None
+    if judged:
+        try:
+            namer = engine.open_namer()
+            vector = [
+                float(one) for one in namer.vector(stretch.frames[-1], face)
+            ]
+        except Exception as error:  # noqa: BLE001
+            # Not having a name is an answer; refusing the whole run over
+            # it would throw away the liveness nobody else can give.
+            print(f"face worker: no vector: {error}", file=sys.stderr)
+    return {
+        "boxes": boxes[:MOST_FACES],
+        "landmarks": marks[:MOST_FACES],
+        "vector": vector,
+    }
+
+
 def answer(engine, models, header: dict, frames: list):
     """The verdict on one request's frames, at the bars it was sent with."""
     detector, liveness, *_ = models
@@ -357,7 +417,8 @@ def answer(engine, models, header: dict, frames: list):
     )
     # With no face at all the run is refused as thin, whatever this says.
     single = scores[len(scores) // 2] if scores else 0.0
-    return engine.judge(take, single, header["light"], bars)
+    verdict = engine.judge(take, single, header["light"], bars)
+    return verdict, _seen(engine, models, take, judged=bool(count))
 
 
 if __name__ == "__main__":

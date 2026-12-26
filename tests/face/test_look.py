@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import contextlib
 import functools
 import json
@@ -40,6 +41,22 @@ from custom_components.imou_vd1_local.vision.verdict import (
 ROOT = Path(__file__).parents[2]
 DEVICE = "DEVICE"
 ANSWER = Verdict(UNDETERMINED, 0.0, "the engine's", {}, {}, {}, 1, 1.0)
+# A run answers with a Sighting: the verdict, and what was seen. One
+# face, as a real run that judged one would describe -- without it the
+# answer would be "nobody", which is true of the stub and not of the
+# thing it stands in for.
+SEEN = client.Sighting(
+    verdict=ANSWER,
+    boxes=((10.0, 20.0, 80.0, 100.0),),
+    landmarks=((((0.0, 0.0),) * 5),),
+    vector=None,
+)
+# What `look` gives back once it has had a chance to name the face: the
+# same verdict with the outcome written into its conditions.
+NAMED = dataclasses.replace(
+    ANSWER,
+    conditions={"outcome": "stranger_undetermined", "person": None, "resembles": 0.0},
+)
 
 
 def pictures(count: int = 3, then: str = "") -> tuple[str, ...]:
@@ -98,7 +115,7 @@ class Asked:
         self.measured.append(detect)
         self.asking.set()
         await self.answer.wait()
-        return ANSWER
+        return SEEN
 
     async def close(self):
         self.closed = True
@@ -208,7 +225,7 @@ async def test_an_entry_that_is_not_set_up_is_refused(hass, entry, home):
 async def test_in_aov_the_worker_is_asked_with_frames_times_and_light(
     hass, entry, source, worker, decoder, fetched
 ):
-    assert await face.look(hass, entry) is ANSWER
+    assert await face.look(hass, entry) == NAMED
 
     [(got, times, light, bars)] = worker.questions
     # Four seconds apart: the take stops once it spans what was asked for.
@@ -310,7 +327,7 @@ async def test_a_signal_that_leaves_the_mode_at_aov_changes_nothing(
     switch_to(hass, entry, POWER_MODE_AOV)
     worker.answer.set()
 
-    assert await looking is ANSWER
+    assert await looking == NAMED
 
 
 @pytest.mark.parametrize(
@@ -397,7 +414,7 @@ async def test_no_more_runs_are_taken_than_the_worker_would_answer(
     refused(await face.look(hass, entry), "already in hand")
 
     worker.answer.set()
-    assert await asyncio.gather(*running) == [ANSWER] * len(running)
+    assert await asyncio.gather(*running) == [NAMED] * len(running)
 
 
 def test_importing_the_entry_brings_no_engine():

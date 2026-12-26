@@ -314,6 +314,8 @@ INIT = "custom_components/imou_vd1_local/__init__.py"
 T_SETUP2 = "tests/test_setup.py"
 T_TRIGGER = "tests/test_trigger.py"
 T_DISTANCE = "tests/face/test_distance.py"
+NAMING = "custom_components/imou_vd1_local/face/naming.py"
+T_NAMING = "tests/face/test_naming.py"
 PANEL_PY = "custom_components/imou_vd1_local/panel.py"
 FACE_INIT = "custom_components/imou_vd1_local/face/__init__.py"
 T_WIZARD = "tests/face/test_wizard.py"
@@ -443,6 +445,43 @@ MUTATIONS += [
     ("models: every one of them, not the first", INIT,
      "        for name in FACE_MODELS:", "        for name in FACE_MODELS[:1]:",
      T_SETUP2, "new"),
+    ("who: a photograph of somebody known is not somebody known", NAMING,
+     "    return pair[0 if known else 1]", "    return pair[0]",
+     T_NAMING, "new"),
+    ("who: a resemblance is not a certainty", NAMING,
+     "    known = named is not None and named.certain",
+     "    known = named is not None", T_NAMING, "new"),
+    ("who: no face at all is nobody", NAMING,
+     "    if faces < 1:\n        return NOBODY", "    if False:\n        return NOBODY",
+     T_NAMING, "new"),
+    ("who: an unknown liveness is undecided, not safe", NAMING,
+     '        pair = _BY_LIFE["undetermined"]', '        pair = _BY_LIFE["live"]',
+     T_NAMING, "new"),
+    ("who: the closest wins", NAMING,
+     "            if score > best_score:", "            if score < best_score:",
+     T_NAMING, "new"),
+    ("who: the doubt bar keeps a stranger a stranger", NAMING,
+     "    if best is None or best.similarity < doubt:", "    if best is None:",
+     T_NAMING, "new"),
+    ("who: a vector that cannot be compared is left out", NAMING,
+     "            except (ValueError, TypeError):\n                # A stored",
+     "            except ZeroDivisionError:\n                # A stored",
+     T_NAMING, "new"),
+    ("draw: the scale is the two widths", CAMERA,
+     "                picture.shape[1] / frame_width,", "                1.0,",
+     T_FACE, "new"),
+    # Deliberately absent: a row for "frames with no width". The division
+    # would fail anyway and `overlay.draw` refuses a non-positive scale,
+    # so a guard in the camera proved nothing -- it was removed rather
+    # than left as a rule written in two places.
+    ("draw: the debug camera says where it is", CAMERA,
+     "        self.hass.data.setdefault(FACE_DEBUG_DATA, {})[\n"
+     "            self._runtime.coordinator.device_id\n        ] = self",
+     "        pass", T_FACE, "new"),
+    ("draw: and stops saying so when it goes", CAMERA,
+     "        self.hass.data.get(FACE_DEBUG_DATA, {}).pop(\n"
+     "            self._runtime.coordinator.device_id, None\n        )",
+     "        pass", T_FACE, "new"),
     ("wizard: unloading forgets a half measurement", FACE_INIT,
      "        wizard.forget(hass, entry.entry_id)", "        pass",
      T_WIZARD, "new"),
