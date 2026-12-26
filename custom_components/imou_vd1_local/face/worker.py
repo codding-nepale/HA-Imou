@@ -374,6 +374,20 @@ MOST_FACES = 6
 #: to be remarkably well aimed to stay under.
 FURTHEST_JUMP = 0.5
 
+#: How much the frame a name is taken from must resemble the one beside
+#: it. Measured over a real arrival, neighbouring frames agree to a
+#: median of 0.851 and at worst 0.266; a different person's face scores
+#: near nothing. Only the neighbour is checked, and only one, because
+#: this model costs 427 ms a face on one core -- four times the detector
+#: -- so a run of forty would cost nine seconds a doorbell.
+BESIDE_ITSELF = 0.15
+
+#: How many frames' worth of silence is still one face. A detector
+#: blinking once on a hard frame is ordinary; a hole long enough to
+#: exchange a face in is not, and a hole is somewhere a face can be
+#: swapped without ever appearing to move.
+HOLE_FRAMES = 3
+
 
 def _seen(engine, models, take, judged) -> dict:
     """What the engine saw, for the debug camera to draw and for naming.
@@ -410,51 +424,70 @@ def _one_identity(engine, stretch):
     """One identity for the whole run, or none at all.
 
     **Identity has to be bound to the frames liveness was measured over.**
-    Taking a vector off one frame and nothing else opens the door this
-    layer exists to close: be a living person for the run, hold a
-    photograph of whoever lives here up for one frame, and the two halves
-    of "it is them, and they were really there" are about two faces.
+    Be a living person for the run, hold a photograph of whoever lives
+    here up for part of it, and without a binding the two halves of "it
+    is them, and they were really there" are about two faces.
 
-    **The binding is geometry, not resemblance, and that correction cost
-    a measurement to find.** The first draft required the vector taken at
-    the start, the middle and the end of a run to agree with each other.
-    Run against a real arrival at a real door, those three agreed to
-    0.267 where the bar was 0.80 -- so it would have refused to name
-    every genuine visitor. A person walking up does not look like herself
-    to a recogniser: far and blurry at the start, close and turned to the
-    lock at the end. Measured over that arrival, a face agrees with
-    itself to a **median of 0.36** and at worst to nothing at all.
+    **Bound three ways, and each bar is measured rather than chosen.**
 
-    What a real face does do is move smoothly. Measured over the same
-    arrival, between consecutive kept frames the centre moves 3.5 % of
-    the face across and 31 % at the very worst, and the size changes 2 %
-    and 29 % at the worst. A face replaced by one held up on a card
-    appears somewhere else, or at another size, or both. So the track has
-    to be unbroken, and the vector is taken from the frame that shows the
-    face largest -- the one a recogniser has the best chance with.
+    *The track is unbroken in space.* Over a real arrival, between
+    consecutive kept frames the face's centre moved a median of 0.035 of
+    its own size and at worst 0.313, and its size changed 0.022 and at
+    worst 0.292. The bar is 0.5, which that arrival never approaches.
+
+    *The track is unbroken in time.* A hole between two kept frames is
+    somewhere a face can be exchanged without ever moving: holes are
+    refused rather than stepped over.
+
+    *And the frame the name is taken from agrees with its neighbour.*
+    Only its neighbour, because this model costs **427 ms a face** on one
+    core -- four times the detector -- so checking a run of forty frames
+    would cost nine seconds a doorbell. Over that same arrival,
+    neighbouring frames agree to a median of 0.851 and at worst 0.266, so
+    the bar is 0.15: low enough never to turn away somebody blinking or
+    turning, and far above the nothing a different person's face scores.
+
+    **What was tried first and does not work:** requiring vectors from
+    the start, the middle and the end of a run to agree. Over a real
+    arrival they agreed to 0.267 against a bar of 0.80 -- a person walking
+    up is far and blurry at one end and turned to the lock at the other,
+    and no bar on resemblance across a whole run both admits her and
+    excludes a swap.
     """
     if stretch.crowded:
         return None
-    faces = stretch.faces
-    if not _unbroken(faces):
+    faces, times = stretch.faces, stretch.times
+    if not _unbroken(faces, times, stretch.step):
         return None
-    best = max(range(len(faces)), key=lambda at: max(faces[at].box[2], faces[at].box[3]))
+    best = max(
+        range(len(faces)), key=lambda at: max(faces[at].box[2], faces[at].box[3])
+    )
+    beside = best - 1 if best else best + 1
     namer = engine.open_namer()
-    return [float(one) for one in namer.vector(stretch.frames[best], faces[best])]
+    vector = namer.vector(stretch.frames[best], faces[best])
+    if 0 <= beside < len(faces):
+        if engine.similarity(
+            vector, namer.vector(stretch.frames[beside], faces[beside])
+        ) < BESIDE_ITSELF:
+            return None
+    return [float(one) for one in vector]
 
 
-def _unbroken(faces) -> bool:
+def _unbroken(faces, times, step) -> bool:
     """Whether one face moved through these frames, rather than two.
 
-    Both bars are set where a measured arrival does not reach them, with
-    room to spare: the worst real jump was 0.31 of a face across and 0.29
-    in size, and these are 0.50. They are here to catch a face put in
-    another's place, not to referee somebody turning their head.
+    In space and in time both: a face that jumps, changes size at a
+    stroke, or disappears for a moment and comes back is not one face as
+    far as this is concerned. The time bar is generous -- a few frames'
+    worth -- because a detector blinking once on a hard frame is ordinary,
+    and a hole long enough to swap a face in is not.
     """
-    for before, after in zip(faces, faces[1:]):
-        size = max(
-            before.box[2], before.box[3], after.box[2], after.box[3], 1
-        )
+    longest = (step or 0.0) * HOLE_FRAMES
+    for at in range(1, len(faces)):
+        before, after = faces[at - 1], faces[at]
+        if longest and times[at] - times[at - 1] > longest:
+            return False
+        size = max(before.box[2], before.box[3], after.box[2], after.box[3], 1)
         across = (
             (before.box[0] + before.box[2] / 2 - after.box[0] - after.box[2] / 2) ** 2
             + (before.box[1] + before.box[3] / 2 - after.box[1] - after.box[3] / 2) ** 2

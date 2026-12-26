@@ -1101,16 +1101,18 @@ def _face(x, y, side):
     return SimpleNamespace(box=(x, y, side, side), landmarks=[(0.0, 0.0)] * 5)
 
 
-def _stretch(faces, crowded=0):
+def _stretch(faces, crowded=0, times=None, step=0.1):  # noqa: D401
     """A settled stretch of a take, as `_one_identity` reads one."""
     return SimpleNamespace(
         frames=[np.full((8, 8, 3), at, np.uint8) for at in range(len(faces))],
         faces=list(faces),
         crowded=crowded,
+        times=times or [at * (step or 0.1) for at in range(len(faces))],
+        step=step,
     )
 
 
-def _engine(seen=None):
+def _engine(seen=None, agree=1.0):
     """A stand-in SFace that records which frame it was given."""
     seen = [] if seen is None else seen
 
@@ -1119,7 +1121,12 @@ def _engine(seen=None):
             seen.append((int(frame[0, 0, 0]), face.box))
             return np.asarray([1.0, 0.0], dtype=np.float32)
 
-    return SimpleNamespace(open_namer=lambda: Namer()), seen
+    return (
+        SimpleNamespace(
+            open_namer=lambda: Namer(), similarity=lambda a, b: agree
+        ),
+        seen,
+    )
 
 
 def _walking_up(count=9):
@@ -1141,14 +1148,16 @@ def test_a_face_walking_up_gives_an_identity():
 
 
 def test_the_vector_is_taken_where_the_face_is_largest():
-    # The frame a recogniser has the best chance with.
+    # The frame a recogniser has the best chance with -- and its
+    # neighbour, which is all that is checked against it: this model
+    # costs 427 ms a face, so a run of forty would cost nine seconds.
     module = _load_worker()
     engine, seen = _engine()
     faces = _walking_up()
 
     module._one_identity(engine, _stretch(faces))
 
-    assert seen == [(len(faces) - 1, faces[-1].box)]
+    assert [one[0] for one in seen] == [len(faces) - 1, len(faces) - 2]
 
 
 def test_a_face_put_in_anothers_place_gives_no_identity():
@@ -1191,3 +1200,56 @@ def test_a_second_person_in_shot_gives_no_identity():
     module = _load_worker()
 
     assert module._one_identity(_engine()[0], _stretch(_walking_up(), crowded=2)) is None
+
+
+def test_a_frame_that_does_not_resemble_the_one_beside_it_gives_no_name():
+    """A face exchanged at the very frame the name is taken from.
+
+    Measured over a real arrival, neighbouring frames agree to a median
+    of 0.851 and at worst 0.266. A different person's face scores near
+    nothing, which is what this catches.
+    """
+    module = _load_worker()
+    engine, _seen = _engine(agree=module.BESIDE_ITSELF - 0.01)
+
+    assert module._one_identity(engine, _stretch(_walking_up())) is None
+
+
+def test_a_neighbour_right_on_the_bar_is_still_the_same_face():
+    module = _load_worker()
+    engine, _seen = _engine(agree=module.BESIDE_ITSELF)
+
+    assert module._one_identity(engine, _stretch(_walking_up())) is not None
+
+
+def test_a_hole_in_the_track_gives_no_name():
+    """Somewhere a face can be exchanged without ever appearing to move.
+
+    A detector blinking once on a hard frame is ordinary; a hole long
+    enough to put another face in is not.
+    """
+    module = _load_worker()
+    faces = _walking_up()
+    # A hole of exactly as many frames as are tolerated: still one face.
+    times = [at * 0.1 for at in range(len(faces))]
+    times[5:] = [one + 0.1 * (module.HOLE_FRAMES - 1) for one in times[5:]]
+
+    assert (
+        module._one_identity(_engine()[0], _stretch(faces, times=times))
+        is not None
+    )
+
+    # And one frame longer than that: not.
+    times[5:] = [one + 0.1 for one in times[5:]]
+    assert module._one_identity(_engine()[0], _stretch(faces, times=times)) is None
+
+
+def test_a_clock_that_says_nothing_does_not_refuse_every_run():
+    # `step` is None wherever the clock repeats or goes back. That is a
+    # fault of the clock, and the geometry still has something to say.
+    module = _load_worker()
+
+    assert (
+        module._one_identity(_engine()[0], _stretch(_walking_up(), step=None))
+        is not None
+    )
