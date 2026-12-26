@@ -456,3 +456,36 @@ def test_readings_come_back_by_size_as_numbers():
 def test_what_is_not_a_set_of_readings_is_refused(sent):
     with pytest.raises(protocol.ProtocolError):
         protocol.readings_from_header(sent)
+
+
+# -- what a door was measured at ---------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "detect",
+    [
+        {"threshold": None, "size": None},  # never calibrated
+        {"threshold": 0.465, "size": 320},
+    ],
+)
+def test_a_question_carries_what_the_door_was_measured_at(detect):
+    from custom_components.imou_vd1_local.const import PROVISIONAL_FACE_BARS
+    from custom_components.imou_vd1_local.vision.verdict import Thresholds
+
+    header = protocol.request(
+        "daylight", Thresholds(**PROVISIONAL_FACE_BARS), detect
+    )
+
+    assert header["detect"] == detect
+    assert header["kind"] == protocol.VERDICT
+
+
+def test_a_question_with_no_measurement_still_says_so_in_full():
+    from custom_components.imou_vd1_local.const import PROVISIONAL_FACE_BARS
+    from custom_components.imou_vd1_local.vision.verdict import Thresholds
+
+    # Both keys present and null, rather than the key absent: the worker
+    # reads one shape, and "not measured" is a measurement's answer too.
+    header = protocol.request("daylight", Thresholds(**PROVISIONAL_FACE_BARS))
+
+    assert header["detect"] == {"threshold": None, "size": None}

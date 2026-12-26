@@ -949,3 +949,94 @@ async def test_a_request_with_no_kind_at_all_is_refused_too(make):
     )
 
     assert "no such request" in reply["refused"]
+
+
+# -- the detector a door was measured to need ---------------------------------
+
+
+def _models(detector):
+    """What `open_models` hands back: the detector, liveness, and the
+    detector's own engine, which another size is built from."""
+    return (detector, object(), object())
+
+
+def test_a_door_nobody_measured_gets_the_detector_it_came_with():
+    module = _load_worker()
+    came_with = object()
+
+    assert module._measured(SimpleNamespace(), _models(came_with), {}) is came_with
+    assert (
+        module._measured(
+            SimpleNamespace(), _models(came_with), {"detect": None}
+        )
+        is came_with
+    )
+    assert (
+        module._measured(
+            SimpleNamespace(),
+            _models(came_with),
+            {"detect": {"threshold": None, "size": None}},
+        )
+        is came_with
+    )
+
+
+def test_the_worker_detects_at_the_size_the_door_was_measured_at():
+    module = _load_worker()
+    built: list = []
+
+    class Detector:
+        def __init__(self, found, size):
+            built.append(size)
+
+        def faces(self, frame, threshold=None):
+            return []
+
+    got = module._measured(
+        SimpleNamespace(Detector=Detector),
+        _models(object()),
+        {"detect": {"threshold": None, "size": 320}},
+    )
+
+    assert built == [(320, 320)]
+    assert isinstance(got, Detector)
+
+
+def test_the_worker_keeps_faces_down_to_the_threshold_it_was_sent():
+    module = _load_worker()
+    asked: list = []
+
+    class Detector:
+        def faces(self, frame, threshold=None):
+            asked.append(threshold)
+            return ["a face"]
+
+    held = module._measured(
+        SimpleNamespace(),
+        _models(Detector()),
+        {"detect": {"threshold": 0.465, "size": None}},
+    )
+
+    # `Take` asks with no threshold at all; the bar is bound beforehand.
+    assert held.faces(FRAME) == ["a face"]
+    assert asked == [0.465]
+
+
+@pytest.mark.parametrize(
+    "detect",
+    [
+        {"size": 224, "threshold": None},
+        {"size": 320.0, "threshold": None},
+        {"size": True, "threshold": None},
+        {"size": -320, "threshold": None},
+        {"size": None, "threshold": 1.5},
+        {"size": None, "threshold": -0.1},
+        {"size": None, "threshold": "half"},
+        {"size": None, "threshold": True},
+    ],
+)
+def test_a_measurement_outside_what_this_worker_runs_is_refused(detect):
+    module = _load_worker()
+
+    with pytest.raises(ValueError):
+        module._measured(SimpleNamespace(), _models(object()), {"detect": detect})

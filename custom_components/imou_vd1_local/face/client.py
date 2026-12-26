@@ -135,15 +135,24 @@ class Worker:
         times: Sequence[float],
         light: str,
         bars: Thresholds,
+        detect: dict | None = None,
     ) -> Verdict:
-        """What the engine makes of ``frames``, taken at ``times``."""
+        """What the engine makes of ``frames``, taken at ``times``.
+
+        ``detect`` is what this door was measured to need -- a threshold
+        and an input size, or nothing at all, which is what a door nobody
+        calibrated sends and what every door sent before calibration
+        existed.
+        """
         try:
             self._check(frames, times)
             self._pending += 1
             self._disarm()
             try:
                 async with self._turn:
-                    return await self._exchange(frames, times, light, bars)
+                    return await self._exchange(
+                        frames, times, light, bars, detect
+                    )
             finally:
                 self._pending -= 1
                 self._arm()
@@ -297,6 +306,7 @@ class Worker:
         times: Sequence[float],
         light: str,
         bars: Thresholds,
+        detect: dict | None = None,
     ) -> Verdict:
         """One request and its answer. The turn is the caller's to hold."""
         if self._closed:
@@ -309,7 +319,7 @@ class Worker:
             self._number += 1
             timeout = self._answer_base + self._per_frame * len(frames)
             header = {
-                **protocol.request(light, bars),
+                **protocol.request(light, bars, detect),
                 "id": self._number,
                 "budget": int(timeout) + 10,
                 "times": [float(at) for at in times],

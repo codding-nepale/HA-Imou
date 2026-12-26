@@ -270,9 +270,56 @@ def score(engine, models, header: dict, frames: list) -> dict:
     return readings
 
 
+class _At:
+    """A detector held to the threshold a door was measured to need.
+
+    ``Take`` asks ``faces(frame)`` and nothing more -- deliberately, so
+    that nothing describing a run has to hold a model. The bar belongs to
+    the door rather than to the run, so it is bound here instead of being
+    threaded through everything in between.
+    """
+
+    def __init__(self, detector, threshold: float) -> None:
+        self._detector = detector
+        self._threshold = threshold
+
+    def faces(self, frame):
+        return self._detector.faces(frame, threshold=self._threshold)
+
+
+def _measured(engine, models, header: dict):
+    """The detector this door was measured to need, or the one it came with.
+
+    A door nobody calibrated sends nothing and gets exactly what it got
+    before any of this existed. The measurement is an override, never a
+    requirement.
+
+    The size is checked against **the same allowlist the scoring request
+    uses**: a size is a number that reaches a model's input shape, and
+    which question carried it changes nothing about that.
+    """
+    detector, _liveness, found = models
+    asked = header.get("detect") or {}
+    size, threshold = asked.get("size"), asked.get("threshold")
+    if size is not None:
+        if type(size) is not int or size not in SCORE_SIZES:
+            raise ValueError(f"not a size this worker detects at: {size!r:.40}")
+        detector = engine.Detector(found, (size, size))
+    if threshold is not None:
+        if (
+            type(threshold) not in (int, float)
+            or not 0.0 <= threshold <= 1.0
+        ):
+            raise ValueError(f"not a threshold: {threshold!r:.40}")
+        detector = _At(detector, float(threshold))
+    return detector
+
+
 def answer(engine, models, header: dict, frames: list):
     """The verdict on one request's frames, at the bars it was sent with."""
     detector, liveness, *_ = models
+    if len(models) > 2:
+        detector = _measured(engine, models, header)
     bars = engine.Thresholds(**header["bars"])
     take = engine.Take.of(frames, header["times"], detector)
     # The model is asked about the stretch that will be judged.

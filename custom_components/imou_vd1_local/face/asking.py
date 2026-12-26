@@ -204,13 +204,43 @@ async def _judge(
 
         if faces.worker is None:
             faces.worker = client.Worker(hass)
-        return await faces.worker.ask(pictures, times, light, bars)
+        return await faces.worker.ask(
+            pictures, times, light, bars, await _measured_at(hass, runtime, entry)
+        )
     # Cancellation is not an Exception and goes through.
     except Exception as error:
         _LOGGER.debug("VD1: a face run failed", exc_info=True)
         return await _refused(
             hass, f"{type(error).__name__}: {error}", run.measured
         )
+
+
+async def _measured_at(
+    hass: HomeAssistant, runtime: Any, entry: ConfigEntry
+) -> dict | None:
+    """What the detector was measured to need at this door, or ``None``.
+
+    ``None`` is what a door nobody calibrated sends, and it is what every
+    door sent before the calibration existed: the worker then uses the
+    numbers the model was shipped with. The measurement is an override,
+    never a requirement.
+
+    A failure to read the settings is not a reason to refuse a visitor --
+    the bundle's own figures still work, they are merely not this door's.
+    """
+    try:
+        from ..const import CONF_FACE_SIZE, CONF_FACE_THRESHOLD
+        from ..recorder import async_recorder_for
+
+        recorder = await async_recorder_for(hass, runtime, entry.entry_id)
+        settings = recorder.store.settings(entry.entry_id)
+    except Exception:  # noqa: BLE001
+        _LOGGER.debug("VD1: no calibration could be read", exc_info=True)
+        return None
+    return {
+        "threshold": settings.get(CONF_FACE_THRESHOLD),
+        "size": settings.get(CONF_FACE_SIZE),
+    }
 
 
 def _mode(hass: HomeAssistant, entry: ConfigEntry) -> int | None:

@@ -87,13 +87,15 @@ class Asked:
 
     def __init__(self, hass=None):
         self.questions = []
+        self.measured = []
         self.asking = asyncio.Event()
         self.answer = asyncio.Event()
         self.answer.set()
         self.closed = False
 
-    async def ask(self, frames_, times, light, bars):
+    async def ask(self, frames_, times, light, bars, detect=None):
         self.questions.append((frames_, times, light, bars))
+        self.measured.append(detect)
         self.asking.set()
         await self.answer.wait()
         return ANSWER
@@ -545,3 +547,38 @@ async def test_a_switch_added_again_publishes_the_mode_again(
     await switch.async_added_to_hass()
 
     assert hass.data[POWER_MODE_DATA] == {entry.entry_id: POWER_MODE_AOV}
+
+
+async def test_a_door_that_was_calibrated_is_judged_at_what_it_measured(
+    hass, entry, source, worker, decoder, fetched
+):
+    """The gap that made the calibration pointless until now.
+
+    The worker built its detector from the bundle's own meta -- the
+    bundle's own size, the bundle's own 0.90 -- whatever the wizard had
+    measured at the door. A number measured and then ignored is worse than
+    no measurement, because the page says it was measured.
+    """
+    from custom_components.imou_vd1_local.recorder import async_recorder_for
+
+    recorder = await async_recorder_for(
+        hass, hass.data[DOMAIN][entry.entry_id], entry.entry_id
+    )
+    await recorder.store.async_set(
+        entry.entry_id,
+        {"face_detect_threshold": 0.465, "face_detect_size": 320},
+    )
+
+    await face.look(hass, entry)
+
+    assert worker.measured == [{"threshold": 0.465, "size": 320}]
+
+
+async def test_a_door_nobody_calibrated_sends_nothing_at_all(
+    hass, entry, source, worker, decoder, fetched
+):
+    # An installation that never runs the wizard must not be made worse by
+    # its existence: it sends nulls and gets the model's own figures.
+    await face.look(hass, entry)
+
+    assert worker.measured == [{"threshold": None, "size": None}]

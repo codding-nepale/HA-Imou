@@ -307,6 +307,7 @@ MUTATIONS += [
 
 
 WIZARD = "custom_components/imou_vd1_local/face/wizard.py"
+ASKING = "custom_components/imou_vd1_local/face/asking.py"
 PANEL_PY = "custom_components/imou_vd1_local/panel.py"
 FACE_INIT = "custom_components/imou_vd1_local/face/__init__.py"
 T_WIZARD = "tests/face/test_wizard.py"
@@ -358,6 +359,25 @@ MUTATIONS += [
      "    if _mode(hass, entry) != POWER_MODE_AOV:\n        raise CalibrationError(\n            \"the peephole left always-on video during the measurement\"\n        )",
      "    if False:\n        raise CalibrationError(\n            \"the peephole left always-on video during the measurement\"\n        )",
      T_WIZARD, "audit"),
+    ("reach: the size the door was measured at is used", WORKER,
+     "        detector = engine.Detector(found, (size, size))",
+     "        pass", T_FACE, "new"),
+    ("reach: the threshold the door was measured at is used", WORKER,
+     "        detector = _At(detector, float(threshold))", "        pass",
+     T_FACE, "new"),
+    ("reach: the size allowlist on the verdict path", WORKER,
+     "        if type(size) is not int or size not in SCORE_SIZES:",
+     "        if False:", T_FACE, "new"),
+    ("reach: the threshold is bounded on the verdict path", WORKER,
+     "            type(threshold) not in (int, float)\n"
+     "            or not 0.0 <= threshold <= 1.0\n",
+     "            False\n", T_FACE, "new"),
+    ("reach: the bar is bound before Take asks", WORKER,
+     "        return self._detector.faces(frame, threshold=self._threshold)",
+     "        return self._detector.faces(frame)", T_FACE, "new"),
+    ("reach: look sends what the door measured", ASKING,
+     "            pictures, times, light, bars, await _measured_at(hass, runtime, entry)",
+     "            pictures, times, light, bars", T_FACE, "new"),
     ("wizard: unloading forgets a half measurement", FACE_INIT,
      "        wizard.forget(hass, entry.entry_id)", "        pass",
      T_WIZARD, "new"),

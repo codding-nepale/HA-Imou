@@ -196,13 +196,27 @@ def _finite(written: str) -> float:
     return value
 
 
-def request(light: str, bars: Any) -> dict:
+def request(light: str, bars: Any, detect: dict | None = None) -> dict:
     """The header of a question, with the bars the worker is to judge by.
 
     The worker cannot load them itself, so all of ``Thresholds`` goes, and
     it builds one from ``header["bars"]``: a bar left out fails there.
+
+    ``detect`` is what the detector was measured to need at *this* door --
+    a threshold and an input size, either of which may be ``None`` for the
+    bundle's own. Both keys always travel, even when nothing was measured:
+    the worker reads one shape, and "nobody measured this" is an answer a
+    measurement gives too.
     """
-    return {"kind": VERDICT, "light": light, "bars": dataclasses.asdict(bars)}
+    return {
+        "kind": VERDICT,
+        "light": light,
+        "bars": dataclasses.asdict(bars),
+        "detect": {
+            "threshold": None if detect is None else detect.get("threshold"),
+            "size": None if detect is None else detect.get("size"),
+        },
+    }
 
 
 def scores_request(sizes: Sequence[int]) -> dict:
