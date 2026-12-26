@@ -530,3 +530,18 @@ async def test_a_read_still_in_flight_does_not_bring_the_mode_back(
     await switch._read()
 
     assert entry.entry_id not in hass.data[POWER_MODE_DATA]
+
+
+async def test_a_switch_added_again_publishes_the_mode_again(
+    hass, entry, source
+):
+    # Renaming its entity_id makes Home Assistant remove the entity and add
+    # the very same object back.
+    switch = switch_of(hass, entry, POWER_MODE_AOV)
+    switch.coordinator.async_add_listener = lambda *_: lambda: None
+    switch.coordinator_context = None
+    await switch.async_will_remove_from_hass()
+
+    await switch.async_added_to_hass()
+
+    assert hass.data[POWER_MODE_DATA] == {entry.entry_id: POWER_MODE_AOV}

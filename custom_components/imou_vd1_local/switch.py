@@ -179,6 +179,8 @@ class VD1AovSwitch(VD1Entity, SwitchEntity):
         return self._mode == POWER_MODE_AOV
 
     async def async_added_to_hass(self) -> None:
+        # A renamed entity_id removes this very object and adds it back.
+        self._gone = False
         await super().async_added_to_hass()
         self.async_on_remove(
             async_dispatcher_connect(

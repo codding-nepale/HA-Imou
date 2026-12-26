@@ -109,8 +109,10 @@ async def look(hass: HomeAssistant, entry: ConfigEntry) -> Verdict:
     @callback
     def _mode_changed() -> None:
         if _mode(hass, entry) != POWER_MODE_AOV:
-            run.abandon("the peephole was no longer known to be in always-on video "
-                "during the run")
+            run.abandon(
+                "the peephole was no longer known to be in always-on video "
+                "during the run"
+            )
 
     # Listening from the same step of the loop as the check above, so that no
     # change can fall between the two.
