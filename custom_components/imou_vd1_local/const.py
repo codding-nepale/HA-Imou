@@ -727,6 +727,11 @@ FACE_CALIBRATION_SECONDS = 8.0
 # being calibrated is worse than one that was never calibrated.
 FACE_SCORE_BATCH = 8
 FACE_CALIBRATION_DATA = f"{DOMAIN}_face_calibration"
+# What the bus is told when the recogniser has looked at somebody. The
+# verdict's own fields, plus the entry it belongs to: an automation can
+# then act on "a living person arrived" without this integration having
+# to guess what anyone would want done about it.
+FACE_EVENT = f"{DOMAIN}_face"
 
 # The three settings a calibration owns, named here so that the page and
 # the store cannot drift apart over their spelling.

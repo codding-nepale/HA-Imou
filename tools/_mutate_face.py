@@ -309,6 +309,8 @@ MUTATIONS += [
 WIZARD = "custom_components/imou_vd1_local/face/wizard.py"
 ASKING = "custom_components/imou_vd1_local/face/asking.py"
 DISTANCE = "custom_components/imou_vd1_local/face/distance.py"
+TRIGGER = "custom_components/imou_vd1_local/trigger.py"
+T_TRIGGER = "tests/test_trigger.py"
 T_DISTANCE = "tests/face/test_distance.py"
 PANEL_PY = "custom_components/imou_vd1_local/panel.py"
 FACE_INIT = "custom_components/imou_vd1_local/face/__init__.py"
@@ -411,6 +413,26 @@ MUTATIONS += [
     ("far: blank frames do not count towards the few", DISTANCE,
      "    seen = [float(one) for one in spacings if one and one >= SMALLEST_SPACING]",
      "    seen = [float(one) for one in spacings]", T_DISTANCE, "new"),
+    ("ask: the setting decides whether anyone is looked at", TRIGGER,
+     '        if settings.get("face_enabled"):', "        if True:",
+     T_TRIGGER, "new"),
+    ("ask: one run at a time for one arrival", TRIGGER,
+     "        if self._looking is not None and not self._looking.done():",
+     "        if False:", T_TRIGGER, "new"),
+    ("ask: a failed run never reaches the clip", TRIGGER,
+     "        except Exception:  # noqa: BLE001\n"
+     '            _LOGGER.debug("VD1: the recogniser could not be asked", exc_info=True)\n'
+     "            return",
+     "        except ValueError:\n            return", T_TRIGGER, "new"),
+    ("ask: nothing is said when nothing was seen", TRIGGER,
+     "            _LOGGER.debug(\"VD1: the recogniser could not be asked\", exc_info=True)\n"
+     "            return\n",
+     "            _LOGGER.debug(\"VD1: the recogniser could not be asked\", exc_info=True)\n"
+     "            verdict = None\n", T_TRIGGER, "new"),
+    ("ask: an unload lets go of a run", TRIGGER,
+     "        if self._looking is not None:\n            self._looking.cancel()\n"
+     "            self._looking = None",
+     "        pass", T_TRIGGER, "new"),
     ("wizard: unloading forgets a half measurement", FACE_INIT,
      "        wizard.forget(hass, entry.entry_id)", "        pass",
      T_WIZARD, "new"),

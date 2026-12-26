@@ -35,7 +35,7 @@ from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 
-from .const import DOMAIN, PREWARM_GRACE
+from .const import DOMAIN, FACE_EVENT, PREWARM_GRACE
 from .panel import PANEL_URL_PATH
 from .store import VD1Store
 
@@ -103,6 +103,10 @@ class VD1Trigger:
         # Whether the segment loop was last asked for. Only used to keep a
         # tick silent when continuous recording is off and has never been on.
         self._looping = False
+        # The face run in hand, so two reports in one breath are one
+        # arrival. Kept on the trigger rather than in hass.data: it
+        # belongs to this peephole, and goes when this does.
+        self._looking: asyncio.Task[None] | None = None
         # Two holds starting at once would each open a stream and only one
         # would be remembered. The forgotten one goes on reading the pipeline
         # for ever, which is a peephole nobody can put back to sleep.
@@ -187,6 +191,55 @@ class VD1Trigger:
         clip = self._hass.loop.create_task(self._record())
         self._clips.add(clip)
         clip.add_done_callback(self._clips.discard)
+        # Beside the clip, never in front of it. The recording is what the
+        # owner asked for and what already worked; the verdict is extra,
+        # and a face engine that throws, hangs or was never installed must
+        # leave the one in favour of the other untouched.
+        if settings.get("face_enabled"):
+            self._ask_about_whoever_arrived()
+
+    def _ask_about_whoever_arrived(self) -> None:
+        """Starts one face run, if one is not already in hand.
+
+        Off Home Assistant's task list for the same reason the clip is: a
+        shutdown waits for the tasks on it, and a run of this takes the
+        better part of a minute.
+
+        `look` refuses outside always-on video and says so, and that stays
+        the only answer: **nothing here wakes the peephole**. A visitor at
+        a sleeping door is not a reason to spend a wake-up.
+        """
+        if self._looking is not None and not self._looking.done():
+            # Two reports in one breath -- a motion sensor and a door
+            # contact in one Zigbee message -- are one arrival, not two.
+            return
+        self._looking = self._hass.loop.create_task(self._look())
+
+    async def _look(self) -> None:
+        entry = self._hass.config_entries.async_get_entry(self._entry_id)
+        if entry is None:
+            return
+        try:
+            from . import face
+
+            verdict = await face.look(self._hass, entry)
+        # Cancellation is not an Exception and goes through untouched.
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("VD1: the recogniser could not be asked", exc_info=True)
+            return
+        self._hass.bus.async_fire(
+            FACE_EVENT,
+            {
+                "entry_id": self._entry_id,
+                **{
+                    field: getattr(verdict, field)
+                    for field in (
+                        "name", "score", "why", "signals", "words",
+                        "conditions", "frames", "seconds",
+                    )
+                },
+            },
+        )
 
     def _skipped(self, settings: dict[str, Any]) -> bool:
         """Whether the exception the user chose is true right now.
@@ -519,6 +572,13 @@ class VD1Trigger:
         """
         await self.async_continuous(False)
         await self.async_hold_ready(False)
+        # A run in hand is let go of rather than waited out: it is the
+        # better part of a minute, and an unload that sat through one
+        # would look like Home Assistant hanging. `face.async_release`,
+        # which runs beside this, closes what the run was using.
+        if self._looking is not None:
+            self._looking.cancel()
+            self._looking = None
 
 
 def warm_stream(hass: HomeAssistant, entry_id: str):

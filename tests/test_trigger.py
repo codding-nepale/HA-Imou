@@ -20,7 +20,11 @@ from homeassistant.helpers.storage import Store
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 from custom_components.imou_vd1_local import trigger as trigger_module
-from custom_components.imou_vd1_local.const import DOMAIN, PREWARM_GRACE
+from custom_components.imou_vd1_local.const import (
+    DOMAIN,
+    FACE_EVENT,
+    PREWARM_GRACE,
+)
 from custom_components.imou_vd1_local.panel import PANEL_URL_PATH
 from custom_components.imou_vd1_local.store import VD1Store
 from custom_components.imou_vd1_local.trigger import (
@@ -1125,3 +1129,183 @@ async def test_the_arrival_notice_is_shown_once_and_not_again(hass):
     assert await async_announce(hass) is False
     assert await async_announce(hass) is False
     assert ARRIVAL_ID not in pn._async_get_or_create_notifications(hass)
+
+
+# -- asking the recogniser when somebody arrives ------------------------------
+
+
+@pytest.fixture
+def asked(monkeypatch):
+    """What `look` was called with, without any engine behind it."""
+    calls: list = []
+    answer = SimpleNamespace(
+        name="live", score=0.9, why="a face", signals={}, words={},
+        conditions={}, frames=12, seconds=7.7,
+    )
+    seen = SimpleNamespace(calls=calls, answer=answer, fail=None)
+
+    async def look(hass_, entry_):
+        calls.append(entry_.entry_id)
+        if seen.fail is not None:
+            raise seen.fail
+        return seen.answer
+
+    from custom_components.imou_vd1_local import face
+
+    monkeypatch.setattr(face, "look", look)
+    return seen
+
+
+async def test_an_arrival_asks_the_recogniser_when_the_setting_is_on(
+    hass, made, entry, asked
+):
+    await chosen(made.store, entry, face_enabled=True)
+    made.listen()
+
+    await arrive(hass, MOTION, "on")
+    await hass.async_block_till_done()
+
+    assert asked.calls == [entry.entry_id]
+
+
+async def test_an_arrival_asks_nothing_when_the_setting_is_off(
+    hass, made, entry, asked
+):
+    # Off is the default, and an installation that never turns it on must
+    # never wake an engine.
+    await chosen(made.store, entry)
+    made.listen()
+
+    await arrive(hass, MOTION, "on")
+    await hass.async_block_till_done()
+
+    assert asked.calls == []
+
+
+async def test_the_skip_condition_silences_the_recogniser_as_well(
+    hass, made, entry, asked
+):
+    # "Do not record if somebody is already at the peephole" means do not
+    # go looking at them either.
+    await chosen(
+        made.store, entry, face_enabled=True, skip_entity=DOOR, skip_when="on"
+    )
+    hass.states.async_set(DOOR, "on")
+    made.listen()
+
+    await arrive(hass, MOTION, "on")
+    await hass.async_block_till_done()
+
+    assert asked.calls == []
+
+
+async def test_a_recogniser_that_fails_never_touches_the_recording(
+    hass, made, entry, asked
+):
+    """The clip is what the owner asked for; the verdict is extra.
+
+    A face engine that throws, hangs or is not installed at all must
+    leave the one thing that already worked exactly as it was.
+    """
+    asked.fail = RuntimeError("the models are gone")
+    await chosen(made.store, entry, face_enabled=True)
+    made.listen()
+
+    await arrive(hass, MOTION, "on")
+    await hass.async_block_till_done()
+
+    assert asked.calls == [entry.entry_id]
+    assert made.recorder.records  # the clip happened anyway
+    # And the run itself ended quietly. A task that dies with an unretrieved
+    # exception is not "the clip was untouched", it is a second fault the
+    # log reports at some later and unrelated moment.
+    assert made.trigger._looking.done()
+    assert made.trigger._looking.exception() is None
+
+
+async def test_what_was_seen_is_said_on_the_bus(hass, made, entry, asked):
+    events: list = []
+    hass.bus.async_listen(FACE_EVENT, lambda event: events.append(event.data))
+    await chosen(made.store, entry, face_enabled=True)
+    made.listen()
+
+    await arrive(hass, MOTION, "on")
+    await hass.async_block_till_done()
+
+    [said] = events
+    assert said["entry_id"] == entry.entry_id
+    assert said["name"] == "live" and said["why"] == "a face"
+    assert said["frames"] == 12 and said["seconds"] == 7.7
+
+
+async def test_nothing_is_said_when_the_recogniser_failed(
+    hass, made, entry, asked
+):
+    asked.fail = RuntimeError("the models are gone")
+    events: list = []
+    hass.bus.async_listen(FACE_EVENT, lambda event: events.append(event.data))
+    await chosen(made.store, entry, face_enabled=True)
+    made.listen()
+
+    await arrive(hass, MOTION, "on")
+    await hass.async_block_till_done()
+
+    assert events == []
+    assert made.trigger._looking.exception() is None
+
+
+async def test_two_arrivals_in_one_breath_are_one_run(
+    hass, made, entry, asked, monkeypatch
+):
+    """A motion sensor and a door contact in one Zigbee report.
+
+    They are one person arriving, not two, and the engine takes the better
+    part of a minute: a second run would queue behind the first and be
+    judging a doorstep nobody is standing on any more.
+    """
+    held = asyncio.Event()
+    original = asked.answer
+
+    async def slow(hass_, entry_):
+        asked.calls.append(entry_.entry_id)
+        await held.wait()
+        return original
+
+    from custom_components.imou_vd1_local import face
+
+    monkeypatch.setattr(face, "look", slow)
+    await chosen(made.store, entry, face_enabled=True)
+    made.listen()
+
+    await arrive(hass, MOTION, "on")
+    await hass.async_block_till_done()
+    await arrive(hass, MOTION, "off")
+    await arrive(hass, MOTION, "on")
+    await hass.async_block_till_done()
+
+    assert asked.calls == [entry.entry_id]
+    held.set()
+    await hass.async_block_till_done()
+
+
+async def test_an_unload_lets_go_of_a_run_rather_than_sitting_through_it(
+    hass, made, entry, asked, monkeypatch
+):
+    held = asyncio.Event()
+
+    async def never(hass_, entry_):
+        asked.calls.append(entry_.entry_id)
+        await held.wait()
+
+    from custom_components.imou_vd1_local import face
+
+    monkeypatch.setattr(face, "look", never)
+    await chosen(made.store, entry, face_enabled=True)
+    made.listen()
+    await arrive(hass, MOTION, "on")
+    await hass.async_block_till_done()
+    assert asked.calls == [entry.entry_id]
+
+    await made.trigger.async_release()
+
+    assert made.trigger._looking is None
