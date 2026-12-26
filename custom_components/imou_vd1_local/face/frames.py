@@ -181,9 +181,12 @@ class Tap:
     async def close(self) -> None:
         """Ends the subscriptions still waiting to leave.
 
-        **Only for a stream about to be shut down.** A subscription cancelled
-        while the pipeline starts keeps its place (see ``_let_go``), and only
-        that shutdown takes it back.
+        **Only for a stream about to be shut down.** It cancels the
+        subscriptions still on their way out, and cancelling a subscriber is
+        what used to strand its queue on the stream's viewer list. That hole
+        is closed on the stream's side now -- see ``VD1Stream._let_go`` --
+        but the ordering still belongs to a shutdown: nothing else should be
+        cancelling a reader that is already leaving.
         """
         leaving = list(self._leaving)
         for task in leaving:
@@ -312,12 +315,14 @@ class Tap:
     ) -> None:
         """Gives back the subscription and reaps the decoder.
 
-        **The feeder is never cancelled.** ``subscribe`` gives up its place
-        only if it is left to: cancelled while it starts the pipeline, or
-        while it waits for the stream's lock on its way out, it stays on the
-        list of viewers for good, and the peephole awake with it. So it is
-        told the take is over and leaves at its next chunk, or when the
-        stream ends; with a live stream that is at once.
+        **The feeder is never cancelled.** That rule was written when
+        cancelling a subscriber stranded it: ``subscribe`` caught only
+        ``Exception`` around the start, and its clean-up waited for a lock
+        it could be cancelled on. Both are fixed in ``local_stream`` now, so
+        a cancellation here would be survivable -- but it is still not what
+        this wants. Being told the take is over lets the subscription leave
+        by its own door, at the next chunk or when the stream ends, which
+        with a live stream is at once.
         """
         over.set()
         if feeder is not None:

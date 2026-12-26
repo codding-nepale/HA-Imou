@@ -174,6 +174,23 @@ MUTATIONS += [
      T_STREAM, "new"),
 ]
 
+# Task 8, round 2: what the review found the first round had missed.
+MUTATIONS += [
+    ("a full queue is given room for the sentinel", STREAM,
+     "    if queue.full():\n"
+     "        with contextlib.suppress(asyncio.QueueEmpty):\n"
+     "            queue.get_nowait()\n",
+     "", T_STREAM, "review"),
+    ("letting go waits for no lock", STREAM,
+     "        finally:\n            self._let_go(queue)",
+     "        finally:\n            async with self._lock:\n"
+     "                self._let_go(queue)",
+     T_STREAM, "review"),
+    ("shutdown forgets the readers it woke", STREAM,
+     "            self._subscribers.clear()\n            self._viewers.clear()",
+     "", T_STREAM, "review"),
+]
+
 
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()

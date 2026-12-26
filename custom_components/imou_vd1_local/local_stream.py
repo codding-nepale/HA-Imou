@@ -122,6 +122,25 @@ def _header(headers: str, name: str) -> str:
     return ""
 
 
+def _wake(queue: asyncio.Queue[bytes | None]) -> None:
+    """Tell one reader there are no more pictures coming.
+
+    The sentinel has to get in even when the queue is full, and a reader
+    that has fallen behind is exactly the one whose queue is full -- the
+    face tap reads at the decoder's pace and fills its own. A plain
+    `put_nowait` is dropped on the floor there, and that reader then drains
+    what it has, parks on `queue.get()` and waits for ever, because by then
+    the stream has forgotten it. Dropping the oldest chunk to make room is
+    what the fan-out already does to stay live; here the sentinel is worth
+    more than the frame it displaces.
+    """
+    if queue.full():
+        with contextlib.suppress(asyncio.QueueEmpty):
+            queue.get_nowait()
+    with contextlib.suppress(asyncio.QueueFull):
+        queue.put_nowait(None)
+
+
 class VD1Stream:
     """One on-demand local pipeline, fanned out to HTTP subscribers."""
 
@@ -320,16 +339,31 @@ class VD1Stream:
                     return
                 yield chunk
         finally:
-            async with self._lock:
-                self._let_go(queue)
+            self._let_go(queue)
 
     def _let_go(self, queue: asyncio.Queue[bytes | None]) -> None:
         """Take one reader off the lists, and arm the cool-down if it was
         the last one watching.
 
-        Synchronous, and the caller holds `self._lock`. Both are deliberate:
-        it runs on the path a cancellation unwinds through, and nothing on
-        that path may await.
+        **Synchronous, and it takes no lock.** Both are deliberate, and the
+        second one is the point: this runs on the path a cancellation
+        unwinds through, and waiting for the lock there is a second chance
+        to be cancelled before the reader is let go of. That window is not
+        hypothetical -- `_reset` holds the lock while `_stop` waits up to
+        five seconds for ffmpeg, and the fan-out wakes every reader during
+        exactly that wait, so they all arrive at this point with the lock
+        held by somebody else. One first-chunk timeout or client
+        disconnect then, and the queue stays in `_viewers` for good: no
+        cool-down is ever armed again and the peephole never sleeps.
+
+        It needs no lock because it never awaits, so no other coroutine can
+        run part-way through it. Running inside somebody else's critical
+        section is safe in each case: a subscriber part-way through `_start`
+        still has its own queue in `_viewers`, so nothing is wrongly
+        arrived at as "last"; `async_shutdown` sets `_closed` before taking
+        the lock, so nothing is re-armed behind it; and `_reset` only ends
+        up arming the cool-down a few seconds earlier than the old code
+        would have, for a pipeline that is already gone.
         """
         self._subscribers.discard(queue)
         was_viewer = queue in self._viewers
@@ -703,8 +737,7 @@ class VD1Stream:
             _LOGGER.debug("VD1: fan-out ended: %s", exc)
         finally:
             for queue in list(self._subscribers):
-                with contextlib.suppress(asyncio.QueueFull):
-                    queue.put_nowait(None)
+                _wake(queue)
             # ffmpeg is done, so this pipeline is over. Say so, or every
             # later viewer attaches to a process that stopped producing
             # and waits out its own budget against a corpse.
@@ -1210,8 +1243,7 @@ class VD1Stream:
                 await asyncio.wait_for(self._ffmpeg.wait(), timeout=5)
             self._ffmpeg = None
         for queue in list(self._subscribers):
-            with contextlib.suppress(asyncio.QueueFull):
-                queue.put_nowait(None)
+            _wake(queue)
         _LOGGER.debug("VD1: stream stopped, device will sleep")
         # Not after shutdown: the config entry is gone, and the callback would
         # ask a dismantled coordinator to refresh.

@@ -70,9 +70,11 @@ async def test_a_subscriber_cancelled_while_the_pipeline_starts_is_let_go():
 
 
 async def test_a_cancelled_start_still_arms_the_cool_down_when_it_was_the_last():
-    # Letting go of the queue is not enough on its own: a start that got
-    # part-way may have left a pipeline running, and the cool-down is the
-    # only thing that ever stops one.
+    # Not because there is a pipeline to stop -- `_start_pipeline` has no
+    # await after it assigns `_ffmpeg`, so a cancelled start leaves it
+    # `None`. It is the invariant that matters: whenever the last viewer
+    # goes, a cool-down is pending. A path that drops the queue but arms
+    # nothing is how "no viewers, and nothing watching for that" happens.
     live = a_stream(asyncio.get_running_loop())
     reader = await a_reader_parked_in_the_start(live)
 
@@ -111,10 +113,69 @@ async def test_shutdown_wakes_a_reader_parked_on_an_empty_queue():
     assert live._subscribers
 
     await live.async_shutdown()
+    # Forgotten by the time it returns, and not merely once the reader has
+    # got round to letting go of itself: a reader whose task is already
+    # gone never will, and the entry would outlive the stream.
+    assert not live._subscribers, "woken, and then still remembered"
+    assert not live._viewers
 
     # It returns rather than waiting for ever.
     with pytest.raises(StopAsyncIteration):
         await asyncio.wait_for(reader, 1)
+
+
+async def test_shutdown_wakes_a_reader_that_has_fallen_behind():
+    # The one whose queue is full is the one most likely to be waiting:
+    # the face tap reads at the decoder's pace. A plain `put_nowait` is
+    # dropped on the floor there, so that reader drains what it has, parks
+    # on an empty queue and is never told anything again.
+    live = a_stream(asyncio.get_running_loop())
+    live._ffmpeg = a_pipeline()
+    queue: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=2)
+    live._subscribers.add(queue)
+    while not queue.full():
+        queue.put_nowait(b"a chunk")
+
+    await live.async_shutdown()
+
+    seen = []
+    while not queue.empty():
+        seen.append(queue.get_nowait())
+    assert None in seen, "a reader with a full queue was never told to stop"
+
+
+async def test_a_reader_cancelled_while_another_holds_the_lock_is_let_go():
+    # The clean-up must not wait for the lock. `_reset` holds it while
+    # `_stop` waits up to five seconds for ffmpeg, and the fan-out wakes
+    # every reader during that wait -- so a first-chunk timeout arriving
+    # then used to find the clean-up queued behind the lock, be cancelled
+    # there a second time, and leave the queue on the viewer list for good.
+    live = a_stream(asyncio.get_running_loop())
+    live._ffmpeg = a_pipeline()
+    chunks = live.subscribe()
+    reader = asyncio.create_task(anext(chunks))
+    await asyncio.sleep(0)
+    assert live._viewers
+
+    held = asyncio.Event()
+
+    async def somebody_else_holds_it() -> None:
+        async with live._lock:
+            held.set()
+            await asyncio.sleep(3600)
+
+    holder = asyncio.create_task(somebody_else_holds_it())
+    await held.wait()
+
+    reader.cancel()
+    done, _ = await asyncio.wait([reader], timeout=0.5)
+    holder.cancel()
+
+    assert reader in done, "the clean-up parked on a lock it does not need"
+    assert not live._viewers, "stranded while another coroutine held the lock"
+    assert not live._subscribers
+    if live._cooldown_task is not None:
+        live._cooldown_task.cancel()
 
 
 async def test_shutdown_stops_the_pipeline_after_it_has_woken_the_readers():
