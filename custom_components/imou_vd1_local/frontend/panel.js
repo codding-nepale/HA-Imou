@@ -338,7 +338,19 @@
     "face_why_mouth": "The mouth cannot be made out. Take off a mask or a scarf.",
     "face_check_mouth": "How much can be seen of the mouth",
     "face_why_agrees": "This does not look like the person already enrolled under that name. Add it to the right person, or take it again.",
-    "face_check_agrees": "How much it resembles the same person"
+    "face_check_agrees": "How much it resembles the same person",
+    "try_name_title": "Give this face a name",
+    "try_name_why": "A face the peephole took is the sample it will be compared against every day: this lens, this height, this corridor's light. A photograph from a phone is none of those.",
+    "try_name_which": "Who is this?",
+    "try_name_keep": "Keep this face",
+    "try_name_working": "Keeping it…",
+    "try_name_kept": "Kept. This face is now one of the samples that person is recognised by.",
+    "try_name_nobody": "Add the person on the Faces tab first, then try this clip again.",
+    "face_why_sighting_gone": "This face is no longer being held: it is kept only while the answer it belongs to is on screen. Try the clip again and name the face from the new answer.",
+    "face_why_spoof": "The engine called this a picture held up to the lens rather than somebody standing there. It is never kept as anybody's face: a fake kept is a key cut for whoever held it up.",
+    "face_why_unbound": "This run never settled on one face — a gap in the track, or more than one person in shot — so there is nothing here that can honestly be given a name.",
+    "face_why_same_sighting": "The frame fetched back out of the recording does not carry the face that was judged. Nothing was kept.",
+    "face_check_same_sighting": "How much the frame kept resembles the face that was judged"
   };
 
   // The one message the page sends for its words, written whole so that the
@@ -571,6 +583,8 @@
 
     let found = null;
     let problem = null;
+    // The names, so a face can be given one without leaving the dialog.
+    panel.refreshPeople(false).catch(() => {});
     try {
       found = await panel._hass.callWS({
         type: `${DOMAIN}/face/try`,
@@ -630,7 +644,69 @@
     for (const [what, said] of Object.entries(found.words || {})) {
       shown.push(h("div", { className: "cal-note", textContent: `${what}: ${said}` }));
     }
+    if (found.sighting) shown.push(nameTheFace(panel, found));
     return shown;
+  }
+
+  // Giving the face a name.
+  //
+  // This is the sample worth having: this lens, this angle, this corridor's
+  // light. A photograph from a phone is a different camera at a different
+  // height, and it cannot be checked for being a living person at all.
+  //
+  // The picture itself never comes to the page. What the page holds is a
+  // token; the frame stays in Home Assistant, at the recording's own size,
+  // and is enrolled from there.
+  function nameTheFace(panel, found) {
+    const { h, t } = panel;
+    const people = (panel.people || []).filter((one) => one && one.id);
+    const box = h("div", { className: "try-name" });
+    if (!people.length) {
+      box.append(h("div", { className: "cal-note", textContent: t("try_name_nobody") }));
+      return box;
+    }
+    const pick = h("ha-select", { label: t("try_name_which") });
+    for (const one of people) {
+      pick.append(h("mwc-list-item", { value: one.id }, one.name || one.id));
+    }
+    const said = h("div", { className: "cal-note" });
+    const keep = h("ha-button", {}, t("try_name_keep"));
+    keep.addEventListener("click", async () => {
+      const person = pick.value;
+      if (!person) {
+        said.textContent = t("try_name_which");
+        return;
+      }
+      keep.disabled = true;
+      said.textContent = t("try_name_working");
+      const answer = await panel.peopleAction("photo/from_sighting", {
+        entry_id: panel.entry.entry_id,
+        person_id: person,
+        sighting: found.sighting,
+      });
+      keep.disabled = false;
+      if (answer.problem) {
+        said.textContent = panel.wordFor("face_why_", answer.problem);
+        return;
+      }
+      if (!answer.result || !answer.result.accepted) {
+        // The same words a file gets when it is refused, from the same
+        // place: where a face came from changes nothing about whether it
+        // is a good enough sample.
+        said.textContent = refusal(panel, answer.result);
+        return;
+      }
+      said.textContent = t("try_name_kept");
+      await panel.refreshPeople(true);
+    });
+    box.append(
+      h("div", { className: "cal-line", textContent: t("try_name_title") }),
+      h("div", { className: "cal-note", textContent: t("try_name_why") }),
+      pick,
+      keep,
+      said,
+    );
+    return box;
   }
 
   function clipRow(panel, clip, watch, slot) {

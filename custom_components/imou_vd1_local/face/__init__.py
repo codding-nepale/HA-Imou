@@ -43,3 +43,9 @@ async def async_release(hass: HomeAssistant, entry: ConfigEntry) -> None:
     wizard = sys.modules.get(f"{__name__}.wizard")
     if wizard is not None:
         wizard.forget(hass, entry.entry_id)
+    # And the faces being looked at. A page open on a sighting when the
+    # door is unloaded is a page nobody is going to name anybody from:
+    # what is left is a picture of a doorstep in memory, for nothing.
+    sightings = sys.modules.get(f"{__name__}.sightings")
+    if sightings is not None:
+        sightings.forget(hass, entry.entry_id)

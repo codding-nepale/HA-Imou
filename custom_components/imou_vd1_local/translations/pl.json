@@ -314,6 +314,18 @@
     "try_outcome_nobody": "Żadnej twarzy w tym nagraniu.",
     "try_resembles": "Najbliższa zapisana twarz: {score}.",
     "try_detail": "Zważono {frames} obrazów. {spread}.",
-    "try_failed": "Tego nagrania nie dało się przetestować: {why}"
+    "try_failed": "Tego nagrania nie dało się przetestować: {why}",
+    "try_name_title": "Nadaj tej twarzy imię",
+    "try_name_why": "Twarz uchwycona przez judasza to próbka, z którą porównanie będzie następowało każdego dnia: ten obiektyw, ta wysokość, światło tego korytarza. Zdjęcie z telefonu nie ma nic z tego.",
+    "try_name_which": "Kto to jest?",
+    "try_name_keep": "Zachowaj tę twarz",
+    "try_name_working": "Zapisywanie…",
+    "try_name_kept": "Zachowano. Ta twarz należy teraz do próbek, po których rozpoznaje się tę osobę.",
+    "try_name_nobody": "Najpierw dodaj osobę w zakładce Twarze, a potem spróbuj ten klip ponownie.",
+    "face_why_sighting_gone": "Ta twarz nie jest już przechowywana: zostaje tylko dopóki odpowiedź, do której należy, jest na ekranie. Spróbuj klip ponownie i nadaj twarzy imię z nowej odpowiedzi.",
+    "face_why_spoof": "Silnik uznał to za obraz podstawiony przed obiektyw, a nie kogoś stojącego w drzwiach. Nigdy nie zostaje zachowany jako czyjaś twarz: zapisany fałsz to klucz dorobiony dla tego, kto go podniósł.",
+    "face_why_unbound": "To przejście nigdy nie ustaliło jednej twarzy — przerwa w śledzeniu albo więcej niż jedna osoba w kadrze — więc nie ma tu nic, czemu można by uczciwie nadać imię.",
+    "face_why_same_sighting": "Klatka pobrana ponownie z nagrania nie zawiera twarzy, która została oceniona. Nic nie zapisano.",
+    "face_check_same_sighting": "Jak bardzo zapisana klatka przypomina ocenioną twarz"
   }
 }

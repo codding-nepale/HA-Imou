@@ -470,3 +470,44 @@ def test_every_bar_the_gate_applies_is_written_down_in_one_place():
     for check in measure(frame, face):
         assert check.bar is not None, check.name
     assert portrait_module.GATE_VERSION >= 1
+
+
+# -- the frame enrolled has to be the face that was judged --------------------
+
+
+def test_a_frame_fetched_again_must_carry_the_face_that_was_judged():
+    """The one thing a second look at a recording cannot assume.
+
+    What the engine judged was a frame it decoded itself. What gets
+    enrolled is that moment fetched again from the file, at full size, by
+    a seek. If the seek lands somewhere else -- another person in shot, a
+    clip whose clock does not start at zero -- the sample kept would be a
+    face the run never said anything about, with the run's liveness
+    attached to it.
+    """
+    frame, face = draw()
+    somebody_else = unit(0.0, 1.0)
+    verdict = judge(
+        jpeg(frame),
+        _models(frame, face, vector=unit(1.0, 0.0)),
+        must_match=somebody_else,
+    ).verdict
+
+    assert "same_sighting" in _names(verdict)
+    assert not verdict.accepted
+
+
+def test_the_same_face_fetched_again_passes():
+    frame, face = draw()
+    same = unit(1.0, 0.0)
+    portrait = judge(jpeg(frame), _models(frame, face, vector=same), must_match=same)
+
+    assert portrait.verdict.accepted, portrait.verdict.failed
+    assert "same_sighting" in {check.name for check in portrait.verdict.checks}
+
+
+def test_nothing_to_match_against_asks_nothing():
+    frame, face = draw()
+    verdict = judge(jpeg(frame), _models(frame, face)).verdict
+
+    assert "same_sighting" not in {check.name for check in verdict.checks}

@@ -930,6 +930,16 @@ async def test_every_face_command_is_an_administrators(
         ("people/remove", {"person_id": person["id"]}),
         ("people/photo/add", {"person_id": person["id"], "image": _photo()}),
         ("people/photo/remove", {"person_id": person["id"], "photo_id": photo["id"]}),
+        # A face off the peephole is a photograph like any other, and is
+        # kept behind the same door.
+        (
+            "people/photo/from_sighting",
+            {
+                "entry_id": "any",
+                "person_id": person["id"],
+                "sighting": "any",
+            },
+        ),
     )
     for command, payload in asks:
         reply = await call(client, command, **payload)
@@ -1152,15 +1162,17 @@ def test_the_face_settings_left_the_general_list_for_the_tab_about_faces():
     ]
     # And between them they still offer every setting the integration keeps,
     # so that moving them did not quietly drop one off the page -- bar the
-    # three a calibration owns. Those are not form rows: two of them are
-    # measured at the door and shown with the evidence behind them, and the
-    # third *is* that evidence, which the page may never write at all.
+    # four a calibration owns. Those are not form rows: two of them are
+    # measured at the door and shown with the evidence behind them, the
+    # third *is* that evidence, which the page may never write at all, and
+    # the fourth is the distance fitted from the same two stands.
     from custom_components.imou_vd1_local.store import DEFAULT_SETTINGS
 
     measured = {
         "face_detect_threshold",
         "face_detect_size",
         "face_detect_calibration",
+        "face_distance_fit",
     }
     assert measured < set(DEFAULT_SETTINGS)
     assert set(general) | set(faces) == set(DEFAULT_SETTINGS) - measured
@@ -1343,8 +1355,8 @@ def test_the_page_and_the_version_the_browser_caches_it_by_move_together():
     """
     digest = hashlib.sha256(PAGE.read_bytes()).hexdigest()
     assert (panel_module.PANEL_VERSION, digest) == (
-        "11",
-        "3b49d88afc47c67b88fc1071ee81d4e6491903a62e4b7f566c558c2020842864",
+        "12",
+        "fcaf1cf519e8be33d9787aad1a9a758c151dcf75c0b59caa47986e43372f3ef1",
     ), "panel.js changed: bump PANEL_VERSION and pin the new digest here"
 
 
@@ -2069,3 +2081,188 @@ async def test_a_day_folder_that_is_a_symlink_out_is_refused(
 
     assert not reply["success"]
     assert reply["error"]["code"] == "not_found"
+
+
+# -- naming a face the peephole saw -------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def let_sightings_go(hass):
+    """What the integration does on unload, for a test that walked away.
+
+    A held sighting owns a timer that will drop it. A test that holds one
+    and ends without taking it would leave that timer running, which is
+    exactly the complaint Home Assistant's own harness makes -- and
+    exactly what unloading a door does for real.
+    """
+    yield
+    from custom_components.imou_vd1_local.face import sightings
+
+    sightings.forget(hass)
+
+
+_BOUND = object()
+
+
+def _held(hass, entry_id, frame=None, outcome="stranger_live", vector=_BOUND):
+    """A sighting of the drawn portrait, as a clip's answer would leave it."""
+    from custom_components.imou_vd1_local.face import sightings
+
+    if frame is None:
+        frame, _ = draw()
+    return sightings.keep(
+        hass,
+        entry_id,
+        jpeg(frame),
+        outcome,
+        unit(1.0, 0.0) if vector is _BOUND else vector,
+    )
+
+
+async def test_a_face_the_peephole_saw_can_be_added_to_a_person(
+    hass, hass_ws_client, entry, media, faces, models
+):
+    """The sample that actually matters: this lens, this angle, this light."""
+    client = await hass_ws_client(hass)
+    person = await _person(client)
+    token = _held(hass, entry.entry_id)
+
+    reply = await call(
+        client,
+        "people/photo/from_sighting",
+        entry_id=entry.entry_id,
+        person_id=person["id"],
+        sighting=token,
+    )
+
+    assert reply["success"], reply
+    assert reply["result"]["accepted"], reply["result"]
+    listed = (await call(client, "people"))["result"]["people"]
+    assert len(listed[0]["photos"]) == 1
+
+
+async def test_the_same_checks_a_file_gets_are_run_on_a_sighting(
+    hass, hass_ws_client, entry, media, faces, models
+):
+    """Where a face came from changes nothing about whether it is a good one.
+
+    The same gate, the same checks, the same words for a refusal -- a
+    bad sample enrolled is a bad sample compared against for ever.
+    """
+    client = await hass_ws_client(hass)
+    person = await _person(client)
+    frame, _ = draw()
+    token = _held(hass, entry.entry_id, frame=blur(frame, 4))
+
+    reply = await call(
+        client,
+        "people/photo/from_sighting",
+        entry_id=entry.entry_id,
+        person_id=person["id"],
+        sighting=token,
+    )
+
+    assert reply["success"], reply
+    assert not reply["result"]["accepted"]
+    assert "sharp" in reply["result"]["failed"]
+
+
+async def test_a_sighting_nobody_is_looking_at_any_more_is_refused(
+    hass, hass_ws_client, entry, media, faces, models
+):
+    client = await hass_ws_client(hass)
+    person = await _person(client)
+
+    reply = await call(
+        client,
+        "people/photo/from_sighting",
+        entry_id=entry.entry_id,
+        person_id=person["id"],
+        sighting="a-token-nobody-ever-held",
+    )
+
+    assert reply["error"]["code"] == "not_found"
+    assert reply["error"]["message"] == "sighting_gone"
+
+
+@pytest.mark.parametrize("outcome", ["known_spoof", "stranger_spoof"])
+async def test_a_sighting_judged_a_spoof_is_never_enrolled(
+    hass, hass_ws_client, entry, media, faces, models, outcome
+):
+    """A spoof enrolled is a key cut for whoever held the photograph up."""
+    client = await hass_ws_client(hass)
+    person = await _person(client)
+    token = _held(hass, entry.entry_id, outcome=outcome)
+
+    reply = await call(
+        client,
+        "people/photo/from_sighting",
+        entry_id=entry.entry_id,
+        person_id=person["id"],
+        sighting=token,
+    )
+
+    assert reply["error"]["message"] == "spoof"
+    assert not (await call(client, "people"))["result"]["people"][0]["photos"]
+
+
+async def test_a_run_that_bound_no_identity_enrols_nobody(
+    hass, hass_ws_client, entry, media, faces, models
+):
+    client = await hass_ws_client(hass)
+    person = await _person(client)
+    token = _held(hass, entry.entry_id, vector=None)
+
+    reply = await call(
+        client,
+        "people/photo/from_sighting",
+        entry_id=entry.entry_id,
+        person_id=person["id"],
+        sighting=token,
+    )
+
+    assert reply["error"]["message"] == "unbound"
+
+
+async def test_a_frame_that_does_not_carry_the_face_judged_is_refused(
+    hass, hass_ws_client, entry, media, faces, models
+):
+    """The seek that fetched it is not the decode that judged it.
+
+    A clip whose clock does not start at zero, or a second person in
+    shot, and the frame fetched again is a face the run never said a
+    word about -- with the run's liveness attached to it.
+    """
+    client = await hass_ws_client(hass)
+    person = await _person(client)
+    token = _held(hass, entry.entry_id, vector=unit(0.0, 1.0))
+
+    reply = await call(
+        client,
+        "people/photo/from_sighting",
+        entry_id=entry.entry_id,
+        person_id=person["id"],
+        sighting=token,
+    )
+
+    assert reply["success"], reply
+    assert not reply["result"]["accepted"]
+    assert "same_sighting" in reply["result"]["failed"]
+
+
+async def test_a_sighting_at_one_door_is_not_a_sighting_at_another(
+    hass, hass_ws_client, entry, media, faces, models
+):
+    client = await hass_ws_client(hass)
+    person = await _person(client)
+    token = _held(hass, "another-door")
+
+    reply = await call(
+        client,
+        "people/photo/from_sighting",
+        entry_id=entry.entry_id,
+        person_id=person["id"],
+        sighting=token,
+    )
+
+    assert reply["error"]["message"] == "sighting_gone"

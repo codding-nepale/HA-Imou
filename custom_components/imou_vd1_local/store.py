@@ -61,6 +61,13 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # somebody typed must not be able to wear the evidence of a measured
     # one, so setting either of the above by hand clears this.
     "face_detect_calibration": None,
+    # How many pixels apart this household's eyes are at one metre through
+    # this peephole's lens, fitted at the door from two stands the owner put
+    # a tape measure to. `None` means nobody has, and then the distance
+    # sensor is not offered at all: a peephole is a fisheye and nobody's eyes
+    # are the average, so neither number can be shipped in a file. **Never
+    # written by the page** either -- the wizard is the one writer.
+    "face_distance_fit": None,
     # Lifts the veil a corridor light lays over the picture. Off by default
     # because it is not free: measured at a third more processor time for
     # the assistant's encoder and over two thirds more for the live one,

@@ -314,6 +314,18 @@
     "try_outcome_nobody": "Aucun visage dans ce clip.",
     "try_resembles": "Visage enregistré le plus proche : {score}.",
     "try_detail": "{frames} images pesées. {spread}.",
-    "try_failed": "Ce clip n'a pas pu être testé : {why}"
+    "try_failed": "Ce clip n'a pas pu être testé : {why}",
+    "try_name_title": "Donner un nom à ce visage",
+    "try_name_why": "Un visage pris par le judas est l'échantillon auquel il sera comparé tous les jours : cet objectif, cette hauteur, la lumière de ce couloir. Une photo prise au téléphone n'a rien de tout cela.",
+    "try_name_which": "Qui est-ce ?",
+    "try_name_keep": "Garder ce visage",
+    "try_name_working": "Enregistrement…",
+    "try_name_kept": "Gardé. Ce visage fait désormais partie des échantillons qui servent à reconnaître cette personne.",
+    "try_name_nobody": "Ajoutez d'abord la personne dans l'onglet Visages, puis relancez l'essai sur ce clip.",
+    "face_why_sighting_gone": "Ce visage n'est plus conservé : il ne l'est que tant que la réponse à laquelle il appartient est affichée. Relancez l'essai sur le clip et nommez le visage depuis la nouvelle réponse.",
+    "face_why_spoof": "Le moteur a jugé qu'il s'agissait d'une image présentée devant l'objectif et non de quelqu'un debout là. Elle n'est jamais gardée comme le visage de quelqu'un : un faux enregistré, c'est une clé taillée pour celui qui l'a brandi.",
+    "face_why_unbound": "Ce passage ne s'est jamais fixé sur un seul visage — un trou dans le suivi, ou plusieurs personnes dans le champ — il n'y a donc rien ici à qui donner un nom honnêtement.",
+    "face_why_same_sighting": "L'image reprise dans l'enregistrement ne porte pas le visage qui a été jugé. Rien n'a été gardé.",
+    "face_check_same_sighting": "Ressemblance entre l'image gardée et le visage jugé"
   }
 }

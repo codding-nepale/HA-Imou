@@ -314,6 +314,18 @@
     "try_outcome_nobody": "Kein Gesicht in dieser Aufnahme.",
     "try_resembles": "Nächstes eingetragenes Gesicht: {score}.",
     "try_detail": "{frames} Bilder gewogen. {spread}.",
-    "try_failed": "Diese Aufnahme ließ sich nicht testen: {why}"
+    "try_failed": "Diese Aufnahme ließ sich nicht testen: {why}",
+    "try_name_title": "Diesem Gesicht einen Namen geben",
+    "try_name_why": "Ein vom Türspion aufgenommenes Gesicht ist die Probe, mit der jeden Tag verglichen wird: dieses Objektiv, diese Höhe, das Licht dieses Flurs. Ein Handyfoto hat nichts davon.",
+    "try_name_which": "Wer ist das?",
+    "try_name_keep": "Dieses Gesicht behalten",
+    "try_name_working": "Wird gespeichert…",
+    "try_name_kept": "Gespeichert. Dieses Gesicht gehört jetzt zu den Proben, an denen diese Person erkannt wird.",
+    "try_name_nobody": "Legen Sie die Person zuerst im Reiter „Gesichter“ an und versuchen Sie diesen Clip dann erneut.",
+    "face_why_sighting_gone": "Dieses Gesicht wird nicht mehr vorgehalten: Es bleibt nur, solange die zugehörige Antwort auf dem Bildschirm steht. Versuchen Sie den Clip erneut und benennen Sie das Gesicht aus der neuen Antwort.",
+    "face_why_spoof": "Die Erkennung hielt dies für ein vor das Objektiv gehaltenes Bild und nicht für jemanden, der dort steht. Es wird nie als Gesicht einer Person gespeichert: eine gespeicherte Fälschung ist ein Schlüssel für den, der sie hochgehalten hat.",
+    "face_why_unbound": "Dieser Durchlauf hat sich nie auf ein einzelnes Gesicht festgelegt — eine Lücke in der Spur oder mehrere Personen im Bild — daher gibt es hier nichts, dem sich ehrlich ein Name geben ließe.",
+    "face_why_same_sighting": "Das erneut aus der Aufnahme geholte Bild zeigt nicht das Gesicht, das beurteilt wurde. Es wurde nichts gespeichert.",
+    "face_check_same_sighting": "Wie sehr das gespeicherte Bild dem beurteilten Gesicht ähnelt"
   }
 }

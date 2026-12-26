@@ -42,12 +42,13 @@ def verdict_of(name: str = "live", **conditions) -> Verdict:
     )
 
 
-def seen(name: str = "live", **conditions) -> Sighting:
+def seen(name: str = "live", at: float | None = 1.75, **conditions) -> Sighting:
     return Sighting(
         verdict=verdict_of(name, **conditions),
         boxes=((10.0, 20.0, 80.0, 100.0),),
         landmarks=((((0.0, 0.0),) * 5),),
         vector=(1.0, 0.0),
+        at=at,
     )
 
 
@@ -60,7 +61,7 @@ def clip(hass, monkeypatch, tmp_path):
 
     made = SimpleNamespace(
         entry=entry, answer=seen(), named=(None, 0.0), frames=12,
-        decode_fails=None, asked=[],
+        decode_fails=None, asked=[], stills=[], still_fails=None,
     )
 
     class Worker:
@@ -72,6 +73,12 @@ def clip(hass, monkeypatch, tmp_path):
 
     class ReplayError(Exception):
         pass
+
+    async def still_at(path, when):
+        made.stills.append((path, when))
+        if made.still_fails is not None:
+            raise made.still_fails
+        return b"\xff\xd8a-full-size-frame"
 
     async def frames_of(path, most, seconds):
         if made.decode_fails is not None:
@@ -91,6 +98,7 @@ def clip(hass, monkeypatch, tmp_path):
     fake = {
         ".replay": SimpleNamespace(
             frames_of=frames_of,
+            still_at=still_at,
             ReplayError=ReplayError,
             spread=lambda times: f"{len(times)} pictures",
         ),
@@ -209,3 +217,53 @@ async def test_an_entry_that_is_not_set_up_is_refused_before_anything_runs(
         await trying.on_clip(hass, clip.entry, CLIP)
 
     assert clip.asked == []
+
+
+# -- keeping the face, so it can be given a name ----------------------------
+
+
+async def test_the_face_a_clip_showed_is_held_so_it_can_be_named(hass, clip):
+    """And held at the clip's own size, not the engine's narrow copy.
+
+    Measured on a real arrival: at the width the engine reads a clip at,
+    the face is 15 to 93 px and **not one frame of twenty-three** reaches
+    the 112 px a sample has to have. At the file's own size, twenty-two
+    of twenty-five do. The pixels were always there; this goes back for
+    the one frame that matters.
+    """
+    from custom_components.imou_vd1_local.face import sightings
+
+    got = await trying.on_clip(hass, clip.entry, CLIP, seconds=30.0)
+
+    # Asked for at the moment the vector was read, not at the end.
+    assert clip.stills == [(CLIP, 1.75)]
+    held = sightings.take(hass, got["sighting"], clip.entry.entry_id)
+    assert held is not None and held.image == b"\xff\xd8a-full-size-frame"
+    assert held.outcome == got["outcome"]
+
+
+async def test_a_clip_with_nobody_in_it_holds_nothing(hass, clip):
+    clip.answer = seen("live", at=None)
+    clip.answer = Sighting(
+        verdict=clip.answer.verdict, boxes=(), landmarks=(), vector=None, at=None
+    )
+
+    got = await trying.on_clip(hass, clip.entry, CLIP, seconds=30.0)
+
+    assert got["sighting"] is None
+    assert clip.stills == []
+
+
+async def test_a_frame_that_cannot_be_fetched_costs_only_the_offer(hass, clip):
+    """The answer is the answer. Going back for a nicer picture is extra.
+
+    A clip whose single frame will not come back out of ffmpeg still has
+    a verdict, a name and a drawing; all that is lost is the offer to
+    keep the face.
+    """
+    clip.still_fails = clip.ReplayError("that moment is past the end")
+
+    got = await trying.on_clip(hass, clip.entry, CLIP, seconds=30.0)
+
+    assert got["sighting"] is None
+    assert got["outcome"] and got["picture"] == "a-drawn-picture"

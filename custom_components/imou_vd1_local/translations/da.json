@@ -314,6 +314,18 @@
     "try_outcome_nobody": "Intet ansigt i denne optagelse.",
     "try_resembles": "Nærmeste indskrevne ansigt: {score}.",
     "try_detail": "{frames} billeder vejet. {spread}.",
-    "try_failed": "Denne optagelse kunne ikke afprøves: {why}"
+    "try_failed": "Denne optagelse kunne ikke afprøves: {why}",
+    "try_name_title": "Giv dette ansigt et navn",
+    "try_name_why": "Et ansigt taget af dørspionen er den prøve, der sammenlignes med hver dag: denne linse, denne højde, lyset i denne gang. Et billede fra en telefon har intet af det.",
+    "try_name_which": "Hvem er det?",
+    "try_name_keep": "Gem dette ansigt",
+    "try_name_working": "Gemmer…",
+    "try_name_kept": "Gemt. Dette ansigt er nu en af de prøver, personen genkendes på.",
+    "try_name_nobody": "Tilføj først personen under fanen Ansigter, og prøv så klippet igen.",
+    "face_why_sighting_gone": "Dette ansigt holdes ikke længere: det gøres kun, så længe det svar, det hører til, vises. Prøv klippet igen, og navngiv ansigtet ud fra det nye svar.",
+    "face_why_spoof": "Motoren vurderede, at dette var et billede holdt op foran linsen og ikke nogen, der stod der. Det gemmes aldrig som nogens ansigt: en gemt forfalskning er en nøgle skåret til den, der holdt den op.",
+    "face_why_unbound": "Denne kørsel faldt aldrig til ro om ét ansigt — et hul i sporet eller mere end én person i billedet — så der er intet her, der ærligt kan få et navn.",
+    "face_why_same_sighting": "Billedet, der blev hentet ud af optagelsen igen, bærer ikke det ansigt, der blev bedømt. Intet blev gemt.",
+    "face_check_same_sighting": "Hvor meget det gemte billede ligner det bedømte ansigt"
   }
 }

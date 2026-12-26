@@ -748,6 +748,18 @@ CONF_FACE_CALIBRATION = "face_detect_calibration"
 # where nothing readable stood.
 FACE_THRESHOLD_FLOOR = 0.30
 
+# What the same two stands come to when a tape measure is put to them: how
+# many pixels apart this household's eyes are at one metre through this
+# peephole's lens. Written by the wizard and by nothing else, and absent
+# until somebody measures, because a figure out of a fisheye and an assumed
+# skull is a figure nobody measured -- see `face/distance.py`.
+CONF_FACE_DISTANCE_FIT = "face_distance_fit"
+# The distances the owner may say they stood at. A peephole sees a landing,
+# not a field: under 20 cm nobody is in frame at all, and past 15 m there is
+# no corridor left and no eyes to measure either.
+FACE_NEAREST_STAND = 0.2
+FACE_FURTHEST_STAND = 15.0
+
 # -- The tap: frames for the face engine, decoded only while asked for --------
 
 # The width the frames are handed over at. **Chosen for bandwidth and memory,

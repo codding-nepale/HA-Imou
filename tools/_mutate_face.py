@@ -667,5 +667,63 @@ def main() -> int:
     return 0
 
 
+
+SIGHTINGS = "custom_components/imou_vd1_local/face/sightings.py"
+PORTRAIT = "custom_components/imou_vd1_local/portrait.py"
+REPLAY_PY = "custom_components/imou_vd1_local/face/replay.py"
+T_SIGHTINGS = "tests/face/test_sightings.py"
+T_PORTRAIT = "tests/test_portrait.py"
+T_PANEL_PY = "tests/test_panel.py"
+T_REPLAY_PY = "tests/face/test_replay.py"
+
+MUTATIONS += [
+    ("reply: the eyes of every frame, not just the named one", WORKER,
+     '        "spacings": [round(_apart(one.landmarks), 1) '
+     "for one in stretch.faces],",
+     '        "spacings": [],', T_FACE, "new"),
+    ("reply: a spacing is a number inside the picture", PROTOCOL,
+     "        or not all(\n            _number(one) and 0.0 <= one <= MAX_FACE "
+     "for one in spacings\n        )",
+     "        or False", T_FACE, "new"),
+    ("sighting: a face called a fake is never enrolled", SIGHTINGS,
+     "    if held.outcome in ACCUSED:\n        return \"spoof\"",
+     "    if False:\n        return \"spoof\"", T_PANEL_PY, "new"),
+    ("sighting: a run that bound nobody names nobody", SIGHTINGS,
+     "    if held.vector is None:\n        return \"unbound\"",
+     "    if False:\n        return \"unbound\"", T_PANEL_PY, "new"),
+    ("sighting: nobody has to ask for it to be let go of", SIGHTINGS,
+     "        async_call_later(hass, HELD_SECONDS + 1.0, drop)", "        pass",
+     T_SIGHTINGS, "audit"),
+    ("sighting: whatever looks next finds it swept", SIGHTINGS,
+     "    _sweep(holding, _now())\n    if not isinstance(token, str):",
+     "    if not isinstance(token, str):", T_SIGHTINGS, "audit"),
+    ("sighting: a token is for the door that made it", SIGHTINGS,
+     "    if held.entry_id != entry_id:", "    if False:",
+     T_SIGHTINGS, "new"),
+    ("sighting: held only while somebody is looking", SIGHTINGS,
+     "    if held.until <= _now():", "    if False:", T_SIGHTINGS, "new"),
+    ("sighting: only so many are held at once", SIGHTINGS,
+     "    while len(holding) >= MOST_HELD:", "    while False:",
+     T_SIGHTINGS, "new"),
+    ("sighting: a still too big to hold is refused", SIGHTINGS,
+     "    if len(image) > BIGGEST:", "    if False:", T_SIGHTINGS, "new"),
+    ("gate: the frame kept is the face that was judged", PORTRAIT,
+     "        if must_match is not None:", "        if False:",
+     T_PANEL_PY, "new"),
+    ("page: naming a face is admin work, like a file", PANEL,
+     "@websocket_api.require_admin\n@websocket_api.websocket_command(\n"
+     "    {\n        vol.Required(\"type\"): f\"{DOMAIN}/people/photo/from_sighting\",",
+     "@websocket_api.websocket_command(\n"
+     "    {\n        vol.Required(\"type\"): f\"{DOMAIN}/people/photo/from_sighting\",",
+     T_PANEL_PY, "new"),
+    ("clip: the still is asked for at the named moment", REPLAY_PY,
+     "        \"-ss\", f\"{when:.3f}\",", "        \"-ss\", \"0\",",
+     T_REPLAY_PY, "new"),
+    ("clip: a moment that is not a moment is refused", REPLAY_PY,
+     "    if not 0.0 <= when <= LONGEST or when != when:", "    if False:",
+     T_REPLAY_PY, "new"),
+]
+
+
 if __name__ == "__main__":
     raise SystemExit(main())

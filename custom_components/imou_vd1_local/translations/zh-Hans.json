@@ -314,6 +314,18 @@
     "try_outcome_nobody": "这段录像里没有人脸。",
     "try_resembles": "最接近的已录入人脸：{score}。",
     "try_detail": "已衡量 {frames} 幅画面。{spread}。",
-    "try_failed": "这段录像无法测试：{why}"
+    "try_failed": "这段录像无法测试：{why}",
+    "try_name_title": "给这张脸起个名字",
+    "try_name_why": "猫眼拍到的脸，才是日后每天用来比对的样本：同一个镜头、同一个高度、同一条走廊的光线。手机拍的照片一样也没有。",
+    "try_name_which": "这是谁？",
+    "try_name_keep": "保存这张脸",
+    "try_name_working": "正在保存…",
+    "try_name_kept": "已保存。这张脸现在是辨认该人的样本之一。",
+    "try_name_nobody": "请先在「人脸」页中添加此人，然后再试一次这段录像。",
+    "face_why_sighting_gone": "这张脸已不再保留：只有在它所属的结果仍显示时才保留。请重新试一次该录像，并从新的结果中为这张脸命名。",
+    "face_why_spoof": "引擎判定这是举到镜头前的影像，而不是真的站在那里的人。它绝不会被保存为任何人的脸：保存一个假脸，等于给举着它的人配了一把钥匙。",
+    "face_why_unbound": "这一次判定始终没有锁定到唯一一张脸——轨迹中有断口，或画面中不止一个人——因此这里没有可以诚实命名的对象。",
+    "face_why_same_sighting": "从录像中重新取回的那一帧，并不是被判定的那张脸。什么都没有保存。",
+    "face_check_same_sighting": "保存的画面与被判定的脸有多相似"
   }
 }

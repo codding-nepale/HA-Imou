@@ -314,6 +314,18 @@
     "try_outcome_nobody": "Nenhum rosto nesta gravação.",
     "try_resembles": "Rosto inscrito mais próximo: {score}.",
     "try_detail": "{frames} imagens pesadas. {spread}.",
-    "try_failed": "Esta gravação não pôde ser testada: {why}"
+    "try_failed": "Esta gravação não pôde ser testada: {why}",
+    "try_name_title": "Dar um nome a este rosto",
+    "try_name_why": "Um rosto captado pelo olho mágico é a amostra com que será comparado todos os dias: esta objetiva, esta altura, a luz deste corredor. Uma fotografia tirada com o telemóvel não tem nada disso.",
+    "try_name_which": "Quem é?",
+    "try_name_keep": "Guardar este rosto",
+    "try_name_working": "A guardar…",
+    "try_name_kept": "Guardado. Este rosto é agora uma das amostras pelas quais essa pessoa é reconhecida.",
+    "try_name_nobody": "Adicione primeiro a pessoa no separador Rostos e volte a experimentar este clipe.",
+    "face_why_sighting_gone": "Este rosto já não está guardado: só o fica enquanto a resposta a que pertence estiver no ecrã. Experimente o clipe outra vez e dê o nome ao rosto a partir da nova resposta.",
+    "face_why_spoof": "O motor considerou que era uma imagem colocada à frente da objetiva e não alguém ali de pé. Nunca é guardada como o rosto de ninguém: uma falsificação guardada é uma chave feita para quem a levantou.",
+    "face_why_unbound": "Esta passagem nunca se fixou num único rosto — uma falha no seguimento, ou mais do que uma pessoa no enquadramento — por isso não há aqui nada a que se possa honestamente dar um nome.",
+    "face_why_same_sighting": "A imagem retirada de novo da gravação não traz o rosto que foi avaliado. Nada foi guardado.",
+    "face_check_same_sighting": "Quanto a imagem guardada se parece com o rosto avaliado"
   }
 }

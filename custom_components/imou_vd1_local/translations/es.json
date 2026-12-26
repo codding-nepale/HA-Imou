@@ -314,6 +314,18 @@
     "try_outcome_nobody": "Ningún rostro en esta grabación.",
     "try_resembles": "Rostro inscrito más cercano: {score}.",
     "try_detail": "{frames} imágenes pesadas. {spread}.",
-    "try_failed": "Esta grabación no se pudo probar: {why}"
+    "try_failed": "Esta grabación no se pudo probar: {why}",
+    "try_name_title": "Dar un nombre a esta cara",
+    "try_name_why": "Una cara tomada por la mirilla es la muestra con la que se comparará cada día: este objetivo, esta altura, la luz de este pasillo. Una foto hecha con el móvil no tiene nada de eso.",
+    "try_name_which": "¿Quién es?",
+    "try_name_keep": "Guardar esta cara",
+    "try_name_working": "Guardando…",
+    "try_name_kept": "Guardada. Esta cara ya es una de las muestras por las que se reconoce a esa persona.",
+    "try_name_nobody": "Añada primero a la persona en la pestaña Caras y vuelva a probar este clip.",
+    "face_why_sighting_gone": "Esta cara ya no se conserva: solo se guarda mientras la respuesta a la que pertenece está en pantalla. Pruebe el clip de nuevo y nombre la cara desde la nueva respuesta.",
+    "face_why_spoof": "El motor consideró que era una imagen puesta delante del objetivo y no alguien allí de pie. Nunca se guarda como la cara de nadie: un engaño guardado es una llave cortada para quien lo sostuvo.",
+    "face_why_unbound": "Esta pasada nunca se fijó en una sola cara — un hueco en el seguimiento, o más de una persona en el plano — así que aquí no hay nada a lo que dar un nombre con honestidad.",
+    "face_why_same_sighting": "El fotograma recuperado de la grabación no lleva la cara que se juzgó. No se guardó nada.",
+    "face_check_same_sighting": "Cuánto se parece el fotograma guardado a la cara juzgada"
   }
 }

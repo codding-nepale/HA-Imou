@@ -25,6 +25,9 @@ async def test_settings_start_from_the_defaults(hass):
         # the model's own, which is a benchmark's number and not a door's.
         "face_detect_threshold": None, "face_detect_size": None,
         "face_detect_calibration": None,
+        # Nor until somebody puts a tape measure to two stands at this
+        # door: a fisheye and an average skull are not a distance.
+        "face_distance_fit": None,
         # Off until chosen: lifting the veil costs a third more processor
         # time on the assistant's encoder and over two thirds on the live
         # one, and this integration runs on machines that have none spare.

@@ -314,6 +314,18 @@
     "try_outcome_nobody": "Ingen ansikter i dette opptaket.",
     "try_resembles": "Nærmeste innskrevne ansikt: {score}.",
     "try_detail": "{frames} bilder veid. {spread}.",
-    "try_failed": "Dette opptaket lot seg ikke prøve: {why}"
+    "try_failed": "Dette opptaket lot seg ikke prøve: {why}",
+    "try_name_title": "Gi dette ansiktet et navn",
+    "try_name_why": "Et ansikt tatt av dørkikkerten er prøven det sammenlignes med hver dag: denne linsen, denne høyden, lyset i denne gangen. Et bilde fra en telefon har ingenting av dette.",
+    "try_name_which": "Hvem er dette?",
+    "try_name_keep": "Behold dette ansiktet",
+    "try_name_working": "Lagrer…",
+    "try_name_kept": "Lagret. Dette ansiktet er nå en av prøvene personen gjenkjennes på.",
+    "try_name_nobody": "Legg til personen i fanen Ansikter først, og prøv så dette klippet igjen.",
+    "face_why_sighting_gone": "Dette ansiktet holdes ikke lenger: det gjøres bare så lenge svaret det hører til vises. Prøv klippet igjen og gi ansiktet navn ut fra det nye svaret.",
+    "face_why_spoof": "Motoren mente dette var et bilde holdt opp foran linsen og ikke noen som sto der. Det lagres aldri som noens ansikt: en lagret forfalskning er en nøkkel laget til den som holdt den opp.",
+    "face_why_unbound": "Denne kjøringen landet aldri på ett ansikt — et hull i sporet, eller mer enn én person i bildet — så det er ingenting her som ærlig kan få et navn.",
+    "face_why_same_sighting": "Bildet som ble hentet ut av opptaket igjen bærer ikke ansiktet som ble bedømt. Ingenting ble lagret.",
+    "face_check_same_sighting": "Hvor mye det lagrede bildet ligner på ansiktet som ble bedømt"
   }
 }

@@ -8,6 +8,8 @@ shows it, and to let go the moment nobody is looking.
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 
 from custom_components.imou_vd1_local.face import naming, sightings
@@ -121,7 +123,7 @@ def test_a_face_the_engine_called_a_fake_is_never_enrolled(outcome):
     itself.
     """
     held = sightings.Held(
-        entry_id="entry", image=b"\xff\xd8", outcome=outcome, until=0.0
+        entry_id="entry", image=b"\xff\xd8", outcome=outcome, until=0.0, vector=(1.0, 0.0)
     )
 
     assert sightings.refusal(held) == "spoof"
@@ -130,7 +132,7 @@ def test_a_face_the_engine_called_a_fake_is_never_enrolled(outcome):
 @pytest.mark.parametrize("outcome", [naming.NOBODY, naming.SEVERAL])
 def test_a_sighting_with_no_one_face_in_it_is_refused(outcome):
     held = sightings.Held(
-        entry_id="entry", image=b"\xff\xd8", outcome=outcome, until=0.0
+        entry_id="entry", image=b"\xff\xd8", outcome=outcome, until=0.0, vector=(1.0, 0.0)
     )
 
     assert sightings.refusal(held) == "not_one_face"
@@ -155,7 +157,7 @@ def test_undetermined_is_not_an_accusation_and_may_still_be_kept(outcome):
     stricter than the looser path next to it, for no gain.
     """
     held = sightings.Held(
-        entry_id="entry", image=b"\xff\xd8", outcome=outcome, until=0.0
+        entry_id="entry", image=b"\xff\xd8", outcome=outcome, until=0.0, vector=(1.0, 0.0)
     )
 
     assert sightings.refusal(held) is None
@@ -182,3 +184,97 @@ def test_a_still_too_big_to_hold_is_not_held():
             b"\xff\xd8" + b"0" * sightings.BIGGEST,
             naming.STRANGER_LIVE,
         )
+
+
+def test_a_run_that_would_not_name_anybody_holds_nothing_to_name():
+    """The refusal to bind an identity is the point, not an omission.
+
+    The engine withholds a vector when the track had a hole in it, when
+    two faces were there, or when the frame it would have read a name
+    off did not look live by itself. Each of those says the run's
+    liveness cannot be pinned to this face -- which is exactly what
+    enrolling it would claim.
+    """
+    held = sightings.Held(
+        entry_id="entry",
+        image=b"\xff\xd8",
+        outcome=naming.STRANGER_LIVE,
+        until=0.0,
+        vector=None,
+    )
+
+    assert sightings.refusal(held) == "unbound"
+
+
+def test_the_vector_the_run_bound_travels_with_the_frame():
+    """So that what is enrolled can be checked against what was judged."""
+    hass = _Hass()
+
+    token = sightings.keep(
+        hass, "entry", b"\xff\xd8", naming.STRANGER_LIVE, vector=(0.6, 0.8)
+    )
+
+    assert sightings.take(hass, token, "entry").vector == (0.6, 0.8)
+
+
+async def test_unloading_a_door_lets_go_of_the_face_it_was_showing(monkeypatch):
+    """A page open on a sighting when its door goes is a page nobody will
+    name anybody from. What stays behind is a picture of a doorstep in
+    memory, for nothing.
+    """
+    from types import SimpleNamespace
+
+    from custom_components.imou_vd1_local import face
+    from custom_components.imou_vd1_local.face import asking
+
+    async def nothing(hass_, entry_):
+        return None
+
+    monkeypatch.setattr(asking, "async_release", nothing)
+    hass = _Hass()
+    entry = SimpleNamespace(entry_id="entry")
+    token = sightings.keep(
+        hass, "entry", b"\xff\xd8", naming.STRANGER_LIVE, vector=(1.0, 0.0)
+    )
+
+    await face.async_release(hass, entry)
+
+    assert sightings.take(hass, token, "entry") is None
+
+
+def test_looking_at_one_face_lets_go_of_the_ones_that_timed_out(monkeypatch):
+    """Whatever touches the hold next finds it already swept."""
+    read, pass_ = _clock()
+    monkeypatch.setattr(sightings, "_now", read)
+    hass = _Hass()
+    stale = sightings.keep(
+        hass, "entry", b"\xff\xd8", naming.STRANGER_LIVE, vector=(1.0, 0.0)
+    )
+
+    pass_(sightings.HELD_SECONDS + 1)
+    sightings.take(hass, "some-other-token", "entry")
+
+    assert stale not in hass.data[sightings.DATA]
+
+
+async def test_nobody_has_to_ask_for_it_to_be_let_go_of(hass):
+    """The five minutes is a promise, so something has to keep it.
+
+    Try one clip, close the page, and if only the sweeps existed the
+    frame would sit in memory for as long as Home Assistant runs.
+    """
+    from homeassistant.util import dt as dt_util
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    token = sightings.keep(
+        hass, "entry", b"\xff\xd8", naming.STRANGER_LIVE, vector=(1.0, 0.0)
+    )
+    assert hass.data[sightings.DATA]
+
+    async_fire_time_changed(
+        hass,
+        dt_util.utcnow() + timedelta(seconds=sightings.HELD_SECONDS + 5),
+    )
+    await hass.async_block_till_done()
+
+    assert token not in hass.data[sightings.DATA]

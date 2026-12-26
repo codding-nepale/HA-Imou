@@ -314,6 +314,18 @@
     "try_outcome_nobody": "Inget ansikte i den här inspelningen.",
     "try_resembles": "Närmaste inskrivna ansikte: {score}.",
     "try_detail": "{frames} bilder vägda. {spread}.",
-    "try_failed": "Den här inspelningen gick inte att testa: {why}"
+    "try_failed": "Den här inspelningen gick inte att testa: {why}",
+    "try_name_title": "Ge detta ansikte ett namn",
+    "try_name_why": "Ett ansikte som dörrögat tagit är provet som jämförs med varje dag: detta objektiv, denna höjd, ljuset i denna korridor. Ett foto från en telefon har inget av det.",
+    "try_name_which": "Vem är detta?",
+    "try_name_keep": "Spara detta ansikte",
+    "try_name_working": "Sparar…",
+    "try_name_kept": "Sparat. Detta ansikte är nu ett av de prov personen känns igen på.",
+    "try_name_nobody": "Lägg först till personen under fliken Ansikten och pröva sedan klippet igen.",
+    "face_why_sighting_gone": "Detta ansikte hålls inte längre kvar: det sker bara så länge svaret det hör till visas. Pröva klippet igen och namnge ansiktet utifrån det nya svaret.",
+    "face_why_spoof": "Motorn bedömde att detta var en bild som hölls upp framför objektivet och inte någon som stod där. Den sparas aldrig som någons ansikte: en sparad förfalskning är en nyckel gjord åt den som höll upp den.",
+    "face_why_unbound": "Den här körningen stannade aldrig vid ett enda ansikte — ett hål i spåret, eller mer än en person i bild — så det finns inget här som ärligt kan få ett namn.",
+    "face_why_same_sighting": "Bildrutan som hämtades ur inspelningen igen bär inte ansiktet som bedömdes. Inget sparades.",
+    "face_check_same_sighting": "Hur mycket den sparade bildrutan liknar det bedömda ansiktet"
   }
 }

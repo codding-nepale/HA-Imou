@@ -244,12 +244,21 @@ def judge(
     data: bytes,
     models: Models | None,
     known: Sequence[np.ndarray] = (),
+    must_match: Any = None,
 ) -> Portrait:
     """Measure the photograph in ``data``, against ``known`` if there are any.
 
     ``models`` is ``None`` when they are not installed, which is answered as
     a refusal with a reason and never as a pass. Nothing is handed back to
     keep unless every check was met.
+
+    ``must_match`` is for a face fetched a second time: a frame the
+    engine judged, pulled out of the recording again at full size. The
+    seek that fetches it is not the decode that judged it, so this asks
+    the only question that matters about the difference -- is this the
+    same face? Without it, a seek landing a moment out, or on a clip
+    whose clock does not start at zero, would enrol somebody the run
+    never said a word about, with the run's liveness attached to them.
     """
     if models is None:
         return _refused("no_models")
@@ -278,6 +287,11 @@ def judge(
             closest = max(float(similarity(vector, each)) for each in known)
             checks.append(
                 Check("agrees", closest >= SAME_PERSON, closest, SAME_PERSON)
+            )
+        if must_match is not None:
+            same = float(similarity(vector, _unit_vector(must_match)))
+            checks.append(
+                Check("same_sighting", same >= SAME_PERSON, same, SAME_PERSON)
             )
     # Wide on purpose. A model that cannot be run is this machine's problem
     # and not the photograph's, and it must reach the page as "the check

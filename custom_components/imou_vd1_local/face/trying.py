@@ -140,7 +140,47 @@ async def on_clip(
         "spread": replay.spread(times),
         "caveat": CAVEAT,
         "picture": await _drawn(hass, frames, sighting, verdict, name),
+        # Offered, not kept: nothing is enrolled until somebody picks a
+        # person for it.
+        "sighting": await _held(hass, entry, replay, path, sighting, outcome),
     }
+
+
+async def _held(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    replay: Any,
+    path: Path,
+    sighting: Any,
+    outcome: str,
+) -> str | None:
+    """Keep the face this clip showed, at the clip's own size.
+
+    **Why go back to the file at all.** The engine reads a clip at the
+    tap's width, where a face at this door measures 15 to 93 px --
+    measured over a real arrival, not one frame of twenty-three reaches
+    the 112 px a sample must have to be kept as somebody's. At the file's
+    own size, twenty-two of twenty-five do. The pixels were in the file
+    the whole time; this fetches the single frame that matters.
+
+    **The same moment, not a nearby one.** ``at`` is when the vector was
+    read, so the frame held is the frame the answer is about rather than
+    whatever was on screen when it finished.
+
+    Whatever goes wrong here costs the offer and nothing else: the
+    verdict, the name and the drawing are already made.
+    """
+    if not sighting.boxes or sighting.at is None:
+        return None
+    sightings = await asking._import(hass, ".sightings")
+    try:
+        still = await replay.still_at(path, sighting.at)
+        return sightings.keep(
+            hass, entry.entry_id, still, outcome, sighting.vector
+        )
+    except Exception:  # noqa: BLE001
+        _LOGGER.debug("VD1: a clip's own frame could not be kept", exc_info=True)
+        return None
 
 
 async def _drawn(

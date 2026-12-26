@@ -314,6 +314,18 @@
     "try_outcome_nobody": "Geen gezicht in deze opname.",
     "try_resembles": "Dichtstbijzijnde ingeschreven gezicht: {score}.",
     "try_detail": "{frames} beelden gewogen. {spread}.",
-    "try_failed": "Deze opname kon niet worden getest: {why}"
+    "try_failed": "Deze opname kon niet worden getest: {why}",
+    "try_name_title": "Dit gezicht een naam geven",
+    "try_name_why": "Een gezicht dat het deurspionnetje heeft vastgelegd is het monster waarmee elke dag wordt vergeleken: deze lens, deze hoogte, het licht van deze gang. Een foto van een telefoon heeft daar niets van.",
+    "try_name_which": "Wie is dit?",
+    "try_name_keep": "Dit gezicht bewaren",
+    "try_name_working": "Bezig met bewaren…",
+    "try_name_kept": "Bewaard. Dit gezicht hoort nu bij de monsters waaraan die persoon wordt herkend.",
+    "try_name_nobody": "Voeg de persoon eerst toe op het tabblad Gezichten en probeer deze clip daarna opnieuw.",
+    "face_why_sighting_gone": "Dit gezicht wordt niet langer vastgehouden: dat gebeurt alleen zolang het bijbehorende antwoord in beeld staat. Probeer de clip opnieuw en geef het gezicht een naam vanuit het nieuwe antwoord.",
+    "face_why_spoof": "De herkenning hield dit voor een afbeelding die voor de lens werd gehouden en niet voor iemand die daar stond. Het wordt nooit als iemands gezicht bewaard: een bewaarde vervalsing is een sleutel voor wie hem ophield.",
+    "face_why_unbound": "Deze meting is nooit op één gezicht uitgekomen — een gat in het spoor, of meer dan één persoon in beeld — dus er is hier niets dat eerlijk een naam kan krijgen.",
+    "face_why_same_sighting": "Het beeld dat opnieuw uit de opname is gehaald bevat niet het gezicht dat beoordeeld is. Er is niets bewaard.",
+    "face_check_same_sighting": "Hoezeer het bewaarde beeld lijkt op het beoordeelde gezicht"
   }
 }

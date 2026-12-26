@@ -314,6 +314,18 @@
     "try_outcome_nobody": "Na této nahrávce žádná tvář.",
     "try_resembles": "Nejbližší zapsaná tvář: {score}.",
     "try_detail": "Zváženo {frames} obrazů. {spread}.",
-    "try_failed": "Tuto nahrávku nešlo vyzkoušet: {why}"
+    "try_failed": "Tuto nahrávku nešlo vyzkoušet: {why}",
+    "try_name_title": "Dát této tváři jméno",
+    "try_name_why": "Tvář zachycená kukátkem je vzorek, s nímž se bude porovnávat každý den: tento objektiv, tato výška, světlo této chodby. Fotka z telefonu nemá nic z toho.",
+    "try_name_which": "Kdo to je?",
+    "try_name_keep": "Uložit tuto tvář",
+    "try_name_working": "Ukládání…",
+    "try_name_kept": "Uloženo. Tato tvář je nyní jedním ze vzorků, podle kterých se ta osoba pozná.",
+    "try_name_nobody": "Nejprve přidejte osobu na kartě Tváře a pak klip zkuste znovu.",
+    "face_why_sighting_gone": "Tato tvář už se nedrží: zůstává jen po dobu, kdy je na obrazovce odpověď, k níž patří. Zkuste klip znovu a pojmenujte tvář z nové odpovědi.",
+    "face_why_spoof": "Engine to vyhodnotil jako obrázek nastavený před objektiv, ne jako někoho, kdo tam stál. Nikdy se neuloží jako něčí tvář: uložený podvrh je klíč ušitý tomu, kdo jej nastavil.",
+    "face_why_unbound": "Tento průchod se nikdy neustálil na jediné tváři — díra ve stopě nebo víc lidí v záběru — takže tu není nic, čemu by se dalo poctivě dát jméno.",
+    "face_why_same_sighting": "Snímek znovu vytažený ze záznamu nenese tvář, která byla posouzena. Nic nebylo uloženo.",
+    "face_check_same_sighting": "Jak moc se uložený snímek podobá posuzované tváři"
   }
 }

@@ -59,7 +59,7 @@ PANEL_URL_PATH = "imou_vd1_recordings"
 PANEL_MODULE_PATH = "/imou_vd1_local/panel.js"
 # Bumped by hand whenever panel.js changes, like prepare.js's version, so a
 # browser that cached the previous page fetches the new one.
-PANEL_VERSION = "11"
+PANEL_VERSION = "12"
 PANEL_REGISTERED = f"{DOMAIN}_panel"
 MOTION_DATA = f"{DOMAIN}_last_motion"
 SWEEP_EVERY = timedelta(hours=1)
@@ -129,6 +129,9 @@ async def async_register_panel(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_calibrate_phase)
     websocket_api.async_register_command(hass, ws_calibrate_accept)
     websocket_api.async_register_command(hass, ws_face_try)
+    websocket_api.async_register_command(
+        hass, ws_people_photo_from_sighting
+    )
     # The flag goes up before the first await and comes back down if any of
     # this fails. Up first, because a second entry setting up at the same
     # moment would otherwise register the panel twice and Home Assistant
@@ -705,7 +708,6 @@ async def ws_people_photo_add(hass: HomeAssistant, connection, msg) -> None:
     photograph can be taken.
     """
     from .people import MAX_PHOTOS
-    from .portrait import judge
 
     if _bad_id(connection, msg, msg["person_id"]):
         return
@@ -741,11 +743,26 @@ async def ws_people_photo_add(hass: HomeAssistant, connection, msg) -> None:
         )
         return
 
+    await _measure_and_keep(hass, connection, msg, store, data)
+
+
+async def _measure_and_keep(
+    hass: HomeAssistant, connection, msg, store, data: bytes, must_match=None
+) -> None:
+    """Put ``data`` through the gate, and keep it if it passed.
+
+    One body for both ways in. Where a face came from changes nothing
+    about whether it is a good enough sample to be compared against for
+    ever, so a file from a phone and a frame from the peephole meet the
+    same checks, in the same order, and are refused in the same words.
+    """
+    from .portrait import judge
+
     models, why = await _face_models(hass)
     known = store.vectors(msg["person_id"])
     # Decoding and three models' worth of arithmetic: not on the event loop.
     portrait = await hass.async_add_executor_job(
-        partial(judge, data, models, known)
+        partial(judge, data, models, known, must_match)
     )
     verdict = portrait.verdict
     # The gate knows it was handed no models; only this knows which kind of
@@ -787,6 +804,72 @@ async def ws_people_photo_add(hass: HomeAssistant, connection, msg) -> None:
         )
         return
     connection.send_result(msg["id"], answer)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/people/photo/from_sighting",
+        vol.Required("entry_id"): str,
+        vol.Required("person_id"): str,
+        vol.Required("sighting"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_people_photo_from_sighting(hass: HomeAssistant, connection, msg) -> None:
+    """Keep the face the peephole just saw, as this person's.
+
+    **Why this is the better sample.** A photograph from a phone is a
+    different lens, a different height and a different light from the one
+    this door has, and a file cannot be checked for being a living person
+    at all. A frame the peephole took is the very thing the recogniser
+    compares against every day -- and it *can* be checked.
+
+    The frame never left this process: the page holds a token, not a
+    picture. What it names is what the engine was looking at.
+    """
+    from .face import sightings
+    from .people import MAX_PHOTOS
+
+    if _bad_id(connection, msg, msg["person_id"]):
+        return
+    entry = hass.config_entries.async_get_entry(msg["entry_id"])
+    if entry is None:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "no such entry")
+        return
+    held = sightings.take(hass, msg["sighting"], entry.entry_id)
+    if held is None:
+        # Expired, never held, or held at another door. One answer for
+        # the three, because the page can do nothing different about any
+        # of them: look again, and name what you are looking at.
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_FOUND, "sighting_gone"
+        )
+        return
+    refused = sightings.refusal(held)
+    if refused is not None:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_ALLOWED, refused)
+        return
+    store = await _people(hass)
+    if _unreadable(connection, msg, store):
+        return
+    person = store.person(msg["person_id"])
+    if person is None:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_FOUND, "no such person"
+        )
+        return
+    if len(person["photos"]) >= MAX_PHOTOS:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_INVALID_FORMAT, "too_many_photos"
+        )
+        return
+    # The frame was fetched out of the recording a second time, by a
+    # seek rather than by the decode that judged it. This is where that
+    # difference is settled: the face kept must be the face judged.
+    await _measure_and_keep(
+        hass, connection, msg, store, held.image, must_match=held.vector
+    )
 
 
 @websocket_api.require_admin

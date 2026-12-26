@@ -314,6 +314,18 @@
     "try_outcome_nobody": "No face in this clip.",
     "try_resembles": "Closest enrolled face: {score}.",
     "try_detail": "{frames} pictures weighed. {spread}.",
-    "try_failed": "This clip could not be tried: {why}"
+    "try_failed": "This clip could not be tried: {why}",
+    "try_name_title": "Give this face a name",
+    "try_name_why": "A face the peephole took is the sample it will be compared against every day: this lens, this height, this corridor's light. A photograph from a phone is none of those.",
+    "try_name_which": "Who is this?",
+    "try_name_keep": "Keep this face",
+    "try_name_working": "Keeping it…",
+    "try_name_kept": "Kept. This face is now one of the samples that person is recognised by.",
+    "try_name_nobody": "Add the person on the Faces tab first, then try this clip again.",
+    "face_why_sighting_gone": "This face is no longer being held: it is kept only while the answer it belongs to is on screen. Try the clip again and name the face from the new answer.",
+    "face_why_spoof": "The engine called this a picture held up to the lens rather than somebody standing there. It is never kept as anybody's face: a fake kept is a key cut for whoever held it up.",
+    "face_why_unbound": "This run never settled on one face — a gap in the track, or more than one person in shot — so there is nothing here that can honestly be given a name.",
+    "face_why_same_sighting": "The frame fetched back out of the recording does not carry the face that was judged. Nothing was kept.",
+    "face_check_same_sighting": "How much the frame kept resembles the face that was judged"
   }
 }

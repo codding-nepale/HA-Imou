@@ -30,6 +30,13 @@ from . import naming
 #: Where the hold lives on ``hass.data``.
 DATA = "imou_vd1_local_face_sightings"
 
+#: And where the timer that will drop each one lives. Kept beside rather
+#: than on the record, because a timer is not part of what was seen --
+#: and because every way a sighting goes has to cancel it, or Home
+#: Assistant is left holding a clock for something that is no longer
+#: there.
+TIMERS = "imou_vd1_local_face_sightings_timers"
+
 #: How long a sighting is held. Long enough to read an answer, think, and
 #: pick a name out of a list; short enough that a picture of a doorstep
 #: is not sitting in memory an hour after anybody cared about it.
@@ -69,15 +76,28 @@ def _now() -> float:
 
 @dataclass(frozen=True)
 class Held:
-    """One frame, what the engine made of it, and when it stops counting."""
+    """One frame, what the engine made of it, and when it stops counting.
+
+    ``vector`` is the identity the run bound to that face, and ``None``
+    where it refused to bind one. The refusal matters here: it is what
+    lets the frame actually enrolled be checked against the face that was
+    judged, rather than against whatever happened to be at that moment.
+    """
 
     entry_id: str
     image: bytes
     outcome: str
     until: float
+    vector: tuple[float, ...] | None = None
 
 
-def keep(hass: Any, entry_id: str, image: bytes, outcome: str) -> str:
+def keep(
+    hass: Any,
+    entry_id: str,
+    image: bytes,
+    outcome: str,
+    vector: Any = None,
+) -> str:
     """Hold ``image`` for ``entry_id`` and give back the token for it.
 
     The token is unguessable rather than a counter. The command that
@@ -91,22 +111,72 @@ def keep(hass: Any, entry_id: str, image: bytes, outcome: str) -> str:
         raise ValueError("the frame is too large to hold")
     holding: dict[str, Held] = hass.data.setdefault(DATA, {})
     now = _now()
-    # Dropped, not merely hidden: holding the bytes of an expired
-    # sighting while refusing to hand them back would be the same memory
-    # and none of the honesty.
-    for token in [one for one, held in holding.items() if held.until <= now]:
-        del holding[token]
+    _sweep(hass, now)
     while len(holding) >= MOST_HELD:
         # Insertion order is age order; the oldest goes first.
-        del holding[next(iter(holding))]
+        _let_go(hass, next(iter(holding)))
     token = secrets.token_urlsafe(24)
     holding[token] = Held(
         entry_id=entry_id,
         image=bytes(image),
         outcome=str(outcome),
         until=now + HELD_SECONDS,
+        vector=None if vector is None else tuple(float(one) for one in vector),
     )
+    _drop_later(hass, token)
     return token
+
+
+def _sweep(hass: Any, now: float) -> None:
+    """Let go of everything nobody is looking at any more.
+
+    Dropped, not merely hidden: holding the bytes of an expired sighting
+    while refusing to hand them back would be the same memory and none of
+    the honesty.
+    """
+    holding: dict[str, Held] = hass.data.get(DATA) or {}
+    for token in [one for one, held in holding.items() if held.until <= now]:
+        _let_go(hass, token)
+
+
+def _let_go(hass: Any, token: str) -> None:
+    """The one way a sighting goes: the frame and its timer together.
+
+    One way, because two would eventually disagree -- and the half that
+    got forgotten would be either a picture nobody meant to keep or a
+    clock Home Assistant is still holding for something gone.
+    """
+    (hass.data.get(DATA) or {}).pop(token, None)
+    cancel = (hass.data.get(TIMERS) or {}).pop(token, None)
+    if cancel is not None:
+        cancel()
+
+
+def _drop_later(hass: Any, token: str) -> None:
+    """Have Home Assistant come back and drop this one on time.
+
+    The sweeps above only run when somebody asks something. Try one clip,
+    close the page, and with nothing else ever asking, a picture of a
+    doorstep would sit in memory for as long as Home Assistant runs --
+    which is exactly what the five minutes above says it does not.
+
+    Best effort on purpose: where there is no loop to schedule on, the
+    sweeps are still the floor, and failing to set a timer is not a
+    reason to refuse to hold the frame at all.
+    """
+    try:
+        from homeassistant.helpers.event import async_call_later
+
+        def drop(_when) -> None:
+            # Already fired: take the record, and the spent handle with it.
+            (hass.data.get(DATA) or {}).pop(token, None)
+            (hass.data.get(TIMERS) or {}).pop(token, None)
+
+        hass.data.setdefault(TIMERS, {})[token] = async_call_later(
+            hass, HELD_SECONDS + 1.0, drop
+        )
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def take(hass: Any, token: Any, entry_id: str) -> Held | None:
@@ -118,13 +188,14 @@ def take(hass: Any, token: Any, entry_id: str) -> Held | None:
     at the other.
     """
     holding: dict[str, Held] = hass.data.get(DATA) or {}
+    _sweep(hass, _now())
     if not isinstance(token, str):
         return None
     held = holding.get(token)
     if held is None:
         return None
     if held.until <= _now():
-        del holding[token]
+        _let_go(hass, token)
         return None
     if held.entry_id != entry_id:
         return None
@@ -148,6 +219,14 @@ def refusal(held: Held) -> str | None:
     """
     if held.outcome in ACCUSED:
         return "spoof"
+    # **A run that would not name anybody has nothing to name.** The
+    # engine withholds a vector when the track had a hole in it, when two
+    # faces were there, or when the frame it would have read a name off
+    # did not look live by itself -- each of them a way of saying the
+    # run's liveness cannot be pinned to this one face. Enrolling the
+    # frame would claim exactly that.
+    if held.vector is None:
+        return "unbound"
     if held.outcome in MAY_ENROL:
         return None
     # Nobody there, or more than one: either way there is no single face
@@ -164,4 +243,4 @@ def forget(hass: Any, entry_id: str | None = None) -> None:
         for one, held in holding.items()
         if entry_id is None or held.entry_id == entry_id
     ]:
-        del holding[token]
+        _let_go(hass, token)
