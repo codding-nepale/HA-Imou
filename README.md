@@ -520,13 +520,18 @@ to doors. A printed photograph: stopped. A face on a phone or tablet screen:
 stopped — several independent signals have to fail at once. A
 high-definition video replayed on a large bright screen in daylight: **this
 is the hard case**, and what defeats it is reading the pulse from the skin
-across a few seconds of video. That layer is now here, and **at a
-battery peephole it mostly declines to answer**: run end to end over a
-real arrival, 44 of 48 frames carried a face and the verdict came back
-*undetermined* — the pulse needs more frames a second than this tap
-gives, the parallax measure needs a head that turns, and the screen-grid
-measure needs a face bigger than this lens makes of somebody at the door.
-What spoke was the single-frame model, at 0.953. At night, under
+across a few seconds of video. That layer is now here, and the only
+end-to-end run of it so far **declined to answer**: over a recorded
+arrival, 44 of 48 frames carried a face and the verdict came back
+*undetermined*. Read honestly, that run says less about the layer than
+it looks: those 48 frames were spread over the clip at 6.3 a second,
+and the pulse needs frames no more than an eighth of a second apart —
+8 a second — while the camera's own clock is 12.6. The parallax measure
+needs a head that turns, and the screen-grid measure needs a face bigger
+than this lens makes of somebody at a door; both of those refusals
+stand. What spoke was the single-frame model, at 0.953. **The temporal
+layer has not yet been measured on a live arrival at a real door**, and
+until it has, nobody should assume it will speak. At night, under
 infrared, there is no colour and so no pulse to read at all. A worn mask
 or a printed head: out of scope. **Nobody should treat any of this as a
 lock**, and nothing in this integration opens one.
