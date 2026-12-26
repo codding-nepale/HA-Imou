@@ -86,6 +86,18 @@ MUTATIONS += [
 ]
 
 
+SWITCH = "custom_components/imou_vd1_local/switch.py"
+
+# Task 6's fix: the flag that silences _publish must be cleared when the
+# same entity object is added again, which Home Assistant really does on a
+# rename (helpers/entity.py:1671-1680).
+MUTATIONS += [
+    ("the gone flag is cleared on re-add", SWITCH,
+     "self._gone = False\n        await super().async_added_to_hass()",
+     "await super().async_added_to_hass()", "tests/test_switch.py", "fixed"),
+]
+
+
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
