@@ -26,6 +26,21 @@
           "app_secret": "App Secret",
           "region": "Centre de données"
         }
+      },
+      "face_addon": {
+        "title": "Un moteur plus rapide pour la reconnaissance faciale",
+        "description": "La reconnaissance faciale peut tourner dans un module complémentaire à elle : un conteneur Debian, où onnxruntime s'installe normalement. Dans Home Assistant lui-même, c'est impossible : Home Assistant OS est en Alpine, et aucun paquet de ce genre n'y est publié.\n\nMesuré sur ces modèles : le détecteur de visages va 19,9 fois plus vite, et un regard de 6,5 secondes à la porte passe de 27 secondes de calcul à 2,5. Le téléchargement fait environ 78 Mo, et une fois lancé il occupe près de 238 Mo de mémoire au lieu de 134 — sur une machine qui fait aussi tourner votre maison, cette mémoire est la vôtre.\n\nRefusez et rien n'est perdu : la reconnaissance faciale tourne alors dans Home Assistant, sur le moteur plus lent, exactement comme avant. Vous pourrez l'installer plus tard depuis la page Imou.",
+        "data": {
+          "install_face_addon": "Installer le moteur rapide"
+        }
+      },
+      "addon_failed": {
+        "title": "Le module complémentaire ne s'est pas installé",
+        "description": "Home Assistant n'a pas pu l'installer ou le démarrer ; la raison est dans son journal. Votre judas est configuré malgré tout, et la reconnaissance faciale fonctionne sans lui, sur le moteur plus lent. Vous pourrez réessayer depuis la page Imou."
+      },
+      "addon_manual": {
+        "title": "Une chose à faire à la main",
+        "description": "La boutique de modules complémentaires n'a pas accepté ce dépôt sur notre parole, et le moteur rapide n'a donc pas pu être récupéré. Ajoutez-le vous-même, une fois : Paramètres, Modules complémentaires, Boutique, le menu à trois points, Dépôts — et collez cette adresse : {repository}\n\nVotre judas est configuré malgré tout, et la reconnaissance faciale fonctionne sans lui, sur le moteur plus lent."
       }
     },
     "error": {
@@ -38,6 +53,9 @@
     "abort": {
       "already_configured": "Ce VD1 est déjà configuré.",
       "reconfigure_successful": "Clés changées."
+    },
+    "progress": {
+      "install_addon": "Téléchargement et démarrage du module complémentaire. Cela prend quelques minutes."
     }
   },
   "options": {
@@ -350,6 +368,13 @@
     "live_go": "Voir la porte en direct",
     "live_what": "Ce que la reconnaissance voit à la porte en ce moment, avec un carré sur chaque visage. Elle tourne au moins 30 secondes, et continue tant que quelque chose bouge. Seulement en vidéo permanente.",
     "try_watching_live": "La porte, en direct, avec un carré sur chaque visage trouvé. S'arrête quand plus rien ne bouge.",
-    "try_judging_elsewhere": "Un autre clip est en cours de jugement. Le jugement occupe le seul moteur que la porte elle-même utilise, donc il se fait un à la fois ; rouvrez ce clip dans un instant."
+    "try_judging_elsewhere": "Un autre clip est en cours de jugement. Le jugement occupe le seul moteur que la porte elle-même utilise, donc il se fait un à la fois ; rouvrez ce clip dans un instant.",
+    "addon_title": "Moteur de reconnaissance",
+    "addon_what": "La reconnaissance faciale peut tourner dans un module complémentaire à elle, sur un conteneur Debian : 19,9 fois plus vite sur le détecteur de visages, et un regard de 6,5 secondes à la porte passe de 27 secondes de calcul à 2,5. Le téléchargement fait environ 78 Mo et il occupe près de 238 Mo de mémoire au lieu de 134 une fois lancé. Sans lui, tout fonctionne pareil, sur le moteur plus lent de Home Assistant.",
+    "addon_install": "Installer le moteur rapide",
+    "addon_working": "Téléchargement et démarrage en cours. Cela prend quelques minutes.",
+    "addon_running": "Le moteur rapide est installé et tourne.",
+    "addon_failed": "Il n'a pas pu être installé ; la raison est dans le journal de Home Assistant. La reconnaissance faciale continue sur le moteur plus lent.",
+    "addon_manual": "La boutique de modules complémentaires n'a pas accepté ce dépôt sur notre parole. Ajoutez-le vous-même, une fois : Paramètres, Modules complémentaires, Boutique, le menu à trois points, Dépôts — et collez cette adresse : {repository}"
   }
 }

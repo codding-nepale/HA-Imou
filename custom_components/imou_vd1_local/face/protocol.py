@@ -444,6 +444,34 @@ def readings_from_header(
     return found
 
 
+#: The engines a worker may have judged with, and the only two words this
+#: will carry. ``vision/engine.py`` names them, and the same two names are
+#: all ``Engine.backend`` can ever be.
+#:
+#: **An allowlist rather than a free string**, like every other field here.
+#: This one becomes a condition on the bus and a word written into the
+#: recorder's database for as long as the owner keeps their history, and
+#: the worker -- which under an add-on is another container entirely -- is
+#: the less trusted of the two sides.
+ENGINES = ("numpy", "onnxruntime")
+
+
+def engine_from_header(data: Any) -> str | None:
+    """Which engine judged a run, or ``None`` where nothing said.
+
+    **Absent is unknown, and unknown is not an engine.** A worker that
+    named none gets no name put on its verdict: a run labelled with the
+    engine it probably ran on cannot be told from one labelled with a
+    measurement, and the whole point of carrying this is that a verdict
+    from a slower engine on fewer frames is not the same evidence.
+    """
+    if data is None:
+        return None
+    if data not in ENGINES:
+        raise ProtocolError(f"not an engine this runs on: {data!r:.80}")
+    return str(data)
+
+
 def verdict_to_header(verdict: Any) -> dict:
     """A ``Verdict`` as header values, field by field."""
     return {

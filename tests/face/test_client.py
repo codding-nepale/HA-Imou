@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import importlib.util
+import json
 import os
 import shutil
 import signal
@@ -18,6 +19,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import pytest_socket
 
 from custom_components.imou_vd1_local.const import (
     DOMAIN,
@@ -110,6 +112,12 @@ async def main():
             await send({{"id": number, "verdict": {{
                 **VERDICT, "why": "x" * 200000,
             }}}})
+        elif mode == "says-onnx":
+            await send({{"id": number, "verdict": VERDICT,
+                        "engine": "onnxruntime"}})
+        elif mode == "odd-engine":
+            await send({{"id": number, "verdict": VERDICT,
+                        "engine": "guesswork"}})
         elif mode == "garbage":
             await send({{"id": number, "verdict": {{"name": "live"}}}})
         elif mode == "slow":
@@ -130,15 +138,109 @@ def home():
     shutil.rmtree(made, ignore_errors=True)
 
 
+# A stand-in that can be **either side** of the choice: listening where
+# the add-on listens, or connecting the way a worker we spawned does. One
+# script for both, so that a difference between the two paths would have
+# to be a difference in `client.py` -- which is the whole claim Task 11
+# makes, there being no second engine to write.
+BOTH = f"""
+import asyncio, importlib.util, json, os, socket, sys
+spec = importlib.util.spec_from_file_location(
+    "protocol", {str(WORKER.with_name("protocol.py"))!r}
+)
+protocol = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(protocol)
+
+mode, heard, engine, role, path = sys.argv[1:6]
+
+VERDICT = dict(
+    name="undetermined", score=0.0, why="fine", signals={{}}, words={{}},
+    conditions={{}}, frames=0, seconds=0.0,
+)
+
+async def talk(reader, writer):
+    async def send(header):
+        writer.write(protocol.pack(header, []))
+        await writer.drain()
+    if mode == "silent":
+        await asyncio.sleep(600)
+    if mode == "dozy":
+        await asyncio.sleep(3)
+    await send({{"hello": {{"affinity": "0", "core_dumps": "off"}}}})
+    while True:
+        try:
+            header, frames = await protocol.unpack(reader)
+        except protocol.ProtocolError:
+            return
+        number = header.pop("id")
+        with open(heard, "a") as out:
+            out.write(json.dumps(
+                {{"role": role, "frames": len(frames), "header": header}},
+                sort_keys=True,
+            ) + "\\n")
+        if mode == "dies":
+            os._exit(1)
+        if mode == "slow":
+            await asyncio.sleep(30)
+        kind = header.get("kind")
+        if kind == "scores":
+            await send({{"id": number, "scores": {{
+                str(one): [[0.5, 10.0, 3.0]] * len(frames)
+                for one in header["sizes"]
+            }}}})
+        elif kind == "boxes":
+            await send({{"id": number, "boxes": [[] for one in frames]}})
+        else:
+            await send({{
+                "id": number, "verdict": VERDICT, "engine": engine,
+                "seen": {{}},
+            }})
+
+async def main():
+    if role != "listen":
+        reader, writer = await asyncio.open_unix_connection(path)
+        await talk(reader, writer)
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    os.chmod(os.path.dirname(path), 0o700)
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener.bind(path)
+    os.chmod(path, 0o600)
+    server = await asyncio.start_unix_server(talk, sock=listener)
+    async with server:
+        await server.serve_forever()
+
+asyncio.run(main())
+"""
+
+
 @pytest.fixture
 async def make(home):
     made: list[client.Worker] = []
 
-    def build(mode: str | None = None, **options) -> client.Worker:
+    def build(
+        mode: str | None = None,
+        *,
+        standin: bool = False,
+        engine: str = "onnxruntime",
+        **options,
+    ) -> client.Worker:
         hass = SimpleNamespace(
             config=SimpleNamespace(path=lambda *parts: str(home.joinpath(*parts)))
         )
-        if mode is None:
+        # **Never the real one.** Every test but the ones about the choice
+        # itself is about a worker of our own, and a developer's machine
+        # that happened to have an add-on's socket would quietly run them
+        # against something else.
+        options.setdefault("addon", home / "no-addon" / FACE_SOCKET)
+        if standin:
+            script = home / "standin.py"
+            script.write_text(BOTH)
+            options["command"] = [
+                sys.executable, str(script), mode or "fine",
+                str(home / "heard"), engine, "connect",
+            ]
+        elif mode is None:
             options.setdefault("models", MODELS_DIR)
         else:
             script = home / "fake.py"
@@ -155,6 +257,47 @@ async def make(home):
     yield build
     for worker in made:
         await worker.close()
+
+
+@pytest.fixture
+def unix_sockets():
+    """Lets this file connect to a unix socket at all.
+
+    Home Assistant's test plugin blocks ``socket.connect`` by host, and a
+    unix socket has no host, so it blocks the very thing the add-on is
+    reached by. Blocked, it raises a ``RuntimeError`` and not an
+    ``OSError`` -- worth knowing, since it is what showed that the
+    fallback has to catch whatever comes out of that reach rather than a
+    chosen few.
+    """
+    pytest_socket.socket_allow_hosts(["127.0.0.1"], allow_unix_socket=True)
+    yield
+    pytest_socket.socket_allow_hosts(["127.0.0.1"])
+
+
+@pytest.fixture
+async def addon(home, unix_sockets):
+    """An add-on's worker, listening where the integration will look."""
+    started: list[asyncio.subprocess.Process] = []
+
+    async def serve(mode: str = "fine", engine: str = "onnxruntime") -> Path:
+        script = home / "standin.py"
+        script.write_text(BOTH)
+        where = home / "addon" / FACE_SOCKET
+        started.append(
+            await asyncio.create_subprocess_exec(
+                sys.executable, str(script), mode, str(home / "heard"),
+                engine, "listen", str(where),
+            )
+        )
+        await _until(lambda: where.is_socket(), 20.0)
+        return where
+
+    yield serve
+    for process in started:
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
+        await process.wait()
 
 
 async def _ask(worker: client.Worker, count: int = 2):
@@ -1669,6 +1812,10 @@ async def test_a_replay_is_not_counted_in_the_queue_the_door_uses(home):
         seen.append(worker.waiting)
         return [[]]
 
+    async def already():
+        """A worker in hand: this is about the queue, not about starting."""
+
+    worker._ready = already
     worker._exchange_boxes = spy
     assert worker.waiting == 0
 
@@ -1741,3 +1888,343 @@ def test_a_picture_too_narrow_to_divide_is_only_looked_at_whole():
     parts = list(module._columns(np.zeros((8, 8, 3), np.uint8), 8))
 
     assert len(parts) == 1
+
+
+# -- the add-on's worker, and falling back to our own ------------------------
+
+
+def _stale(home: Path) -> Path:
+    """A socket file with nobody behind it: an add-on that is stopped."""
+    where = home / "addon" / FACE_SOCKET
+    where.parent.mkdir(parents=True, exist_ok=True)
+    where.parent.chmod(0o700)
+    left = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    left.bind(str(where))
+    # Bound and never listened to: the name stays, and connecting to it is
+    # refused by the kernel at once. What an add-on that died leaves.
+    left.close()
+    return where
+
+
+def _deaf(home: Path, kept: list) -> Path:
+    """A socket that accepts and then says nothing: an add-on that hangs."""
+    where = home / "addon" / FACE_SOCKET
+    where.parent.mkdir(parents=True, exist_ok=True)
+    where.parent.chmod(0o700)
+    listening = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listening.bind(str(where))
+    # Listening, so the kernel completes the connection out of the backlog
+    # and nobody ever greets it. Never accepted here on purpose.
+    listening.listen(4)
+    kept.append(listening)
+    return where
+
+
+async def _timed(work) -> float:
+    started = asyncio.get_running_loop().time()
+    await work
+    return asyncio.get_running_loop().time() - started
+
+
+@pytest.fixture
+def deaf(home, unix_sockets):
+    kept: list[socket.socket] = []
+    yield lambda: _deaf(home, kept)
+    for one in kept:
+        one.close()
+
+
+async def test_the_addons_worker_is_asked_when_there_is_one(make, addon):
+    where = await addon()
+    worker = make("fine", addon=where)
+
+    verdict = await _ask(worker)
+
+    assert "refused" not in verdict.conditions
+    # Only the add-on's stand-in names that engine; the worker we spawn
+    # here names none at all. So this is who answered.
+    assert verdict.conditions["engine"] == "onnxruntime"
+    assert worker.pid is None, "a worker of our own was started as well"
+
+
+async def test_no_add_on_at_all_is_our_own_worker_and_no_delay(make, home):
+    worker = make("fine", addon=home / "nowhere" / FACE_SOCKET)
+
+    spent = await _timed(_ask(worker))
+
+    assert worker.pid is not None
+    assert spent < 2.0, "a door with no add-on waited for one"
+
+
+async def test_an_addon_that_is_stopped_falls_back_rather_than_fails(
+    make, home, unix_sockets
+):
+    # The socket file outlives the container that made it.
+    worker = make("fine", addon=_stale(home))
+
+    verdict = await _ask(worker)
+
+    assert "refused" not in verdict.conditions
+    assert worker.pid is not None
+
+
+async def test_an_addon_that_answers_and_says_nothing_falls_back(make, deaf):
+    worker = make("fine", addon=deaf(), attach=1.0)
+
+    verdict = await asyncio.wait_for(_ask(worker), 20)
+
+    assert "refused" not in verdict.conditions
+    assert worker.pid is not None
+
+
+async def test_an_addon_slow_to_greet_is_waited_for_rather_than_given_up(
+    make, addon
+):
+    """A container that is starting is slow once, and must not be written
+    off for it.
+
+    The stand-in takes three seconds to say hello, which is the shape of a
+    cold start on a Raspberry Pi: page cache empty, an interpreter and a
+    runtime to read off an SD card. Giving up on that costs
+    `ADDON_RETRY` -- a quarter of an hour of numpy -- so the window is
+    `ADDON_TIMEOUT`, and this is the test that says the number is the one
+    that was meant.
+    """
+    where = await addon("dozy")
+    worker = make("fine", addon=where)
+
+    verdict = await asyncio.wait_for(_ask(worker), 30)
+
+    assert verdict.conditions["engine"] == "onnxruntime"
+    assert worker.pid is None
+    assert client.ADDON_TIMEOUT >= 5.0
+
+
+async def test_an_addon_that_dies_mid_answer_does_not_lose_the_run(
+    make, addon
+):
+    """The failure to avoid: a door going blind because a container died.
+
+    The add-on reads the request and exits without answering. The run is
+    asked again of a worker of our own rather than coming back refused.
+    """
+    where = await addon("dies")
+    worker = make("fine", addon=where)
+
+    verdict = await _ask(worker)
+
+    assert "refused" not in verdict.conditions
+    assert worker.pid is not None
+    # Ours, which names no engine. The add-on's word is not borrowed for
+    # an answer it did not give.
+    assert "engine" not in verdict.conditions
+
+
+async def test_an_addon_that_went_wrong_is_not_waited_for_at_every_ring(
+    make, deaf
+):
+    """A dead add-on must cost its wait once, not once a doorbell."""
+    worker = make("fine", addon=deaf(), attach=1.0, retry=300.0, idle=0.05)
+
+    first = await _timed(_ask(worker))
+    # The worker we fell back to is reaped, so the next run chooses again.
+    await _until(lambda: worker.pid is None)
+    second = await _timed(_ask(worker))
+
+    assert first >= 1.0
+    assert second < 0.5, f"it waited for the add-on again: {second:.2f} s"
+
+
+async def test_an_addon_installed_later_is_used_without_a_restart(
+    make, addon, home
+):
+    """A door that gains an add-on uses it at its next quiet moment.
+
+    The choice is made whenever there is no worker in hand, and a worker
+    is let go of after `FACE_IDLE_TIMEOUT` of silence -- so an add-on
+    installed at noon is judging by the first visit after a minute's
+    quiet, with nothing restarted.
+    """
+    worker = make("fine", addon=home / "addon" / FACE_SOCKET, idle=0.05)
+    first = await _ask(worker)
+    assert worker.pid is not None and "engine" not in first.conditions
+
+    await addon()
+    await _until(lambda: worker.pid is None)
+    second = await _ask(worker)
+
+    assert second.conditions["engine"] == "onnxruntime"
+    assert worker.pid is None
+
+
+async def test_a_socket_anybody_could_have_put_there_is_not_trusted(
+    make, addon, caplog
+):
+    where = await addon()
+    where.parent.chmod(0o777)
+    worker = make("fine", addon=where)
+
+    verdict = await _ask(worker)
+
+    assert worker.pid is not None, "a socket in an open directory was used"
+    assert "refused" not in verdict.conditions
+    assert "engine" not in verdict.conditions
+    assert any("not trusted" in one.message for one in caplog.records)
+
+
+async def test_closing_does_not_wait_for_the_addons_answer(make, addon):
+    """Unloading the integration must not wait out a container's timeout.
+
+    There is no process of the add-on's to kill from here, so what ends
+    the exchange in hand is our own end of the socket. Without that,
+    `close` would hold until the request's own budget ran out -- minutes,
+    on a take of a hundred frames.
+    """
+    where = await addon("slow")
+    worker = make("fine", addon=where)
+    asking = asyncio.create_task(_ask(worker, 4))
+    await asyncio.sleep(0.5)
+    assert not asking.done()
+
+    await asyncio.wait_for(worker.close(), 5)
+
+    _refused(await asking, "closed")
+
+
+async def test_both_backends_are_asked_the_very_same_questions(
+    make, addon, home
+):
+    """The claim this task rests on: there is no second engine to write.
+
+    The add-on is this same worker on an image where onnxruntime can be
+    imported. If that is true then the requests must be identical, kind
+    for kind and field for field -- and a behaviour one path has and the
+    other lacks is a failure here rather than a surprise at the door.
+    """
+    where = await addon()
+    theirs = make("fine", addon=where)
+    ours = make(standin=True)
+
+    for worker in (theirs, ours):
+        await _seen(worker, 3)
+        await worker.score([FRAME], (320, 640))
+        await worker.watch([FRAME, FRAME], {"threshold": 0.4, "size": 640})
+
+    assert theirs.pid is None and ours.pid is not None
+    rows = [
+        json.loads(line)
+        for line in (home / "heard").read_text().splitlines()
+    ]
+    listened = [row for row in rows if row["role"] == "listen"]
+    connected = [row for row in rows if row["role"] == "connect"]
+    assert len(listened) == 3
+    assert [dict(one, role="") for one in listened] == [
+        dict(one, role="") for one in connected
+    ]
+
+
+# -- which engine judged it --------------------------------------------------
+
+#: Whether this interpreter could run the fast engine at all. It cannot
+#: here and is not meant to: the record of 26 December measured
+#: onnxruntime at 19.9x the detector's numpy speed in a venv under /tmp,
+#: and said in the same breath that it is not in this repository's `.venv`
+#: and cannot be -- Python 3.15, and Home Assistant OS is musl, for which
+#: onnxruntime publishes no wheel. That is the whole reason the add-on
+#: exists, and the reason these tests name the engine rather than assume
+#: one.
+ONNX = importlib.util.find_spec("onnxruntime") is not None
+
+
+async def test_the_greeting_says_which_engine_the_worker_expects(make):
+    """Before a visitor has been judged, before a model has been opened.
+
+    What Home Assistant has attached itself to is worth knowing at once:
+    an add-on that fell back to numpy is an add-on doing nothing, and
+    waiting for a doorbell to find that out is waiting for the one moment
+    it matters.
+    """
+    worker = make()
+    await _ask(worker)
+
+    assert worker.confinement["engine"] == ("onnxruntime" if ONNX else "numpy")
+
+
+@pytest.mark.parametrize(
+    ("installed", "beside", "expected"),
+    [
+        (True, True, "onnxruntime"),
+        # Importable, but the bundle has no model.onnx beside it: this is
+        # what `Engine.open` would find, and it would take numpy.
+        (True, False, "numpy"),
+        (False, True, "numpy"),
+        (False, False, "numpy"),
+    ],
+)
+def test_what_the_worker_expects_is_what_engine_open_consults(
+    tmp_path, monkeypatch, installed, beside, expected
+):
+    module = _load_worker()
+    monkeypatch.setattr(
+        importlib.util, "find_spec", lambda name: object() if installed else None
+    )
+    onnx = tmp_path / "model.onnx"
+    if beside:
+        onnx.write_bytes(b"not really a model, and never read")
+
+    assert module._expects(onnx) == expected
+
+
+def test_a_spec_lookup_that_throws_leaves_the_worker_on_numpy(
+    tmp_path, monkeypatch
+):
+    # It reads the filesystem and runs other people's import hooks.
+    module = _load_worker()
+
+    def cross(name):
+        raise ImportError("a hook of somebody else's")
+
+    monkeypatch.setattr(importlib.util, "find_spec", cross)
+
+    assert module._expects(tmp_path / "model.onnx") == "numpy"
+
+
+async def test_a_real_worker_says_which_engine_judged_the_run(make):
+    """The verdict names the engine, beside the bars it was judged by.
+
+    A verdict from a slower engine on fewer frames is not the same
+    evidence and must not look the same, so the engine rides where
+    ``measured`` rides: on the run's own conditions, which is what
+    reaches the bus.
+    """
+    worker = make()
+
+    verdict = await _ask(worker)
+
+    assert verdict.conditions["engine"] == ("onnxruntime" if ONNX else "numpy")
+    assert "measured" in verdict.conditions
+
+
+async def test_the_engine_reported_is_the_one_the_worker_named(make):
+    # The add-on is the same worker on an image where onnxruntime can be
+    # imported, so this is the only way to see that word from a machine
+    # that cannot install it.
+    verdict = await _ask(make("says-onnx"))
+
+    assert verdict.conditions["engine"] == "onnxruntime"
+
+
+async def test_a_worker_that_names_no_engine_is_not_called_numpy(make):
+    # Absent is unknown. Writing "numpy" over a worker that said nothing
+    # would make a guess indistinguishable from a measurement.
+    verdict = await _ask(make("fine"))
+
+    assert "engine" not in verdict.conditions
+    assert "refused" not in verdict.conditions
+
+
+async def test_an_engine_nobody_runs_refuses_the_whole_verdict(make):
+    # Checked like every other field of a reply: a worker claiming to have
+    # judged on something nobody here runs is a worker whose account of
+    # the evidence cannot be taken.
+    _refused(await _seen(make("odd-engine")), "not an engine")

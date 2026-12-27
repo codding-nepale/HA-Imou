@@ -22,7 +22,7 @@ from custom_components.imou_vd1_local.const import (
     FACE_PRIVATE,
     FACE_SIGNAL,
 )
-from custom_components.imou_vd1_local.sensor import VD1FaceSensor
+from custom_components.imou_vd1_local.sensor import FROM_CONDITIONS, VD1FaceSensor
 
 ENTRY_ID = "entry-1"
 WHERE = "sensor.vd1_last_sighting"
@@ -198,6 +198,32 @@ async def test_nothing_enormous_is_kept_for_as_long_as_the_history(hass):
     assert "why" not in said and "words" not in said and "signals" not in said
     # And what was ordinary came through.
     assert said["outcome"] == "stranger_live"
+
+
+async def test_the_sensor_says_which_engine_judged_the_last_sighting(hass):
+    """A sighting is worth what the engine that reached it was worth.
+
+    The detector is 19.9 times faster under onnxruntime than under
+    numpy on this camera's own frames, so the two can afford different
+    numbers of frames in the same seconds. Somebody reading a sighting
+    an hour later must be able to see which judged it rather than infer
+    it from the frame count.
+    """
+    made = _sensor(hass)
+    await made.async_added_to_hass()
+
+    await _said(hass, name="live", conditions={"engine": "onnxruntime"})
+
+    assert made.extra_state_attributes["engine"] == "onnxruntime"
+
+
+def test_which_engine_judged_it_is_history_and_travels_on_the_bus():
+    # Not who was at the door: which machine looked. The event the
+    # trigger fires is the run's conditions less FACE_PRIVATE, so
+    # staying off that list is what puts this on the bus and in the
+    # recorder's database, where it belongs -- a spoof rate is only
+    # readable against the engine that measured it.
+    assert "engine" not in FACE_PRIVATE
 
 
 def test_who_was_at_the_door_is_not_written_to_the_database():

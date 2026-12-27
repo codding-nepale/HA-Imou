@@ -94,7 +94,7 @@ def main(argv: list[str]) -> int:
         raise ImportError(
             f"vision was imported from {vision.__file__}, not from {COMPONENT}"
         )
-    from vision.engine import Engine
+    from vision.engine import ONNX_FILE, Engine
 
     if not argv:
         return 0
@@ -145,6 +145,11 @@ def main(argv: list[str]) -> int:
     # After giving way: a process that is not dumpable no longer owns its own
     # /proc files, and could not raise its oom score.
     confinement["dumpable"] = _forbid_dumping()
+    # Said in the greeting, before a single model is opened, because the
+    # other side has to know what it has attached itself to before any
+    # visitor has been judged -- the whole point of the add-on being that
+    # this word is "onnxruntime" inside it and cannot be outside it.
+    confinement["engine"] = _expects(Path(models) / DETECTOR / ONNX_FILE)
     engine = SimpleNamespace(
         Take=Take,
         Thresholds=Thresholds,
@@ -242,6 +247,15 @@ async def _serve(protocol, path, confinement, engine, open_models) -> int:
                             "id": number,
                             "verdict": protocol.verdict_to_header(verdict),
                             "seen": seen,
+                            # Which of the two engines really ran the
+                            # models. This worker is the same file under
+                            # Home Assistant and inside the add-on, and
+                            # the only difference between the two is
+                            # whether onnxruntime could be imported --
+                            # which is 19.9x on the detector and so is
+                            # not a detail of how the answer was reached
+                            # but part of what the answer is worth.
+                            "engine": _engine_of(models),
                         }
                     )
             except MemoryError:
@@ -258,6 +272,48 @@ async def _serve(protocol, path, confinement, engine, open_models) -> int:
         return 1
     finally:
         writer.close()
+
+
+def _expects(onnx: Path) -> str:
+    """Which engine this worker expects to judge with, nothing yet opened.
+
+    **Both of the things ``Engine.open`` consults, and neither of them
+    loaded**: whether onnxruntime can be imported in this process at all,
+    and whether the detector's bundle still has its original
+    ``model.onnx`` beside it. A spec lookup and a stat, so it costs
+    nothing to say in a greeting sent before the first request.
+
+    It is an expectation and says so. A session can still fail to build
+    from a model that is there -- a native library that will not load, a
+    file half downloaded -- and ``Engine.backend`` is the only thing that
+    knows. **What actually ran rides on every verdict**; this is what the
+    worker set out to run.
+    """
+    import importlib.util
+
+    try:
+        if importlib.util.find_spec("onnxruntime") is None:
+            return "numpy"
+    # A spec lookup reads the filesystem and runs other people's import
+    # hooks: whatever it raises, numpy is the answer and the worker lives.
+    except Exception:  # noqa: BLE001
+        return "numpy"
+    return "onnxruntime" if onnx.is_file() else "numpy"
+
+
+def _engine_of(models) -> str | None:
+    """Which engine the models were opened on, in its own word for it.
+
+    Taken from the detector's bundle rather than written down here: it is
+    ``Engine.open`` that decides, by whether onnxruntime imported and a
+    ``model.onnx`` sat beside the bundle, and a second opinion about that
+    would be a guess. ``None`` where there is nothing to ask -- a worker
+    handed models by something other than ``open_models`` -- because a
+    name nobody checked is worse evidence than no name.
+    """
+    found = models[2] if len(models) > 2 else None
+    backend = getattr(found, "backend", None)
+    return backend if isinstance(backend, str) else None
 
 
 def _apart(landmarks) -> float:

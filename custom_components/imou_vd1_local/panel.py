@@ -47,9 +47,11 @@ from .const import (
     CONF_FACE_SIZE,
     CONF_FACE_THRESHOLD,
     DOMAIN,
+    FACE_ADDON_REPOSITORY,
     FACE_SCORE_SIZES,
     FACE_THRESHOLD_FLOOR,
 )
+from .supervisor import faces_possible
 from .push import SIGNAL_MOTION, _signal
 from .recorder import MAX_CLIP_SECONDS, async_recorder_for
 from .retention import clips
@@ -60,7 +62,7 @@ PANEL_URL_PATH = "imou_vd1_recordings"
 PANEL_MODULE_PATH = "/imou_vd1_local/panel.js"
 # Bumped by hand whenever panel.js changes, like prepare.js's version, so a
 # browser that cached the previous page fetches the new one.
-PANEL_VERSION = "18"
+PANEL_VERSION = "19"
 PANEL_REGISTERED = f"{DOMAIN}_panel"
 MOTION_DATA = f"{DOMAIN}_last_motion"
 SWEEP_EVERY = timedelta(hours=1)
@@ -138,6 +140,8 @@ async def async_register_panel(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_calibrate_distance_forget)
     websocket_api.async_register_command(hass, ws_face_try)
     websocket_api.async_register_command(hass, ws_face_watch)
+    websocket_api.async_register_command(hass, ws_addon)
+    websocket_api.async_register_command(hass, ws_addon_install)
     websocket_api.async_register_command(
         hass, ws_people_photo_from_sighting
     )
@@ -362,6 +366,12 @@ def ws_entries(hass: HomeAssistant, connection, msg) -> None:
                 "title": entry.title,
                 "camera": _camera_of(hass, entry_id),
                 "has_battery": bool(data and "battery" in data.sensors),
+                # Whether this installation can have face recognition at
+                # all. It travels here because the listing is the first
+                # thing the page is told, and because on an installation
+                # with no Supervisor the settings carry no face key for the
+                # page to read an answer off.
+                "faces": faces_possible(hass),
             }
         )
     connection.send_result(msg["id"], found)
@@ -1217,6 +1227,60 @@ async def ws_face_watch(hass: HomeAssistant, connection, msg) -> None:
     connection.send_result(
         msg["id"],
         {"url": async_sign_path(hass, path, timedelta(minutes=WATCH_MINUTES))},
+    )
+
+
+# -- the add-on, offered again where the config flow is long past --------------
+#
+# The same offer the config flow makes, in the same words and off the same
+# measurement, for the owner who said no then or who set his peephole up
+# before any of this existed. Both commands are an administrator's: one of
+# them downloads eighty megabytes and starts a container.
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/face/addon"})
+@websocket_api.async_response
+async def ws_addon(hass: HomeAssistant, connection, msg) -> None:
+    """What the add-on is doing, in one word, and where it comes from."""
+    from . import supervisor
+
+    connection.send_result(
+        msg["id"],
+        {
+            "state": await supervisor.async_state(hass),
+            # Only an install that has just been tried has one of these;
+            # asking is not trying, so there is nothing to report yet.
+            "why": None,
+            "repository": FACE_ADDON_REPOSITORY,
+        },
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/face/addon/install"}
+)
+@websocket_api.async_response
+async def ws_addon_install(hass: HomeAssistant, connection, msg) -> None:
+    """Fetch it and start it. Minutes, and the page says so while it waits."""
+    from . import supervisor
+
+    if not supervisor.faces_possible(hass):
+        # The page cannot show the button here, and a websocket is not a
+        # screen: the command behind it is closed too.
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_ALLOWED, supervisor.NO_SUPERVISOR
+        )
+        return
+    why = await supervisor.async_install(hass)
+    connection.send_result(
+        msg["id"],
+        {
+            "why": why,
+            "state": await supervisor.async_state(hass),
+            "repository": FACE_ADDON_REPOSITORY,
+        },
     )
 
 

@@ -26,6 +26,21 @@
           "app_secret": "App-Secret",
           "region": "Rechenzentrum"
         }
+      },
+      "face_addon": {
+        "title": "Eine schnellere Engine für die Gesichtserkennung",
+        "description": "Die Gesichtserkennung kann in einem eigenen Add-on laufen: einem Debian-Container, in dem sich onnxruntime normal installieren lässt. In Home Assistant selbst geht das nicht, denn Home Assistant OS basiert auf Alpine, und dafür wird kein solches Paket veröffentlicht.\n\nAn diesen Modellen gemessen: Der Gesichtsdetektor ist 19,9-mal schneller, und ein 6,5 Sekunden langer Blick auf die Tür sinkt von 27 Sekunden Rechenzeit auf 2,5. Der Download beträgt rund 78 MB, und im Betrieb belegt es etwa 238 MB Arbeitsspeicher statt 134 — auf einem Rechner, der auch Ihr Zuhause steuert, ist das Ihr Speicher.\n\nLehnen Sie ab, geht nichts verloren: Die Gesichtserkennung läuft dann in Home Assistant auf der langsameren Engine, genau wie bisher. Sie können es später auf der Imou-Seite installieren.",
+        "data": {
+          "install_face_addon": "Schnellere Engine installieren"
+        }
+      },
+      "addon_failed": {
+        "title": "Das Add-on wurde nicht installiert",
+        "description": "Home Assistant konnte es nicht installieren oder starten; der Grund steht im Protokoll. Ihr Türspion ist trotzdem eingerichtet, und die Gesichtserkennung funktioniert auch ohne, auf der langsameren Engine. Sie können es auf der Imou-Seite erneut versuchen."
+      },
+      "addon_manual": {
+        "title": "Eine Sache bleibt von Hand zu erledigen",
+        "description": "Der Add-on-Store hat dieses Repository nicht auf unser Wort hin übernommen, deshalb konnte die schnellere Engine nicht geholt werden. Fügen Sie es einmal selbst hinzu: Einstellungen, Add-ons, Add-on-Store, das Drei-Punkte-Menü, Repositories — und fügen Sie diese Adresse ein: {repository}\n\nIhr Türspion ist trotzdem eingerichtet, und die Gesichtserkennung funktioniert auch ohne, auf der langsameren Engine."
       }
     },
     "error": {
@@ -38,6 +53,9 @@
     "abort": {
       "already_configured": "Dieses VD1 ist bereits konfiguriert.",
       "reconfigure_successful": "Schlüssel geändert."
+    },
+    "progress": {
+      "install_addon": "Das Add-on wird heruntergeladen und gestartet. Das dauert einige Minuten."
     }
   },
   "options": {
@@ -350,6 +368,13 @@
     "live_go": "Tür live ansehen",
     "live_what": "Was die Erkennung gerade an der Tür sieht, mit einem Rahmen um jedes Gesicht. Läuft mindestens 30 Sekunden und weiter, solange sich etwas bewegt. Nur bei Dauervideo.",
     "try_watching_live": "Die Tür, live, mit einem Rahmen um jedes gefundene Gesicht. Endet, wenn sich eine Weile nichts bewegt hat.",
-    "try_judging_elsewhere": "Ein anderer Clip wird gerade beurteilt. Das Beurteilen belegt die einzige Erkennung, die auch die Tür nutzt, also geschieht es nacheinander; öffnen Sie diesen Clip gleich noch einmal."
+    "try_judging_elsewhere": "Ein anderer Clip wird gerade beurteilt. Das Beurteilen belegt die einzige Erkennung, die auch die Tür nutzt, also geschieht es nacheinander; öffnen Sie diesen Clip gleich noch einmal.",
+    "addon_title": "Erkennungs-Engine",
+    "addon_what": "Die Gesichtserkennung kann in einem eigenen Add-on auf einem Debian-Container laufen: 19,9-mal schneller beim Gesichtsdetektor, und ein 6,5 Sekunden langer Blick auf die Tür sinkt von 27 Sekunden Rechenzeit auf 2,5. Der Download beträgt rund 78 MB, im Betrieb belegt es etwa 238 MB Arbeitsspeicher statt 134. Ohne das Add-on funktioniert alles genauso, auf der langsameren Engine in Home Assistant.",
+    "addon_install": "Schnellere Engine installieren",
+    "addon_working": "Wird heruntergeladen und gestartet. Das dauert einige Minuten.",
+    "addon_running": "Die schnellere Engine ist installiert und läuft.",
+    "addon_failed": "Es konnte nicht installiert werden; der Grund steht im Protokoll von Home Assistant. Die Gesichtserkennung arbeitet auf der langsameren Engine weiter.",
+    "addon_manual": "Der Add-on-Store hat dieses Repository nicht auf unser Wort hin übernommen. Fügen Sie es einmal selbst hinzu: Einstellungen, Add-ons, Add-on-Store, das Drei-Punkte-Menü, Repositories — und fügen Sie diese Adresse ein: {repository}"
   }
 }

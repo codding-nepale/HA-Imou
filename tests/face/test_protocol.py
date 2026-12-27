@@ -243,6 +243,35 @@ def test_a_verdict_short_of_a_field_is_refused():
             protocol.verdict_from_header(short, Verdict)
 
 
+# -- which engine judged it --------------------------------------------------
+
+
+@pytest.mark.parametrize("named", ["numpy", "onnxruntime"])
+def test_the_engine_that_judged_crosses_by_name(named):
+    assert protocol.engine_from_header(named) == named
+
+
+def test_a_worker_that_names_no_engine_says_nothing_rather_than_numpy():
+    # Absent is unknown, and unknown is not an engine. A run labelled with
+    # the engine it probably ran on is worse evidence than a run labelled
+    # with nothing, because the first cannot be told from a measurement.
+    assert protocol.engine_from_header(None) is None
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["", "NUMPY", "numpy ", "openvino", "numpy" * 1000, 1, True, ["numpy"], {}],
+)
+def test_an_engine_nobody_runs_is_refused_like_any_other_field(said):
+    # An allowlist, not a free string: this becomes a condition on the bus
+    # and a word in the recorder's database, and the worker is the less
+    # trusted of the two sides.
+    with pytest.raises(protocol.ProtocolError) as refused:
+        protocol.engine_from_header(said)
+
+    assert len(str(refused.value)) < 300
+
+
 def test_nothing_in_this_module_calls_pickle_or_eval():
     tree = ast.parse(Path(protocol.__file__).read_text(encoding="utf-8"))
     names = set()

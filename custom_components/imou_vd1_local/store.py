@@ -21,6 +21,7 @@ from .const import (
     STORE_KEY,
     STORE_VERSION,
 )
+from .supervisor import faces_possible
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "enabled": False,
@@ -76,10 +77,19 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 }
 
 
+#: Every setting face recognition owns, by the prefix they all carry. The
+#: prefix is the rule rather than a list, so a face setting added later is
+#: covered the day it is written rather than the day somebody remembers this.
+FACE_SETTINGS = frozenset(
+    key for key in DEFAULT_SETTINGS if key.startswith("face_")
+)
+
+
 class VD1Store:
     """Settings and "keep" marks, one set per config entry."""
 
     def __init__(self, hass: HomeAssistant) -> None:
+        self._hass = hass
         self._store: Store[dict[str, Any]] = Store(hass, STORE_VERSION, STORE_KEY)
         self._settings: dict[str, dict[str, Any]] = {}
         self._kept: dict[str, list[str]] = {}
@@ -95,13 +105,49 @@ class VD1Store:
         self._modes = data.get("modes", {})
         self._levers = data.get("levers", {})
 
+    @property
+    def faces_possible(self) -> bool:
+        """Whether this installation can have face recognition at all.
+
+        Asked here so that nothing else has to: the settings are what the
+        page draws, what the trigger reads before looking at a visitor, and
+        what the entities are made from.
+        """
+        return faces_possible(self._hass)
+
+    def _offered(self) -> dict[str, Any]:
+        """The settings this installation has, and their defaults.
+
+        Without a Supervisor there is no add-on, no ``onnxruntime``, and by
+        the owner's ruling no face recognition -- so the face settings are
+        not in the table at all. Absent, not present and refusing: a page
+        cannot draw what it is not given, and ``settings.get("face_enabled")``
+        is then the `False` that stops the trigger from ever looking.
+        """
+        if self.faces_possible:
+            return DEFAULT_SETTINGS
+        return {
+            key: value
+            for key, value in DEFAULT_SETTINGS.items()
+            if key not in FACE_SETTINGS
+        }
+
     def settings(self, entry_id: str) -> dict[str, Any]:
-        return {**DEFAULT_SETTINGS, **self._settings.get(entry_id, {})}
+        # Filtered through the table rather than merged over it: a face
+        # setting written on an installation that had a Supervisor stays on
+        # the disk and comes back if one returns, but it is not handed out
+        # here while there is none.
+        offered = self._offered()
+        kept = self._settings.get(entry_id, {})
+        return {
+            **offered,
+            **{key: value for key, value in kept.items() if key in offered},
+        }
 
     async def async_set(
         self, entry_id: str, changes: dict[str, Any]
     ) -> dict[str, Any]:
-        unknown = changes.keys() - DEFAULT_SETTINGS.keys()
+        unknown = changes.keys() - self._offered().keys()
         if unknown:
             raise ValueError(f"unknown setting(s): {', '.join(sorted(unknown))}")
         self._settings[entry_id] = {**self._settings.get(entry_id, {}), **changes}

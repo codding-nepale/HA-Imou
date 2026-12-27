@@ -26,6 +26,21 @@
           "app_secret": "App Secret",
           "region": "Centrum danych"
         }
+      },
+      "face_addon": {
+        "title": "Szybszy silnik rozpoznawania twarzy",
+        "description": "Rozpoznawanie twarzy może działać we własnym dodatku: kontenerze Debiana, w którym onnxruntime instaluje się normalnie. W samym Home Assistant nie może, bo Home Assistant OS opiera się na Alpine, a dla niego taki pakiet nie jest publikowany.\n\nZmierzone na tych modelach: detektor twarzy jest 19,9 raza szybszy, a 6,5-sekundowe spojrzenie na drzwi spada z 27 sekund liczenia do 2,5. Pobiera około 78 MB, a podczas pracy zajmuje około 238 MB pamięci zamiast 134 — na maszynie, która prowadzi też Twój dom, ta pamięć jest Twoja.\n\nOdmowa niczego nie psuje: rozpoznawanie twarzy działa wtedy wewnątrz Home Assistant, na wolniejszym silniku, dokładnie jak dotąd. Możesz zainstalować dodatek później ze strony Imou.",
+        "data": {
+          "install_face_addon": "Zainstaluj szybszy silnik"
+        }
+      },
+      "addon_failed": {
+        "title": "Dodatek nie został zainstalowany",
+        "description": "Home Assistant nie zdołał go zainstalować ani uruchomić; powód jest w dzienniku. Judasz i tak jest skonfigurowany, a rozpoznawanie twarzy działa bez dodatku, na wolniejszym silniku. Możesz spróbować ponownie ze strony Imou."
+      },
+      "addon_manual": {
+        "title": "Jedna rzecz została do zrobienia ręcznie",
+        "description": "Sklep z dodatkami nie przyjął tego repozytorium na nasze słowo, więc szybszego silnika nie dało się pobrać. Dodaj je raz samodzielnie: Ustawienia, Dodatki, Sklep z dodatkami, menu z trzema kropkami, Repozytoria — i wklej ten adres: {repository}\n\nJudasz i tak jest skonfigurowany, a rozpoznawanie twarzy działa bez dodatku, na wolniejszym silniku."
       }
     },
     "error": {
@@ -38,6 +53,9 @@
     "abort": {
       "already_configured": "To VD1 jest już skonfigurowane.",
       "reconfigure_successful": "Klucze zmienione."
+    },
+    "progress": {
+      "install_addon": "Pobieranie i uruchamianie dodatku. To trwa kilka minut."
     }
   },
   "options": {
@@ -350,6 +368,13 @@
     "live_go": "Zobacz drzwi na żywo",
     "live_what": "Co rozpoznawanie widzi teraz przy drzwiach, z ramką na każdej twarzy. Działa co najmniej 30 sekund i trwa, dopóki coś się porusza. Tylko przy wideo ciągłym.",
     "try_watching_live": "Drzwi na żywo, z ramką na każdej znalezionej twarzy. Kończy się, gdy przez chwilę nic się nie poruszy.",
-    "try_judging_elsewhere": "Właśnie oceniany jest inny klip. Ocena zajmuje jedyny silnik, z którego korzystają same drzwi, więc odbywa się pojedynczo; otwórz ten klip ponownie za chwilę."
+    "try_judging_elsewhere": "Właśnie oceniany jest inny klip. Ocena zajmuje jedyny silnik, z którego korzystają same drzwi, więc odbywa się pojedynczo; otwórz ten klip ponownie za chwilę.",
+    "addon_title": "Silnik rozpoznawania",
+    "addon_what": "Rozpoznawanie twarzy może działać we własnym dodatku, w kontenerze Debiana: 19,9 raza szybciej na detektorze twarzy, a 6,5-sekundowe spojrzenie na drzwi spada z 27 sekund liczenia do 2,5. Pobiera około 78 MB i podczas pracy zajmuje około 238 MB pamięci zamiast 134. Bez niego wszystko działa tak samo, na wolniejszym silniku w Home Assistant.",
+    "addon_install": "Zainstaluj szybszy silnik",
+    "addon_working": "Pobieranie i uruchamianie. To trwa kilka minut.",
+    "addon_running": "Szybszy silnik jest zainstalowany i działa.",
+    "addon_failed": "Nie udało się go zainstalować; powód jest w dzienniku Home Assistant. Rozpoznawanie twarzy działa dalej na wolniejszym silniku.",
+    "addon_manual": "Sklep z dodatkami nie przyjął tego repozytorium na nasze słowo. Dodaj je raz samodzielnie: Ustawienia, Dodatki, Sklep z dodatkami, menu z trzema kropkami, Repozytoria — i wklej ten adres: {repository}"
   }
 }

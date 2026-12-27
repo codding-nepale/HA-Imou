@@ -43,6 +43,7 @@ from .hls import VD1HlsManager, VD1HlsView
 from .local_stream import VD1Stream
 from .panel import async_register_panel, async_track_motion, async_track_sweep
 from .recorder import async_recorder_for, async_release_recorder
+from .supervisor import faces_possible
 from .trigger import VD1Trigger, async_announce
 from .turn import VD1Turn, valid_key_id
 
@@ -254,7 +255,15 @@ def _fetch_the_models(hass: HomeAssistant, entry: ConfigEntry) -> None:
     photograph offered on the faces page and for a run at the door; not
     having them refuses those two in words of their own, and neither is a
     reason to refuse the peephole.
+
+    **And not fetched at all where the feature cannot exist.** Home
+    Assistant Container and Core have no Supervisor, so no add-on, and by
+    the owner's ruling no face recognition -- tens of megabytes for
+    something nothing will ever open. `supervisor.py` is where that one
+    question is asked.
     """
+    if not faces_possible(hass):
+        return
 
     async def fetch() -> None:
         from .vision.fetch import async_fetch_model

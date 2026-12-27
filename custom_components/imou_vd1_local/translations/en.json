@@ -26,6 +26,21 @@
           "app_secret": "App Secret",
           "region": "Data center"
         }
+      },
+      "face_addon": {
+        "title": "A faster engine for face recognition",
+        "description": "Face recognition can run in an add-on of its own: a Debian container, where onnxruntime installs normally. Inside Home Assistant it cannot, because Home Assistant OS is Alpine and no such package is published for it.\n\nMeasured on these models: the face detector is 19.9 times faster, and a 6.5-second look at the door falls from 27 seconds of thinking to 2.5. It downloads about 78 MB, and while it runs it holds about 238 MB of memory instead of 134 — on a machine that is also running your house, that memory is yours too.\n\nSay no and nothing is lost: face recognition then runs inside Home Assistant, on the slower engine, exactly as before. You can install it later from the Imou page.",
+        "data": {
+          "install_face_addon": "Install the faster engine"
+        }
+      },
+      "addon_failed": {
+        "title": "The add-on did not install",
+        "description": "Home Assistant could not install or start it; the reason is in its log. Your peephole is set up all the same, and face recognition works without it, on the slower engine. You can try again from the Imou page."
+      },
+      "addon_manual": {
+        "title": "One thing left to do by hand",
+        "description": "The add-on store would not take this repository on our word, so the faster engine could not be fetched. Add it yourself, once: Settings, Add-ons, Add-on store, the three-dot menu, Repositories — and paste this address: {repository}\n\nYour peephole is set up all the same, and face recognition works without it, on the slower engine."
       }
     },
     "error": {
@@ -38,6 +53,9 @@
     "abort": {
       "already_configured": "This VD1 is already configured.",
       "reconfigure_successful": "Keys changed."
+    },
+    "progress": {
+      "install_addon": "Downloading and starting the add-on. This takes a few minutes."
     }
   },
   "options": {
@@ -350,6 +368,13 @@
     "live_go": "Watch the door live",
     "live_what": "What the recogniser sees at the door right now, with a box on every face. It runs for at least 30 seconds, and goes on while anything is moving. Only in always-on video.",
     "try_watching_live": "The door, live, with a box on every face the detector finds. It stops when nothing has moved for a while.",
-    "try_judging_elsewhere": "Another clip is being judged right now. Judging holds the one engine the door itself uses, so it is done one at a time; open this clip again in a moment."
+    "try_judging_elsewhere": "Another clip is being judged right now. Judging holds the one engine the door itself uses, so it is done one at a time; open this clip again in a moment.",
+    "addon_title": "Recognition engine",
+    "addon_what": "Face recognition can run in an add-on of its own, on a Debian container: 19.9 times faster on the face detector, and a 6.5-second look at the door falls from 27 seconds of thinking to 2.5. It downloads about 78 MB and holds about 238 MB of memory instead of 134 while it runs. Without it everything works just the same, on the slower engine inside Home Assistant.",
+    "addon_install": "Install the faster engine",
+    "addon_working": "Downloading and starting it. This takes a few minutes.",
+    "addon_running": "The faster engine is installed and running.",
+    "addon_failed": "It could not be installed; the reason is in Home Assistant's log. Face recognition goes on working on the slower engine.",
+    "addon_manual": "The add-on store would not take this repository on our word. Add it yourself, once: Settings, Add-ons, Add-on store, the three-dot menu, Repositories — and paste this address: {repository}"
   }
 }

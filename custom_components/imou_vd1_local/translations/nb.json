@@ -26,6 +26,21 @@
           "app_secret": "App-hemmelighet",
           "region": "Datasenter"
         }
+      },
+      "face_addon": {
+        "title": "En raskere motor for ansiktsgjenkjenning",
+        "description": "Ansiktsgjenkjenning kan kjøre i sitt eget tillegg: en Debian-container, der onnxruntime installeres helt vanlig. Inne i Home Assistant går det ikke, for Home Assistant OS er Alpine, og det finnes ingen slik pakke for det.\n\nMålt på disse modellene: ansiktsdetektoren er 19,9 ganger raskere, og et 6,5 sekunders blikk på døren faller fra 27 sekunders regning til 2,5. Den laster ned omtrent 78 MB, og mens den kjører holder den omtrent 238 MB minne i stedet for 134 — på en maskin som også driver hjemmet ditt, er det minnet ditt.\n\nSier du nei, går ingenting tapt: ansiktsgjenkjenning kjører da inne i Home Assistant på den tregere motoren, akkurat som før. Du kan installere tillegget senere fra Imou-siden.",
+        "data": {
+          "install_face_addon": "Installer den raskere motoren"
+        }
+      },
+      "addon_failed": {
+        "title": "Tillegget ble ikke installert",
+        "description": "Home Assistant klarte ikke å installere eller starte det; grunnen står i loggen. Dørkikkerten er satt opp likevel, og ansiktsgjenkjenning virker uten, på den tregere motoren. Du kan prøve igjen fra Imou-siden."
+      },
+      "addon_manual": {
+        "title": "Én ting gjenstår å gjøre for hånd",
+        "description": "Tilleggsbutikken ville ikke ta dette depotet på vårt ord, så den raskere motoren kunne ikke hentes. Legg det til selv, én gang: Innstillinger, Tillegg, Tilleggsbutikk, menyen med tre prikker, Depoter — og lim inn denne adressen: {repository}\n\nDørkikkerten er satt opp likevel, og ansiktsgjenkjenning virker uten, på den tregere motoren."
       }
     },
     "error": {
@@ -38,6 +53,9 @@
     "abort": {
       "already_configured": "Denne VD1-en er allerede konfigurert.",
       "reconfigure_successful": "Nøkler byttet."
+    },
+    "progress": {
+      "install_addon": "Tillegget lastes ned og startes. Det tar noen minutter."
     }
   },
   "options": {
@@ -350,6 +368,13 @@
     "live_go": "Se døren direkte",
     "live_what": "Hva gjenkjenningen ser ved døren akkurat nå, med en ramme rundt hvert ansikt. Går i minst 30 sekunder og fortsetter så lenge noe beveger seg. Bare ved kontinuerlig video.",
     "try_watching_live": "Døren, direkte, med en ramme rundt hvert ansikt som blir funnet. Stopper når ingenting har beveget seg på en stund.",
-    "try_judging_elsewhere": "Et annet klipp bedømmes akkurat nå. Bedømmingen opptar den eneste motoren døren selv bruker, så det skjer ett om gangen; åpne dette klippet igjen om litt."
+    "try_judging_elsewhere": "Et annet klipp bedømmes akkurat nå. Bedømmingen opptar den eneste motoren døren selv bruker, så det skjer ett om gangen; åpne dette klippet igjen om litt.",
+    "addon_title": "Gjenkjenningsmotor",
+    "addon_what": "Ansiktsgjenkjenning kan kjøre i sitt eget tillegg på en Debian-container: 19,9 ganger raskere på ansiktsdetektoren, og et 6,5 sekunders blikk på døren faller fra 27 sekunders regning til 2,5. Den laster ned omtrent 78 MB og holder omtrent 238 MB minne i stedet for 134 mens den kjører. Uten den virker alt like godt, på den tregere motoren inne i Home Assistant.",
+    "addon_install": "Installer den raskere motoren",
+    "addon_working": "Lastes ned og startes. Det tar noen minutter.",
+    "addon_running": "Den raskere motoren er installert og kjører.",
+    "addon_failed": "Den kunne ikke installeres; grunnen står i loggen til Home Assistant. Ansiktsgjenkjenning fortsetter på den tregere motoren.",
+    "addon_manual": "Tilleggsbutikken ville ikke ta dette depotet på vårt ord. Legg det til selv, én gang: Innstillinger, Tillegg, Tilleggsbutikk, menyen med tre prikker, Depoter — og lim inn denne adressen: {repository}"
   }
 }

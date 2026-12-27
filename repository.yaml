@@ -1,0 +1,13 @@
+# This repository is two things at once, and deliberately so.
+#
+# HACS reads it as an integration repository and installs
+# `custom_components/imou_vd1_local/` and nothing else. The Home Assistant
+# Supervisor reads *this* file and then looks for add-ons at any depth,
+# skipping hidden folders and anything called `rootfs`; the one add-on here
+# is `addon/imou_vd1_face/`, whose folder name is its slug because the
+# Supervisor requires that.
+#
+# So one URL serves both, and nobody has to be told to add a second one.
+# Without this file the Supervisor does not load the repository at all.
+name: "Imou (local)"
+url: "https://github.com/codding-nepale/HA-Imou"

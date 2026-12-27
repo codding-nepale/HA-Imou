@@ -50,15 +50,22 @@ async def async_setup_entry(
     device = coordinator.data
     recorder = await async_recorder_for(hass, runtime, entry.entry_id)
 
-    entities: list[SensorEntity] = [
-        VD1WakeSensor(coordinator),
-        # Always made, never always available: whether this door has ever
-        # been measured for distance can change while Home Assistant runs,
-        # and an entity that appears and disappears with a setting is one
-        # whose history is full of holes.
-        VD1DistanceSensor(coordinator, recorder.store, entry.entry_id),
-        VD1FaceSensor(coordinator, entry.entry_id),
-    ]
+    entities: list[SensorEntity] = [VD1WakeSensor(coordinator)]
+    # The two the recogniser feeds exist only where the recogniser can.
+    # Without a Supervisor there is no add-on and, by the owner's ruling, no
+    # face recognition at all -- and an entity nothing will ever give a value
+    # to is a name a dashboard can be pointed at and an automation can wait
+    # on for ever. Asked of the store, which is where that one question is
+    # answered for the whole integration.
+    if recorder.store.faces_possible:
+        entities += [
+            # Always made, never always available: whether this door has ever
+            # been measured for distance can change while Home Assistant runs,
+            # and an entity that appears and disappears with a setting is one
+            # whose history is full of holes.
+            VD1DistanceSensor(coordinator, recorder.store, entry.entry_id),
+            VD1FaceSensor(coordinator, entry.entry_id),
+        ]
     if device is not None:
         for key in sorted(device.sensors):
             # Skip sensors the device does not actually report (no value).
@@ -226,6 +233,16 @@ FROM_CONDITIONS: dict[str, type | tuple[type, ...]] = {
     "resembles": (int, float),
     "face_px": int,
     "metres": (int, float),
+    # Which engine reached this verdict -- "numpy" or "onnxruntime". A
+    # sighting is worth what the engine that judged it was worth: the
+    # detector is 19.9 times faster under onnxruntime on this camera's own
+    # frames (docs/superpowers/records/2026-12-26-onnx-against-numpy.md),
+    # so the two afford different numbers of frames in the same seconds.
+    # Somebody reading a sighting an hour later has to be able to see
+    # which, rather than infer it from a frame count -- and it is also the
+    # only way to tell from Home Assistant whether the add-on is doing
+    # anything at all. Absent stays absent: the worker says, or nobody does.
+    "engine": str,
 }
 
 

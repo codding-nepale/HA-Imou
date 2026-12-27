@@ -1,0 +1,67 @@
+name: "Imou VD1 face engine"
+version: "0.1.0"
+slug: "imou_vd1_face"
+description: >-
+  Optional. Runs the Imou (local) integration's own face worker on Debian,
+  where onnxruntime installs, so the detector is about twenty times faster.
+  The integration works without it.
+url: "https://github.com/codding-nepale/HA-Imou/tree/main/addon/imou_vd1_face"
+
+# The two Home Assistant publishes a Debian base for, and the two onnxruntime
+# publishes manylinux wheels for. armv7, armhf and i386 are deprecated by
+# Home Assistant and have no onnxruntime wheel at all, so listing them would
+# be offering somebody an install that cannot work.
+arch:
+  - aarch64
+  - amd64
+
+# The base image is one of Home Assistant's, and those run s6-overlay as
+# process 1. Docker's own init would displace it.
+init: false
+# Before Home Assistant, so the socket is already there when the integration
+# first looks. Nothing breaks if it is not -- the integration falls back to
+# its in-process numpy worker -- but a fallback nobody needed is still a
+# slower first doorbell.
+startup: services
+boot: auto
+
+map:
+  # Read-only, and this is the whole design. The worker, the protocol and
+  # the engine are run from the integration as HACS installed it, at
+  # /homeassistant/custom_components/imou_vd1_local/, instead of being copied
+  # into this image where they would drift. The verified model bundles are
+  # read from /homeassistant/imou_vd1_local/models/ for the same reason: one
+  # copy, checked once, by the integration that recorded its digests.
+  - type: homeassistant_config
+    read_only: true
+  # Writable, and only because a socket has to be created somewhere both
+  # containers can see. The Supervisor mounts the share directory read-write
+  # into Home Assistant Core as well as into add-ons; the configuration
+  # directory it does not, and this add-on maps that one read-only on
+  # purpose. The socket lives at /share/imou_vd1_local/face.sock, in a
+  # directory this add-on creates 0700 with the socket 0600 inside it.
+  - type: share
+    read_only: false
+
+# **No privilege beyond the two folders above.**
+#
+# host_network: the only thing this listens on is a Unix socket on a mapped
+# filesystem. It opens no port and makes no connection.
+host_network: false
+# hassio_api / hassio_role: left out, so this add-on is never handed a
+# Supervisor token. It has nothing to ask the Supervisor.
+# privileged: left out. Nothing here needs a capability.
+#
+# apparmor: the Supervisor's default profile, with no exception asked for.
+# Everything the worker does that a profile might refuse already fails soft
+# and reports itself in its greeting: pinning itself to one core, forbidding
+# core dumps, PR_SET_DUMPABLE, and writing its own oom_score_adj so that it
+# is killed before Home Assistant is. A refusal costs confinement, which the
+# integration logs, and not the feature.
+apparmor: true
+
+# Nothing to configure. Where it reads from, where it listens and what it
+# runs are all fixed by the integration, and an option here would only be a
+# way to point this at the wrong one.
+options: {}
+schema: {}

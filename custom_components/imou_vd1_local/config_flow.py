@@ -4,10 +4,19 @@ The user types nothing but their Open Platform credentials. The integration
 finds the VD1, fetches and decrypts its local password, offers the IP it
 detected, and turns TLS off -- which local plaintext access cannot do
 without.
+
+**And, where one can exist, the offer to install the face add-on.** It comes
+after the peephole has been chosen and before the entry is made, with the
+figures of what it downloads and what it holds in memory written out in the
+owner's own language. Saying no is an answer the flow carries on from, and so
+is an install that fails: the entry is made either way, because the peephole
+is what he came here for and the add-on is only a faster engine for one
+feature of it.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -21,6 +30,7 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 
+from . import supervisor
 from .api import ImouApiError, ImouAuthError, ImouCloud, ImouQuotaError
 from .turn import valid_key_id
 from .const import (
@@ -43,7 +53,11 @@ from .const import (
     DEFAULT_RESOLUTION,
     DEFAULT_VIDEO_CODEC,
     DOMAIN,
+    FACE_ADDON_REPOSITORY,
 )
+
+#: What the owner is asked, and the only field on the offer.
+CONF_INSTALL_ADDON = "install_face_addon"
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -59,6 +73,18 @@ class VD1ConfigFlow(ConfigFlow, domain=DOMAIN):
         self._region: str = next(iter(CLOUD_HOSTS))
         self._cloud: ImouCloud | None = None
         self._devices: list[dict[str, Any]] = []
+        # What the entry will be made of once the add-on question is
+        # settled. Held rather than written straight away, because the offer
+        # comes between choosing the peephole and having one.
+        self._chosen: dict[str, Any] | None = None
+        self._title: str = "Imou VD1"
+        self._install: asyncio.Task[str | None] | None = None
+        # Which of the one-sentence notices below have been put on the
+        # screen. See `_tell`: after a progress step Home Assistant calls the
+        # next step with the input that *started* the progress, so a notice
+        # cannot tell a first arrival from an acknowledgement by its
+        # `user_input` and has to remember instead.
+        self._said: set[str] = set()
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -126,18 +152,21 @@ class VD1ConfigFlow(ConfigFlow, domain=DOMAIN):
             device = next(
                 (d for d in self._devices if d.device_id == device_id), None
             )
-            name = str(device.device_name if device else "Imou VD1")
+            self._title = str(device.device_name if device else "Imou VD1")
             await self._cloud.async_close()
-            return self.async_create_entry(
-                title=name,
-                data={
-                    CONF_APP_ID: self._app_id,
-                    CONF_APP_SECRET: self._app_secret,
-                    "region": self._region,
-                    CONF_DEVICE_ID: device_id,
-                    CONF_HOST: host,
-                },
-            )
+            self._chosen = {
+                CONF_APP_ID: self._app_id,
+                CONF_APP_SECRET: self._app_secret,
+                "region": self._region,
+                CONF_DEVICE_ID: device_id,
+                CONF_HOST: host,
+            }
+            # The add-on exists only where a Supervisor does; on Home
+            # Assistant Container and Core there is nothing to offer and the
+            # whole feature is absent, so the question is never asked.
+            if supervisor.faces_possible(self.hass):
+                return await self.async_step_face_addon()
+            return self._finish()
 
         # The cloud model does not expose the local IP; the user provides it.
         default_host = ""
@@ -151,6 +180,120 @@ class VD1ConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="device", data_schema=schema, errors=errors
         )
+
+    # -- the add-on, where one can exist ---------------------------------------
+    #
+    # Installed and started by the integration, through
+    # `homeassistant.components.hassio`, the way the Matter and Z-Wave JS
+    # integrations manage theirs. What is different here is that the add-on
+    # is optional in a way theirs are not: theirs *is* the integration's
+    # server, while this one is a faster engine for one feature, and the
+    # engine inside Home Assistant goes on working without it. So every path
+    # out of these steps ends with the peephole set up.
+
+    def _finish(self) -> ConfigFlowResult:
+        """Make the entry. The one way out of every path below."""
+        assert self._chosen is not None
+        return self.async_create_entry(title=self._title, data=self._chosen)
+
+    async def async_step_face_addon(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Offer the add-on, having said what it downloads and what it holds.
+
+        The figures are in `strings.json`, in fifteen languages, because a
+        download of eighty megabytes and a hundred more megabytes of memory
+        on a machine that is also running a house is a thing to be weighed
+        before it happens rather than discovered afterwards.
+        """
+        if user_input is not None:
+            if not user_input.get(CONF_INSTALL_ADDON):
+                # Refusing is an answer. Nothing is downloaded, nothing is
+                # held back, and face recognition runs on the engine inside
+                # Home Assistant, as it did before the add-on existed.
+                return self._finish()
+            return await self.async_step_install_addon()
+        return self.async_show_form(
+            step_id="face_addon",
+            data_schema=vol.Schema(
+                {vol.Required(CONF_INSTALL_ADDON, default=True): bool}
+            ),
+        )
+
+    async def async_step_install_addon(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Download it, start it, and keep the owner company while it runs.
+
+        A progress step rather than a frozen form: the image is a Debian
+        container with onnxruntime in it, and that is minutes on a slow
+        line.
+        """
+        if self._install is None:
+            self._install = self.hass.async_create_task(
+                supervisor.async_install(self.hass)
+            )
+        if not self._install.done():
+            return self.async_show_progress(
+                step_id="install_addon",
+                progress_action="install_addon",
+                progress_task=self._install,
+            )
+        try:
+            why = self._install.result()
+        except Exception:  # noqa: BLE001 -- a failure here is not the peephole's
+            _LOGGER.exception("the face app could not be installed")
+            why = supervisor.INSTALL_FAILED
+        finally:
+            self._install = None
+        if why is None:
+            return self.async_show_progress_done(next_step_id="addon_done")
+        if why in (supervisor.REPOSITORY_REFUSED, supervisor.NOT_IN_STORE):
+            # The one case the owner has to finish by hand, said plainly
+            # rather than papered over.
+            return self.async_show_progress_done(next_step_id="addon_manual")
+        return self.async_show_progress_done(next_step_id="addon_failed")
+
+    def _tell(self, step_id: str, **placeholders: str) -> ConfigFlowResult:
+        """Say one thing, wait for it to be read, and then make the entry.
+
+        Not `if user_input is not None`, which is how every other step here
+        knows it has been answered: after a progress step Home Assistant
+        calls the next one with the input that *started* the progress, so a
+        notice written that way would flash past unread. What it has been
+        shown is what it remembers.
+        """
+        if step_id in self._said:
+            return self._finish()
+        self._said.add(step_id)
+        return self.async_show_form(
+            step_id=step_id,
+            data_schema=vol.Schema({}),
+            description_placeholders=placeholders or None,
+        )
+
+    async def async_step_addon_done(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        return self._finish()
+
+    async def async_step_addon_failed(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """It did not install, and the peephole is set up anyway."""
+        return self._tell("addon_failed")
+
+    async def async_step_addon_manual(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """The add-on store would not take the repository on our word.
+
+        It should: Home Assistant's own Supervisor token may add one. If it
+        ever refuses, the address is shown and the owner pastes it into the
+        add-on store once -- which is exactly the errand this integration
+        exists to spare him, so it is said in words rather than hidden.
+        """
+        return self._tell("addon_manual", repository=FACE_ADDON_REPOSITORY)
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None

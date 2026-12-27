@@ -1,0 +1,20 @@
+# Nothing but `rootfs/` and this folder's own metadata belongs in the image.
+#
+# Bytecode in particular: anybody checking `listen.py` compiles leaves a
+# `__pycache__` beside it, and it would be bytecode for whatever interpreter
+# they happened to run — Python 3.15 here, where the image has 3.13, so a
+# file that can never be loaded and only ever confuses somebody reading the
+# layer. The image sets PYTHONDONTWRITEBYTECODE anyway; this is the other
+# half of the same rule.
+# `**/` because a .dockerignore pattern is matched against the whole path
+# from the build context, not against each name the way .gitignore is: a bare
+# `__pycache__/` here would only ever match one at the top. Checked, not
+# assumed -- the first version of this file was the bare one and the bytecode
+# still arrived in the image.
+**/__pycache__
+**/*.pyc
+**/*.pyo
+
+# Documentation is read on GitHub and in the Supervisor's own page, not from
+# inside the container.
+*.md

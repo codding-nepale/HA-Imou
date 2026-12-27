@@ -6,6 +6,17 @@ memory goes back to the system. It is also killed whenever an exchange with
 it does not end well: a process that stalled, answered nonsense or answered
 another question is not asked again.
 
+**Two of them can answer, and they are the same worker.** Where the add-on
+is installed it is already running ``worker.py`` on an image where
+onnxruntime can be imported, which is 19.9 times the detector's numpy speed
+on this camera's frames; this process can only ever bring numpy, Home
+Assistant OS being musl, for which onnxruntime publishes no wheel. So the
+choice made here is between a socket somebody else is listening on and a
+process of our own, never between two bodies of code -- and whenever the
+first is not there, is not trusted, or goes wrong, the second answers. A
+door that went blind because a container restarted is the failure this is
+shaped around.
+
 ``Worker.ask`` always gives back a ``Verdict``. Whatever stops the question
 from being answered is an ``undetermined`` one whose ``why`` names it, marked
 ``refused`` in its conditions. Only the caller's own cancellation passes
@@ -24,6 +35,7 @@ import logging
 import os
 import signal
 import socket
+import stat
 import struct
 import sys
 from collections.abc import Sequence
@@ -70,9 +82,54 @@ _ENVIRONMENT = (
 # How long a process that hung up is given to say how it ended.
 _LAST_WORDS = 1.0
 
+#: Where the add-on's worker listens, if the add-on is installed.
+#:
+#: **``/share`` and not the config directory**, because it is the one place
+#: both containers are given: Home Assistant has it, and an add-on asking
+#: for ``share`` in its mapping has the same files. Nothing else about the
+#: add-on is asked anywhere -- not the Supervisor, not its API, not its
+#: token -- so there is nothing to answer wrongly. A socket that is there
+#: and answers is an add-on; everything else is not one, and the worker we
+#: start ourselves does not care which it was.
+ADDON_SOCKET = Path("/share", DOMAIN, FACE_SOCKET)
+
+#: How long the add-on's socket has to accept and say hello. It is a local
+#: socket and a greeting already written: what this really bounds is a
+#: container that is starting, shutting down or wedged.
+#:
+#: **Five seconds and not two**, which is where this started, because the
+#: two sides of being wrong are not the same size. Too long costs one
+#: doorbell a few seconds before a worker of our own answers it; too short
+#: costs the add-on ``ADDON_RETRY`` -- a quarter of an hour of numpy at
+#: 19.9 times the detector's cost -- for being slow once. On a Raspberry
+#: Pi with a cold page cache, a container that has just been started is
+#: slow once: the add-on's reviewer asked for this number for that reason.
+ADDON_TIMEOUT = 5.0
+
+#: How long an add-on that was there and did not work is left alone. A
+#: wedged container must cost its wait once rather than once a doorbell;
+#: a quarter of an hour is far longer than a restart and far shorter than
+#: a person's patience with an add-on they have just repaired.
+#:
+#: It is deliberately **not** started where the kernel refused the socket
+#: at once -- no file, nobody listening -- since asking again then costs
+#: one syscall, and an add-on installed this afternoon should be judging
+#: by this evening without anything being restarted.
+ADDON_RETRY = 900.0
+
 
 class _Refusal(Exception):
     """Why this question gets no answer from the engine."""
+
+
+class _Broken(_Refusal):
+    """A refusal the worker itself is the fault of, rather than the run's.
+
+    The distinction decides whether the question is worth asking again of
+    somebody else: a worker that died, stalled its stream or answered a
+    question nobody asked has said nothing about these frames, whereas one
+    that looked and refused has, and would refuse again.
+    """
 
 
 @dataclasses.dataclass(frozen=True)
@@ -139,6 +196,9 @@ class Worker:
         start_timeout: float = FACE_START_TIMEOUT,
         answer_base: float = FACE_ANSWER_BASE,
         per_frame: float = FACE_ANSWER_PER_FRAME,
+        addon: Path | str = ADDON_SOCKET,
+        attach: float = ADDON_TIMEOUT,
+        retry: float = ADDON_RETRY,
     ) -> None:
         self._models = models or Path(hass.config.path(DOMAIN, "models"))
         self._path = Path(hass.config.path(DOMAIN, FACE_RUN_DIR, FACE_SOCKET))
@@ -148,6 +208,16 @@ class Worker:
         self._start_timeout = start_timeout
         self._answer_base = answer_base
         self._per_frame = per_frame
+        self._addon = Path(addon)
+        self._attach_timeout = attach
+        self._retry = retry
+        #: Whether the worker in hand is the add-on's rather than ours.
+        #: Ours has a process to kill; the add-on's has only a socket to
+        #: let go of, and is nobody's to kill.
+        self._attached = False
+        #: When the add-on was last found to be there and not working, on
+        #: the loop's own clock.
+        self._waved: float | None = None
         #: What the running worker said it could confine itself to.
         self.confinement: dict[str, str] = {}
         self._turn = asyncio.Lock()
@@ -179,7 +249,12 @@ class Worker:
 
     @property
     def pid(self) -> int | None:
-        """The running worker's process, or ``None``."""
+        """The running worker's process, or ``None``.
+
+        ``None`` is also what a door answered by the add-on reports, and
+        truthfully: there is no process of ours then, and the one on the
+        other side of that socket is not ours to name or to kill.
+        """
         if self._process is None or self._process.returncode is not None:
             return None
         return self._process.pid
@@ -205,8 +280,8 @@ class Worker:
             self._disarm()
             try:
                 async with self._turn:
-                    return await self._exchange(
-                        frames, times, light, bars, detect
+                    return await self._once_more(
+                        lambda: self._exchange(frames, times, light, bars, detect)
                     )
             finally:
                 self._pending -= 1
@@ -254,11 +329,16 @@ class Worker:
         """
         try:
             self._check(frames, [0.0] * len(frames))
+            # Before anything is started: a size that reaches no model is
+            # not worth an interpreter and a set of weights to be told no.
+            wanted = _wanted(sizes)
             self._pending += 1
             self._disarm()
             try:
                 async with self._turn:
-                    return await self._exchange_scores(frames, sizes)
+                    return await self._once_more(
+                        lambda: self._exchange_scores(frames, wanted)
+                    )
             finally:
                 self._pending -= 1
                 self._arm()
@@ -289,7 +369,9 @@ class Worker:
             self._disarm()
             try:
                 async with self._turn:
-                    return await self._exchange_boxes(frames, detect)
+                    return await self._once_more(
+                        lambda: self._exchange_boxes(frames, detect)
+                    )
             finally:
                 self._watching -= 1
                 self._arm()
@@ -304,13 +386,8 @@ class Worker:
     async def _exchange_boxes(
         self, frames: Sequence[np.ndarray], detect: dict | None
     ) -> list[list[tuple[float, float, float, float, float]]]:
-        """One look and its answer. The caller holds the turn."""
-        if self._closed:
-            raise _Refusal("the worker has been closed")
+        """One look and its answer. The caller holds the turn and the worker."""
         try:
-            if self.pid is None or self._streams[0].at_eof():
-                await self._stop()
-                await self._start()
             self._number += 1
             timeout = self._answer_base + FACE_SCORE_PER_FRAME * len(frames)
             header = {
@@ -326,16 +403,16 @@ class Worker:
                     max_header=FACE_MAX_REPLY_HEADER,
                 )
             except protocol.ProtocolError as error:
-                raise _Refusal(await self._what_happened(error, timeout)) from error
+                raise (await self._failed(error, timeout)) from error
             if reply.get("id") != self._number:
-                raise _Refusal(
+                raise _Broken(
                     "the worker answered another question, and its answer "
                     "was discarded"
                 )
             if "refused" not in reply:
                 boxes = protocol.boxes_from_header(reply)
                 if len(boxes) != len(frames):
-                    raise _Refusal(
+                    raise _Broken(
                         f"asked about {len(frames)} frames and was told "
                         f"about {len(boxes)}"
                     )
@@ -346,19 +423,10 @@ class Worker:
         raise _Refusal(str(reply["refused"]))
 
     async def _exchange_scores(
-        self, frames: Sequence[np.ndarray], sizes: Sequence[int]
+        self, frames: Sequence[np.ndarray], wanted: Sequence[int]
     ) -> dict[int, list[Reading]]:
         """One scoring request and its answer. The caller holds the turn."""
-        if self._closed:
-            raise _Refusal("the worker has been closed")
-        wanted = sorted({int(side) for side in sizes})
-        if not wanted or any(side not in FACE_SCORE_SIZES for side in wanted):
-            raise _Refusal(f"no such input size as {sizes!r:.80}")
         try:
-            # One that died while it had nothing to do is simply replaced.
-            if self.pid is None or self._streams[0].at_eof():
-                await self._stop()
-                await self._start()
             self._number += 1
             timeout = self._answer_base + FACE_SCORE_PER_FRAME * len(frames) * len(
                 wanted
@@ -376,9 +444,9 @@ class Worker:
                     max_header=FACE_MAX_REPLY_HEADER,
                 )
             except protocol.ProtocolError as error:
-                raise _Refusal(await self._what_happened(error, timeout)) from error
+                raise (await self._failed(error, timeout)) from error
             if reply.get("id") != self._number:
-                raise _Refusal(
+                raise _Broken(
                     "the worker answered another question, and its answer "
                     "was discarded"
                 )
@@ -387,12 +455,12 @@ class Worker:
                 # Asked about two sizes and told about one, the sweep would
                 # weigh an absence as a refusal to separate.
                 if set(readings) != set(wanted):
-                    raise _Refusal(
+                    raise _Broken(
                         f"asked about {wanted} and was told about "
                         f"{sorted(readings)}"
                     )
                 if any(len(rows) != len(frames) for rows in readings.values()):
-                    raise _Refusal("a reading for every frame was not sent back")
+                    raise _Broken("a reading for every frame was not sent back")
                 return {
                     side: [Reading(*row) for row in rows]
                     for side, rows in readings.items()
@@ -439,13 +507,7 @@ class Worker:
         detect: dict | None = None,
     ) -> Sighting:
         """One request and its answer. The turn is the caller's to hold."""
-        if self._closed:
-            raise _Refusal("the worker has been closed")
         try:
-            # One that died while it had nothing to do is simply replaced.
-            if self.pid is None or self._streams[0].at_eof():
-                await self._stop()
-                await self._start()
             self._number += 1
             timeout = self._answer_base + self._per_frame * len(frames)
             header = {
@@ -462,17 +524,22 @@ class Worker:
                     max_header=FACE_MAX_REPLY_HEADER,
                 )
             except protocol.ProtocolError as error:
-                raise _Refusal(await self._what_happened(error, timeout)) from error
+                raise (await self._failed(error, timeout)) from error
             if reply.get("id") != self._number:
-                raise _Refusal(
+                raise _Broken(
                     "the worker answered another question, and its answer "
                     "was discarded"
                 )
             if "refused" not in reply:
                 seen = protocol.seen_from_header(reply.get("seen") or {})
                 return Sighting(
-                    verdict=_bounded(
-                        protocol.verdict_from_header(reply.get("verdict"), Verdict)
+                    verdict=_judged_by(
+                        _bounded(
+                            protocol.verdict_from_header(
+                                reply.get("verdict"), Verdict
+                            )
+                        ),
+                        protocol.engine_from_header(reply.get("engine")),
                     ),
                     boxes=tuple(tuple(one) for one in seen["boxes"]),
                     landmarks=tuple(
@@ -490,15 +557,211 @@ class Worker:
         # It could not judge this run, said why, and is still good for more.
         raise _Refusal(str(reply["refused"]))
 
-    async def _what_happened(
-        self, error: protocol.ProtocolError, timeout: float
-    ) -> str:
+    async def _once_more(self, ask):
+        """``ask``, of a worker; and of one of our own if theirs broke.
+
+        **Falling back rather than failing**, which is the whole of this
+        feature's bargain with the add-on. A container can be restarted,
+        updated or run out of memory in the middle of a doorbell, and
+        every one of those ends an exchange the same way: the stream
+        stops. Asked again of a worker started here, the visitor still
+        gets an answer, a few seconds later and on numpy.
+
+        Only ``_Broken`` is asked again, never a plain refusal. A worker
+        that looked at the frames and said no has said something about
+        them, and asking a second engine the same question in the hope of
+        a different answer is not a fallback, it is shopping for one.
+
+        Once only, and never the other way round: our own worker failing
+        is not a reason to go looking for an add-on, and a second attempt
+        on a third engine does not exist.
+        """
+        await self._ready()
+        if not self._attached:
+            return await ask()
+        try:
+            return await ask()
+        except _Broken as broken:
+            if self._closed:
+                raise
+            _LOGGER.warning(
+                "the face add-on broke under this run (%s); it was asked "
+                "again of a worker started here",
+                broken,
+            )
+            # It answered the socket and went wrong, which is the costly
+            # kind of failure: not tried again for a while. Waved off
+            # first, so that choosing again cannot choose it again.
+            self._wave_off()
+            await self._stop()
+            await self._ready()
+            return await ask()
+
+    async def _ready(self) -> None:
+        """A worker to ask: the add-on's where there is one, ours where not.
+
+        The choice is made whenever there is nothing in hand -- at the
+        first question, and again after the idle window has let the last
+        worker go. That is what lets an add-on installed this afternoon
+        judge this evening's visitor with nothing restarted, and it is
+        also why a door that loses its add-on recovers by itself.
+        """
         if self._closed:
-            return "the worker was closed while it was working"
+            raise _Refusal("the worker has been closed")
+        if (
+            self._connection is not None
+            and not self._streams[0].at_eof()
+            and (self._attached or self.pid is not None)
+        ):
+            return
+        # One that died while it had nothing to do is simply replaced.
+        await self._stop()
+        if await self._attach():
+            return
+        try:
+            await self._start()
+        except BaseException:
+            # A worker that never arrived is still a process, and leaving
+            # it behind is how a door ends up with a dozen of them.
+            await self._stop()
+            raise
+
+    async def _attach(self) -> bool:
+        """Takes the add-on's worker, if one is listening and is trusted.
+
+        **Nothing is asked of the Supervisor**, here or anywhere: not
+        whether it exists, not whether the add-on is installed, not
+        whether it is running. Three questions with three answers that
+        can each be wrong, standing in for the one question that cannot
+        be -- is there a worker on the other end of this socket, and does
+        it say hello? An instance with no Supervisor at all simply has no
+        file there, which is the same answer as an add-on nobody
+        installed, and needs no code of its own.
+        """
+        if self._waved_off() or not self._offered():
+            return False
+        try:
+            async with asyncio.timeout(self._attach_timeout):
+                reader, writer = await asyncio.open_unix_connection(
+                    str(self._addon)
+                )
+                self._streams = (reader, writer)
+                await self._hello(reader, writer)
+        except (FileNotFoundError, ConnectionRefusedError) as error:
+            # Nobody is listening and the kernel said so at once: the
+            # add-on is stopped, or was never there. It cost a syscall,
+            # so it is asked again at the next question rather than put
+            # off -- an add-on started a minute from now answers a minute
+            # from now.
+            await self._stop()
+            _LOGGER.debug("no face add-on at %s: %s", self._addon, error)
+            return False
+        # Anything at all, and deliberately so: this is the one place
+        # where the cost of being thorough is a door that goes blind. An
+        # add-on reached for and not had is a worker started here, and no
+        # exception from that reaching is worth a visitor's answer.
+        # Cancellation is not an Exception and goes through.
+        except Exception as error:  # noqa: BLE001
+            # It was there, took the connection, and then went wrong.
+            # That cost the wait, and waiting it again at every doorbell
+            # is how a dead container becomes a slow door.
+            await self._stop()
+            self._wave_off()
+            _LOGGER.warning(
+                "the face add-on answered %s and then did not work (%s); "
+                "a worker started here will be used for the next %g s",
+                self._addon,
+                error,
+                self._retry,
+            )
+            return False
+        self._attached = True
+        _LOGGER.debug("the face add-on's worker answered at %s", self._addon)
+        return True
+
+    def _offered(self) -> bool:
+        """Whether what sits at the add-on's path is worth connecting to.
+
+        **The kernel has nothing useful to say about who is on the other
+        end.** ``SO_PEERCRED`` across two containers gives a pid from
+        another namespace and a uid that is root on both sides, so the
+        check that guards the socket we create ourselves does not carry
+        over. What is left is the one property an impostor would have to
+        obtain and the add-on has by construction: the socket and the
+        directory holding it are this user's, and nobody else may write
+        into that directory.
+
+        It matters because whatever answers here is handed the frames of
+        somebody's doorstep and its reply becomes a verdict about who is
+        standing at the door. A socket anyone on the machine could have
+        put there is not that, and a warning says so rather than the
+        feature quietly running on something else.
+        """
+        try:
+            there = self._addon.stat()
+            folder = self._addon.parent.stat()
+        except OSError:
+            # The ordinary case on most doors: no add-on, nothing there.
+            return False
+        us = os.geteuid()
+        if not stat.S_ISSOCK(there.st_mode):
+            _LOGGER.warning(
+                "%s is not a socket and was not trusted", self._addon
+            )
+            return False
+        if there.st_uid != us or folder.st_uid != us:
+            _LOGGER.warning(
+                "the face add-on's socket at %s is not trusted: it belongs "
+                "to %d in a directory of %d, and we are %d",
+                self._addon,
+                there.st_uid,
+                folder.st_uid,
+                us,
+            )
+            return False
+        if stat.S_IMODE(folder.st_mode) & 0o077:
+            _LOGGER.warning(
+                "the face add-on's socket at %s is not trusted: anybody may "
+                "write into its directory (%o)",
+                self._addon,
+                stat.S_IMODE(folder.st_mode),
+            )
+            return False
+        return True
+
+    def _wave_off(self) -> None:
+        self._waved = asyncio.get_running_loop().time()
+
+    def _waved_off(self) -> bool:
+        """Whether the add-on is still inside the window it is left alone for."""
+        return (
+            self._waved is not None
+            and asyncio.get_running_loop().time() - self._waved < self._retry
+        )
+
+    async def _failed(
+        self, error: protocol.ProtocolError, timeout: float
+    ) -> _Refusal:
+        """The refusal this exchange is, and whether to ask somebody else.
+
+        A stalled worker is **not** ``_Broken``. It has not said nothing
+        about these frames; it has not finished saying it -- and asking a
+        second engine would spend the whole budget again on a doorbell
+        that has already waited it out once. A worker that died or whose
+        stream stopped has said nothing, and that is worth asking again.
+        """
+        if self._closed:
+            return _Refusal("the worker was closed while it was working")
         if isinstance(error.__cause__, TimeoutError):
-            return f"no answer within {timeout:g} s, so the worker was killed"
+            return _Refusal(
+                f"no answer within {timeout:g} s, so the worker was killed"
+            )
+        if self._attached:
+            # Nobody's process to wait on: the other end of this socket
+            # is in another container and was never ours to reap.
+            return _Broken(f"the add-on's worker stopped answering ({error})")
         ended = await self._ended()
-        return f"the worker died ({ended})" if ended else str(error)
+        return _Broken(f"the worker died ({ended})" if ended else str(error))
 
     async def _ended(self) -> str | None:
         """How the worker's process ended, or ``None`` if it has not."""
@@ -600,6 +863,18 @@ class Worker:
             link.close()
         reader, writer = await asyncio.open_unix_connection(sock=link)
         self._streams = reader, writer
+        await self._hello(reader, writer)
+
+    async def _hello(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        """The first word of a worker, whichever of the two it is.
+
+        **The same greeting from both**, because it is the same worker:
+        what it managed to confine itself to is as worth knowing inside a
+        container as outside one, and a reply that is not a greeting is
+        as good a reason to walk away from an add-on as from a process.
+        """
         hello, _ = await protocol.unpack(
             reader, max_payload=0, max_header=FACE_MAX_REPLY_HEADER
         )
@@ -619,15 +894,28 @@ class Worker:
         self._connection = protocol.Connection(reader, writer)
 
     def _kill(self) -> None:
+        """Ends whatever is answering, now, without waiting for it.
+
+        A process of ours is killed outright. The add-on's is in another
+        container and is nobody's here to kill, so what ends instead is
+        our end of the socket -- which fails the exchange in flight at
+        once rather than leaving it to hold the turn until its own
+        timeout, minutes later. Unloading the integration waits on that
+        turn.
+        """
         if self._process is not None and self._process.returncode is None:
             with contextlib.suppress(ProcessLookupError):
                 self._process.kill()
+        if self._attached and self._streams is not None:
+            self._streams[1].close()
 
     async def _stop(self) -> None:
         """Ends the running worker, if there is one, and forgets it."""
         self._kill()
         process, streams = self._process, self._streams
         self._process = self._streams = self._connection = None
+        # Whatever is taken next is chosen again from scratch.
+        self._attached = False
         if streams is not None:
             streams[1].close()
         if process is not None:
@@ -639,9 +927,17 @@ class Worker:
             self._timer = None
 
     def _arm(self) -> None:
-        """Starts the idle window, once nobody is asking or waiting to."""
+        """Starts the idle window, once nobody is asking or waiting to.
+
+        The add-on's connection is let go of on the same window as our own
+        process, though it costs nothing to hold: it is what makes the
+        choice between the two a thing this door keeps making, rather than
+        one it made once at the first doorbell after a restart.
+        """
         self._disarm()
-        if not (self._pending or self._watching) and self._process is not None:
+        if not (self._pending or self._watching) and (
+            self._process is not None or self._connection is not None
+        ):
             self._timer = asyncio.get_running_loop().call_later(
                 self._idle, self._expire
             )
@@ -654,6 +950,20 @@ class Worker:
             # Somebody may have asked between the timer and the turn.
             if not (self._pending or self._watching):
                 await self._stop()
+
+
+def _wanted(sizes: Sequence[int]) -> list[int]:
+    """The input sizes a calibration may be scored at, or a refusal.
+
+    Checked here, before a worker is chosen or started: the sizes are the
+    asker's request and the worker's own list is what decides, so a size
+    nobody runs is not worth an interpreter and a set of weights to be
+    told no.
+    """
+    wanted = sorted({int(side) for side in sizes})
+    if not wanted or any(side not in FACE_SCORE_SIZES for side in wanted):
+        raise _Refusal(f"no such input size as {sizes!r:.80}")
+    return wanted
 
 
 def _peer(link: socket.socket) -> int | None:
@@ -670,6 +980,29 @@ def _cut(text: str) -> str:
     """``text`` as one line of a bearable length, fit for a log."""
     return "".join(
         one if one.isprintable() else " " for one in text[:FACE_MAX_TEXT]
+    )
+
+
+def _judged_by(verdict: Verdict, engine: str | None) -> Verdict:
+    """The verdict with the engine that reached it named in its conditions.
+
+    **Beside ``measured``, and for the same reason it is there.** A
+    verdict without the terms it was reached under claims a certainty
+    this system has not got: the detector is 19.9 times faster under
+    onnxruntime than under numpy on this camera's own frames, so the two
+    engines can afford different numbers of frames in the same seconds,
+    and a verdict from the slower one on fewer frames is not the same
+    evidence. An owner reading a sighting afterwards can see which it was
+    without guessing from the clock.
+
+    Nothing is written where the worker named nothing: a run labelled
+    with the engine it probably ran on cannot be told from one labelled
+    with a measurement.
+    """
+    if engine is None:
+        return verdict
+    return dataclasses.replace(
+        verdict, conditions={**verdict.conditions, "engine": engine}
     )
 
 

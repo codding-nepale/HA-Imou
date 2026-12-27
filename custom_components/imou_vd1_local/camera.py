@@ -91,8 +91,12 @@ async def async_setup_entry(
     # the one that has to tidy up: left in the registry, the camera would stay
     # as a name a dashboard or an automation can be pointed at and that will
     # never answer.
+    # `get`, not `[]`: on an installation with no Supervisor there is no
+    # add-on, so no face recognition at all, and the setting is not in the
+    # table to be read. Absent reads as off, which is what takes the camera
+    # off the registry below rather than leaving a stale name behind.
     recorder = await async_recorder_for(hass, runtime, entry.entry_id)
-    if recorder.store.settings(entry.entry_id)[CONF_FACE_DEBUG]:
+    if recorder.store.settings(entry.entry_id).get(CONF_FACE_DEBUG):
         async_add_entities([VD1FaceDebugCamera(runtime, primary)])
     else:
         registry = er.async_get(hass)

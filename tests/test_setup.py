@@ -229,6 +229,43 @@ async def test_the_debug_camera_is_there_only_while_its_toggle_is_on(
     assert cameras() == for_use
 
 
+async def test_without_a_supervisor_the_face_entities_are_never_made(
+    no_supervisor, hass, installed
+):
+    """No Supervisor, no add-on, and by the owner's ruling no recognition.
+
+    An entity that exists and never has a value is worse than one that was
+    never made: it is a name a dashboard can be pointed at and an automation
+    can wait on for ever. So the two the recogniser feeds are not created,
+    and neither is the debug camera whose setting is not there to be read.
+    """
+    registry = er.async_get(hass)
+    unique = {
+        entity.unique_id
+        for entity in er.async_entries_for_config_entry(registry, installed.entry_id)
+    }
+    assert "DEV1_face_last" not in unique
+    assert "DEV1_face_distance" not in unique
+    assert debug_camera(hass) is None
+    # The rest of the integration is untouched: this removes a feature, not
+    # the peephole.
+    assert "DEV1_wakes_last_hour" in unique
+    assert hass.states.async_entity_ids("camera")
+
+
+async def test_with_a_supervisor_the_face_entities_are_made(hass, installed):
+    """The control for the test above: on the owner's own kind of
+    installation both of them are there, and that is what makes their
+    absence mean something."""
+    unique = {
+        entity.unique_id
+        for entity in er.async_entries_for_config_entry(
+            er.async_get(hass), installed.entry_id
+        )
+    }
+    assert {"DEV1_face_last", "DEV1_face_distance"} <= unique
+
+
 async def test_only_a_change_of_the_debug_toggle_reloads(hass, installed):
     # A reload cuts the live view: no other write may cost that.
     with patch.object(hass.config_entries, "async_schedule_reload") as reload:
@@ -523,6 +560,21 @@ async def test_setting_up_fetches_every_recognition_model(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert tuple(fetches.asked) == FACE_MODELS
+    assert installed.state is ConfigEntryState.LOADED
+
+
+async def test_without_a_supervisor_no_model_is_downloaded_at_all(
+    no_supervisor, hass, fetches, installed
+):
+    """Tens of megabytes for a feature this installation cannot have.
+
+    The bundles are fetched at every setup so that an update replaces them.
+    Where face recognition is not offered there is nothing to replace, and
+    the download is a cost with nothing on the other side of it.
+    """
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert fetches.asked == []
     assert installed.state is ConfigEntryState.LOADED
 
 

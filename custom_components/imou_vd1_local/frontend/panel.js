@@ -238,6 +238,13 @@
     "set_steady_light": "Lift the veil a strong light leaves",
     "set_steady_light_hint": "A bright light in view — a ceiling lamp, a street light, daylight at the end of a corridor — scatters inside the lens and lays a grey floor over the whole picture: nothing in it is truly dark any more, and walls, floor and people dissolve into it. This stretches what is left back over the scale, live. It cannot bring back what is already burnt to white, and it costs processor time: a third more for the assistants' encoder, over two thirds more for the live one, measured. Leave it off on a small machine.",
     "tab_faces": "Faces",
+    "addon_title": "Recognition engine",
+    "addon_what": "Face recognition can run in an add-on of its own, on a Debian container: 19.9 times faster on the face detector, and a 6.5-second look at the door falls from 27 seconds of thinking to 2.5. It downloads about 78 MB and holds about 238 MB of memory instead of 134 while it runs. Without it everything works just the same, on the slower engine inside Home Assistant.",
+    "addon_install": "Install the faster engine",
+    "addon_working": "Downloading and starting it. This takes a few minutes.",
+    "addon_running": "The faster engine is installed and running.",
+    "addon_failed": "It could not be installed; the reason is in Home Assistant's log. Face recognition goes on working on the slower engine.",
+    "addon_manual": "The add-on store would not take this repository on our word. Add it yourself, once: Settings, Add-ons, Add-on store, the three-dot menu, Repositories — and paste this address: {repository}",
     "faces_where": "Faces are kept on this machine, under Home Assistant's own configuration folder, and nothing about them is ever sent anywhere. Both the photograph and the measurements taken from it are kept: the photograph so that everybody can be enrolled again by themselves when the models change, and so that you can see what you are about to delete.",
     "cal_title": "Calibration",
     "cal_none": "Not calibrated. The detector is using the figure its model was shipped with, 0.90, chosen for portraits facing a camera in good light. At a door that misses most of what walks up to it.",
@@ -1088,6 +1095,66 @@
     return text === key ? "" : text;
   }
 
+  /* -- the engine the recogniser runs on -------------------------------------
+   *
+   * Inside Home Assistant the models run in this project's own numpy graph
+   * interpreter, because Home Assistant OS is Alpine and onnxruntime
+   * publishes nothing for musl. An add-on is a container of its own and need
+   * not be Alpine. What that buys and what it costs were measured on 26
+   * December (docs/superpowers/records/2026-12-26-onnx-against-numpy.md) and
+   * the figures are in the wording, not in this file: 19.9x on the detector,
+   * 27 s of analysis down to 2.5, 78 MB to download and 238 MB of memory held
+   * instead of 134.
+   *
+   * The offer is made here as well as in the config flow, because an owner
+   * who said no then -- or who set the peephole up before this existed --
+   * would otherwise have no way back to it.
+   */
+
+  // What is said for each answer the integration can give. `null` is "still
+  // an offer": the add-on is not there, or it is there and stopped, and
+  // either way the button below installs and starts it.
+  const ADDON_SAID = {
+    not_installed: null,
+    not_running: null,
+    unknown: null,
+    installing: "addon_working",
+    running: "addon_running",
+    repository_refused: "addon_manual",
+    not_in_store: "addon_manual",
+    install_failed: "addon_failed",
+    start_failed: "addon_failed",
+  };
+
+  function drawAddon(panel, box) {
+    const { h, t } = panel;
+    const addon = panel.addon;
+    box.textContent = "";
+    if (!addon) return; // not asked yet, or the asking failed
+    const note = (text, className) =>
+      h("div", { className: className || "cal-line", textContent: text });
+    const said = ADDON_SAID[addon.why || addon.state];
+    if (said === "addon_running") {
+      box.append(note(t("addon_running")));
+      return;
+    }
+    // What it buys and what it costs, every time, above whatever happened
+    // last: a figure nobody can see is a figure nobody weighed.
+    box.append(note(t("addon_what"), "cal-note"));
+    if (said === "addon_manual") {
+      box.append(
+        note(t("addon_manual", { repository: addon.repository || "" })),
+      );
+    } else if (said) {
+      box.append(note(t(said)));
+    }
+    if (said !== "addon_working") {
+      const go = h("ha-button", { textContent: t("addon_install") });
+      go.addEventListener("click", () => panel.installAddon());
+      box.append(h("div", { className: "actions" }, go));
+    }
+  }
+
   /* -- calibrating the detector at this door --------------------------------
    *
    * The threshold the detector should use is a property of the doorway, not
@@ -1795,6 +1862,7 @@
     icon: ICON_FACES,
     needs: ["ha-form", "ha-icon-button", "ha-icon"],
     admin: true,
+    needsFaces: true,
 
     render(panel) {
       const { h, t } = panel;
@@ -1863,6 +1931,19 @@
         ),
       );
 
+      // Which engine the recogniser runs on, and the offer to make it the
+      // fast one. Above the calibration because it is the thing a new
+      // installation meets first, and because measuring a door on an engine
+      // you are about to replace is work done twice.
+      refs.addon = h("div", { className: "cal-body" });
+      el.append(
+        h(
+          "ha-card",
+          { header: panel.t("addon_title") },
+          h("div", { className: "card-content" }, refs.addon),
+        ),
+      );
+
       // The calibration, above the settings and not among them: it takes
       // minutes, sends the owner away from the screen twice, and can end
       // by deciding nothing. None of that fits a row in a form.
@@ -1893,6 +1974,7 @@
       }
 
       panel.refreshPeople(true);
+      panel.refreshAddon(true);
       return el;
     },
 
@@ -1900,6 +1982,7 @@
       const r = el._refs;
       const { t } = panel;
       if (r.settings) updateForm(panel, r.settings);
+      if (r.addon) drawAddon(panel, r.addon);
       if (r.calibration) drawCalibration(panel, r.calibration);
 
       // Whether the gate can guard at all, said where a photograph is
@@ -2878,6 +2961,44 @@
       this._draw();
     }
 
+    // What the add-on is doing. Asked when the faces tab opens and again
+    // after an install; never polled, because nothing but this page and the
+    // add-on store itself changes it, and a question a second apart would
+    // list the Supervisor's whole store each time.
+    async refreshAddon(force) {
+      if (!this._hass || this._gone || !this.isAdmin) return;
+      if (!force && this.addon) return;
+      try {
+        this.addon = await this._hass.callWS({ type: `${DOMAIN}/face/addon` });
+      } catch (err) {
+        // Not knowing is not a failure the owner has to read about: the
+        // engine inside Home Assistant works either way, and the card
+        // simply stays empty until the next time the tab is opened.
+        this.addon = null;
+      }
+      if (this._gone) return;
+      this._draw();
+    }
+
+    // Downloading a container is minutes, so the page says so while it
+    // waits rather than going quiet.
+    async installAddon() {
+      if (!this._hass || this._addonBusy) return;
+      this._addonBusy = true;
+      this.addon = { ...(this.addon || {}), state: "installing", why: null };
+      this._draw();
+      try {
+        this.addon = await this._hass.callWS({
+          type: `${DOMAIN}/face/addon/install`,
+        });
+      } catch (err) {
+        this.addon = { ...(this.addon || {}), state: "install_failed", why: null };
+      }
+      this._addonBusy = false;
+      if (this._gone) return;
+      this._draw();
+    }
+
     // One call, and what it refused if it refused. The message is a code
     // the page has wording for, so it is never swallowed and never shown
     // raw when there is a sentence for it.
@@ -3047,8 +3168,25 @@
 
     // The settings are an administrator's business, the way Home Assistant
     // leaves its own Settings out of the menu for everybody else.
+    // And a tab about a feature this installation cannot have is not on the
+    // bar at all. Home Assistant Container and Core have no Supervisor, so
+    // no add-on and no face recognition; the owner asked for the option to
+    // be gone there rather than present and refusing, and a tab that opens
+    // to say "not here" is still an option on the screen.
     _tabs() {
-      return TABS.filter((tab) => !tab.admin || this.isAdmin);
+      return TABS.filter(
+        (tab) =>
+          (!tab.admin || this.isAdmin) && (!tab.needsFaces || this.facesPossible),
+      );
+    }
+
+    // Carried by the entry listing rather than by the settings: it is the
+    // first thing the page is told, and on an installation with no add-on
+    // the settings have no face key in them to read an answer off. Unknown
+    // reads as "not yet", so the tab appears when the answer arrives rather
+    // than flashing up and being taken away.
+    get facesPossible() {
+      return !!(this.entry && this.entry.faces);
     }
 
     _currentTab() {

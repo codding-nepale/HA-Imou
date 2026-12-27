@@ -35,6 +35,51 @@ async def test_settings_start_from_the_defaults(hass):
     }
 
 
+async def test_without_a_supervisor_the_face_settings_are_not_there_at_all(
+    hass, no_supervisor
+):
+    """Home Assistant Container and Core cannot run the add-on, so the whole
+    feature is absent rather than present and refusing.
+
+    Absent from the settings is absent everywhere: the page draws what it is
+    given, the trigger asks the same dict whether to look at a face, and the
+    entities are made from it. One question, asked once, in this file.
+    """
+    store = VD1Store(hass)
+    await store.async_load()
+    settings = store.settings("entry-1")
+    assert [key for key in settings if key.startswith("face_")] == []
+    # And the rest is untouched: nothing else goes with it.
+    assert settings["clip_seconds"] == 30
+    assert settings["steady_light"] is False
+
+
+async def test_without_a_supervisor_a_face_setting_cannot_be_written(
+    hass, no_supervisor
+):
+    """A page that cannot show it must not be able to set it either."""
+    store = VD1Store(hass)
+    await store.async_load()
+    with pytest.raises(ValueError):
+        await store.async_set("entry-1", {"face_enabled": True})
+
+
+async def test_a_face_setting_already_written_is_kept_but_not_handed_out(
+    hass, no_supervisor
+):
+    """Moving a configuration to a Container must not throw the choice away.
+
+    The setting stays on the disk, unreadable here and unread; move back to
+    an installation with a Supervisor and it is answered again, as it was.
+    """
+    store = VD1Store(hass)
+    store._settings["entry-1"] = {"face_enabled": True, "clip_seconds": 45}
+    settings = store.settings("entry-1")
+    assert "face_enabled" not in settings
+    assert settings["clip_seconds"] == 45
+    assert store._settings["entry-1"]["face_enabled"] is True
+
+
 async def test_set_merges_and_leaves_other_entries_alone(hass):
     store = VD1Store(hass)
     await store.async_load()

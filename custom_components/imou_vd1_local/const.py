@@ -847,3 +847,34 @@ CONF_FACE_DEBUG = "face_debug"
 # they are**: the analysis comes first and takes far longer than this. The age
 # written beside them, counted from the capture, is what says that.
 FACE_OVERLAY_SECONDS = 15.0
+
+# -- The add-on that runs the same models on a faster engine ------------------
+#
+# Home Assistant OS is Alpine, so musl, and `onnxruntime` publishes no musllinux
+# wheel: inside Home Assistant the models run in this project's own numpy graph
+# interpreter. An add-on is a container of its own and need not be Alpine, so on
+# a Debian base `onnxruntime` installs normally.
+#
+# What that buys, measured on 26 December on one core with both thread caps at 1
+# (docs/superpowers/records/2026-12-26-onnx-against-numpy.md): the detector is
+# **19.9x** faster, and a 6.5 s look at the door falls from **27.1 s** of
+# analysis to **2.5 s** at the size this door runs. What it costs, from the same
+# measurement: peak memory with the four models open goes from **134 MB to
+# 238 MB**, and `onnxruntime` alone is **78 MB** on disk. Those five figures are
+# what the words shown before anything downloads are made of, in `strings.json`.
+#
+# The slug the add-on's own `config.yaml` declares. The Supervisor prefixes it
+# with an id of its own for the repository the add-on came from, so what is
+# installed is `<something>_imou_vd1_face`: the full name is read off the store
+# rather than guessed (`supervisor.py`).
+FACE_ADDON_SLUG = "imou_vd1_face"
+FACE_ADDON_NAME = "Imou VD1 face engine"
+# This repository, which is also the add-on's: one repository, so that
+# installing the integration is the only thing the owner has to do. The
+# documentation URL in `manifest.json` is the same address and is the one
+# HACS shows; it is written out here because the add-on store takes a URL,
+# not a manifest.
+FACE_ADDON_REPOSITORY = "https://github.com/codding-nepale/HA-Imou"
+# Where the resolved slug is remembered for the instance, so that the store is
+# listed once rather than on every question about the add-on.
+FACE_ADDON_DATA = f"{DOMAIN}_face_addon"

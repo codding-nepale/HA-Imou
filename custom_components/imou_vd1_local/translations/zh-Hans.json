@@ -26,6 +26,21 @@
           "app_secret": "App Secret",
           "region": "数据中心"
         }
+      },
+      "face_addon": {
+        "title": "更快的人脸识别引擎",
+        "description": "人脸识别可以跑在自己的加载项里：一个 Debian 容器，onnxruntime 在那里能正常安装。在 Home Assistant 内部则不行，因为 Home Assistant OS 基于 Alpine，没有为它发布这样的软件包。\n\n在这些模型上实测：人脸检测器快 19.9 倍，对门口看 6.5 秒所需的计算时间从 27 秒降到 2.5 秒。下载约 78 MB，运行时占用约 238 MB 内存，而不是 134 MB——在一台同时照管你家的机器上，这些内存也是你的。\n\n拒绝也不会损失什么：人脸识别仍在 Home Assistant 内部、用较慢的引擎运行，和以前完全一样。你以后可以从 Imou 页面安装它。",
+        "data": {
+          "install_face_addon": "安装更快的引擎"
+        }
+      },
+      "addon_failed": {
+        "title": "加载项没有安装成功",
+        "description": "Home Assistant 没能安装或启动它，原因记在日志里。你的猫眼照样已经配置好，人脸识别没有它也能工作，只是用较慢的引擎。你可以从 Imou 页面重试。"
+      },
+      "addon_manual": {
+        "title": "还有一件事要手动完成",
+        "description": "加载项商店没有凭我们的请求收下这个仓库，所以更快的引擎没能取回。请自己添加一次：设置、加载项、加载项商店、右上角三点菜单、仓库——然后粘贴这个地址：{repository}\n\n你的猫眼照样已经配置好，人脸识别没有它也能工作，只是用较慢的引擎。"
       }
     },
     "error": {
@@ -38,6 +53,9 @@
     "abort": {
       "already_configured": "此 VD1 已配置。",
       "reconfigure_successful": "密钥已更换。"
+    },
+    "progress": {
+      "install_addon": "正在下载并启动加载项，需要几分钟。"
     }
   },
   "options": {
@@ -350,6 +368,13 @@
     "live_go": "实时查看门口",
     "live_what": "识别此刻在门口看到的画面，每张脸都会被框出来。至少运行 30 秒，只要还有动静就继续。仅在常开视频下可用。",
     "try_watching_live": "门口实时画面，每张找到的脸都框出来。一段时间没有动静就停止。",
-    "try_judging_elsewhere": "此刻正在判定另一段录像。判定会占用门口本身所用的唯一引擎，因此一次只做一个；请稍后再打开这段录像。"
+    "try_judging_elsewhere": "此刻正在判定另一段录像。判定会占用门口本身所用的唯一引擎，因此一次只做一个；请稍后再打开这段录像。",
+    "addon_title": "识别引擎",
+    "addon_what": "人脸识别可以跑在自己的加载项里，在一个 Debian 容器上：人脸检测器快 19.9 倍，对门口看 6.5 秒所需的计算时间从 27 秒降到 2.5 秒。下载约 78 MB，运行时占用约 238 MB 内存，而不是 134 MB。没有它，一切照常工作，只是用 Home Assistant 内部较慢的引擎。",
+    "addon_install": "安装更快的引擎",
+    "addon_working": "正在下载并启动，需要几分钟。",
+    "addon_running": "更快的引擎已安装并正在运行。",
+    "addon_failed": "它没能安装成功，原因记在 Home Assistant 的日志里。人脸识别继续用较慢的引擎工作。",
+    "addon_manual": "加载项商店没有凭我们的请求收下这个仓库。请自己添加一次：设置、加载项、加载项商店、右上角三点菜单、仓库——然后粘贴这个地址：{repository}"
   }
 }

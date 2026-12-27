@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 from aiohttp import ClientError
 
-from custom_components.imou_vd1_local import const
+from custom_components.imou_vd1_local import const, supervisor
 from custom_components.imou_vd1_local.const import MODELS, BundleFile, ModelSource
 from custom_components.imou_vd1_local.vision import engine, fetch
 from custom_components.imou_vd1_local.vision.errors import (
@@ -103,15 +103,32 @@ def with_onnxruntime(monkeypatch) -> None:
     """Say onnxruntime is installed, which is what most of these assume.
 
     It genuinely is not, where these tests run: it publishes no wheel for
-    this interpreter. Without this the optional file would be skipped and
-    every test about it would pass for the wrong reason.
+    this interpreter. The shared fixtures also give every test a
+    Supervisor, which asks for the file on its own, so this is belt and
+    braces -- but a test that takes the Supervisor away still gets the
+    answer it expects rather than one that depends on this machine.
     """
     monkeypatch.setattr(fetch, "_runs_onnx", lambda: True)
 
 
+def _without_a_supervisor(monkeypatch) -> None:
+    """Home Assistant Container or Core: no add-on to open the file either.
+
+    The shared fixtures make every test run on the owner's own kind of
+    installation, which has a Supervisor. A test about the file Core alone
+    cannot open has to say so, or the add-on answers for it.
+    """
+    monkeypatch.setattr(supervisor, "is_hassio", lambda hass: False)
+
+
 def _without_onnxruntime(monkeypatch) -> None:
-    """A machine the optional file would never be opened on."""
+    """A machine the optional file would never be opened on.
+
+    Neither here nor anywhere else it could reach: no onnxruntime in this
+    process, and no Supervisor to run it in a container of its own.
+    """
     monkeypatch.setattr(fetch, "_runs_onnx", lambda: False)
+    _without_a_supervisor(monkeypatch)
 
 
 @pytest.fixture(autouse=True)
@@ -1007,6 +1024,9 @@ async def test_the_look_up_is_not_made_on_the_event_loop(
         ran_on.append(threading.get_ident())
         return REAL_RUNS_ONNX()
 
+    # Where there is a Supervisor the question never arises: the add-on
+    # opens the file, and nothing is looked for on this disk at all.
+    _without_a_supervisor(monkeypatch)
     monkeypatch.setattr(fetch, "_runs_onnx", note)
     _serve_all(aioclient_mock)
     loop = threading.get_ident()
@@ -1030,6 +1050,67 @@ async def test_without_onnxruntime_the_onnx_model_is_never_asked_for(
 
     assert aioclient_mock.call_count == 2
     assert _on_disk(root) == ["tiny", "tiny/graph.json", "tiny/weights.npz"]
+
+
+async def test_the_add_ons_machine_fetches_the_onnx_core_cannot_open(
+    hass, aioclient_mock, root, monkeypatch
+):
+    """Where a Supervisor exists, the models are opened in the add-on.
+
+    ``find_spec`` answers for Home Assistant's own process, and on Home
+    Assistant OS that answer is always no: onnxruntime publishes no musl
+    wheel, and Core could not install one if it did. The process that opens
+    these models there is the add-on's, a Debian container where it is
+    installed. Asking Core alone would leave the bundle onnx-less on
+    exactly the installations built to run it, and the add-on would buy
+    nothing at all.
+    """
+    monkeypatch.setitem(MODELS, "tiny", _with_onnx())
+    # Only the first half of ``_without_onnxruntime``: this process cannot
+    # open it, and the Supervisor the shared fixtures give every test can.
+    monkeypatch.setattr(fetch, "_runs_onnx", lambda: False)
+    _serve_all(aioclient_mock)
+    _serve(aioclient_mock, "model.onnx", ONNX)
+
+    directory = await async_fetch_model(hass, "tiny")
+
+    assert (directory / "model.onnx").read_bytes() == ONNX
+    assert aioclient_mock.call_count == 3
+    assert _on_disk(root) == [
+        "tiny",
+        "tiny/graph.json",
+        "tiny/model.onnx",
+        "tiny/weights.npz",
+    ]
+
+
+async def test_gaining_a_supervisor_brings_the_onnx_model_down(
+    hass, aioclient_mock, monkeypatch
+):
+    """The Supervisor is looked for afresh too, and never remembered.
+
+    Its twin for onnxruntime is above. An installation migrated from
+    Container to Home Assistant OS keeps its config directory, and the
+    bundle in it is missing the one file the add-on needs; the next set-up
+    sees that and fetches the whole bundle again.
+    """
+    monkeypatch.setitem(MODELS, "tiny", _with_onnx())
+    monkeypatch.setattr(fetch, "_runs_onnx", lambda: False)
+    there = {"supervisor": False}
+    monkeypatch.setattr(supervisor, "is_hassio", lambda hass_: there["supervisor"])
+    _serve_all(aioclient_mock)
+    _serve(aioclient_mock, "model.onnx", ONNX)
+    directory = await async_fetch_model(hass, "tiny")
+    assert not (directory / "model.onnx").exists()
+    aioclient_mock.clear_requests()
+    _serve_all(aioclient_mock)
+    _serve(aioclient_mock, "model.onnx", ONNX)
+
+    there["supervisor"] = True
+    await async_fetch_model(hass, "tiny")
+
+    assert (directory / "model.onnx").read_bytes() == ONNX
+    assert aioclient_mock.call_count == 3
 
 
 async def test_without_onnxruntime_the_bundle_is_not_fetched_again(
@@ -1057,6 +1138,7 @@ async def test_gaining_onnxruntime_brings_the_onnx_model_down(
     """
     monkeypatch.setitem(MODELS, "tiny", _with_onnx())
     here = {"onnxruntime": False}
+    _without_a_supervisor(monkeypatch)
     monkeypatch.setattr(fetch, "_runs_onnx", lambda: here["onnxruntime"])
     _serve_all(aioclient_mock)
     _serve(aioclient_mock, "model.onnx", ONNX)
@@ -1120,6 +1202,7 @@ async def test_a_file_on_disk_that_does_not_match_is_refetched_either_way(
     aioclient_mock.clear_requests()
     _serve_all(aioclient_mock)
     _serve(aioclient_mock, "model.onnx", ONNX)
+    _without_a_supervisor(monkeypatch)
     monkeypatch.setattr(fetch, "_runs_onnx", lambda: runs_onnx)
 
     await async_fetch_model(hass, "tiny")

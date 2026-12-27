@@ -26,6 +26,21 @@
           "app_secret": "App Secret",
           "region": "Data center"
         }
+      },
+      "face_addon": {
+        "title": "Un motore più veloce per il riconoscimento facciale",
+        "description": "Il riconoscimento facciale può girare in un componente aggiuntivo tutto suo: un container Debian, dove onnxruntime si installa normalmente. Dentro Home Assistant non può, perché Home Assistant OS è basato su Alpine e per quello non viene pubblicato alcun pacchetto del genere.\n\nMisurato su questi modelli: il rilevatore di volti è 19,9 volte più veloce, e uno sguardo di 6,5 secondi alla porta scende da 27 secondi di calcolo a 2,5. Scarica circa 78 MB e, mentre gira, occupa circa 238 MB di memoria invece di 134: su una macchina che manda avanti anche la vostra casa, quella memoria è vostra.\n\nSe rifiutate non si perde nulla: il riconoscimento facciale gira allora dentro Home Assistant, sul motore più lento, esattamente come prima. Potrete installarlo più tardi dalla pagina Imou.",
+        "data": {
+          "install_face_addon": "Installa il motore veloce"
+        }
+      },
+      "addon_failed": {
+        "title": "Il componente aggiuntivo non si è installato",
+        "description": "Home Assistant non è riuscito a installarlo o ad avviarlo; il motivo è nel suo registro. Lo spioncino è comunque configurato, e il riconoscimento facciale funziona senza, sul motore più lento. Potrete riprovare dalla pagina Imou."
+      },
+      "addon_manual": {
+        "title": "Resta una cosa da fare a mano",
+        "description": "Il negozio dei componenti aggiuntivi non ha accettato questo repository sulla nostra parola, quindi il motore veloce non è stato scaricato. Aggiungetelo voi stessi, una volta: Impostazioni, Componenti aggiuntivi, Negozio, il menu a tre puntini, Repository — e incollate questo indirizzo: {repository}\n\nLo spioncino è comunque configurato, e il riconoscimento facciale funziona senza, sul motore più lento."
       }
     },
     "error": {
@@ -38,6 +53,9 @@
     "abort": {
       "already_configured": "Questo VD1 è già configurato.",
       "reconfigure_successful": "Chiavi cambiate."
+    },
+    "progress": {
+      "install_addon": "Download e avvio del componente aggiuntivo. Ci vogliono alcuni minuti."
     }
   },
   "options": {
@@ -350,6 +368,13 @@
     "live_go": "Guarda la porta in diretta",
     "live_what": "Ciò che il riconoscimento vede alla porta in questo momento, con un riquadro su ogni volto. Dura almeno 30 secondi e prosegue finché qualcosa si muove. Solo con video permanente.",
     "try_watching_live": "La porta, in diretta, con un riquadro su ogni volto trovato. Si ferma quando nulla si muove da un po'.",
-    "try_judging_elsewhere": "Un altro filmato è in valutazione in questo momento. La valutazione occupa l'unico motore che usa la porta stessa, quindi si fa uno alla volta; riapri questo filmato tra poco."
+    "try_judging_elsewhere": "Un altro filmato è in valutazione in questo momento. La valutazione occupa l'unico motore che usa la porta stessa, quindi si fa uno alla volta; riapri questo filmato tra poco.",
+    "addon_title": "Motore di riconoscimento",
+    "addon_what": "Il riconoscimento facciale può girare in un componente aggiuntivo tutto suo, su un container Debian: 19,9 volte più veloce sul rilevatore di volti, e uno sguardo di 6,5 secondi alla porta scende da 27 secondi di calcolo a 2,5. Scarica circa 78 MB e occupa circa 238 MB di memoria invece di 134 mentre gira. Senza, tutto funziona uguale, sul motore più lento dentro Home Assistant.",
+    "addon_install": "Installa il motore veloce",
+    "addon_working": "Download e avvio in corso. Ci vogliono alcuni minuti.",
+    "addon_running": "Il motore veloce è installato e in funzione.",
+    "addon_failed": "Non è stato possibile installarlo; il motivo è nel registro di Home Assistant. Il riconoscimento facciale continua sul motore più lento.",
+    "addon_manual": "Il negozio dei componenti aggiuntivi non ha accettato questo repository sulla nostra parola. Aggiungetelo voi stessi, una volta: Impostazioni, Componenti aggiuntivi, Negozio, il menu a tre puntini, Repository — e incollate questo indirizzo: {repository}"
   }
 }

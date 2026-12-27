@@ -26,6 +26,21 @@
           "app_secret": "App-secret",
           "region": "Datacenter"
         }
+      },
+      "face_addon": {
+        "title": "Een snellere motor voor gezichtsherkenning",
+        "description": "Gezichtsherkenning kan in een eigen add-on draaien: een Debian-container, waar onnxruntime zich gewoon laat installeren. In Home Assistant zelf kan dat niet, want Home Assistant OS is Alpine en daarvoor wordt zo'n pakket niet uitgebracht.\n\nGemeten op deze modellen: de gezichtsdetector is 19,9 keer sneller, en een blik van 6,5 seconden op de deur daalt van 27 seconden rekenwerk naar 2,5. De download is ongeveer 78 MB, en tijdens het draaien houdt het zo'n 238 MB geheugen bezet in plaats van 134 — op een machine die ook uw huis draait, is dat uw geheugen.\n\nZegt u nee, dan gaat er niets verloren: gezichtsherkenning draait dan in Home Assistant, op de tragere motor, precies zoals eerst. U kunt het later installeren vanaf de Imou-pagina.",
+        "data": {
+          "install_face_addon": "Snellere motor installeren"
+        }
+      },
+      "addon_failed": {
+        "title": "De add-on is niet geïnstalleerd",
+        "description": "Home Assistant kon hem niet installeren of starten; de reden staat in het logboek. Uw deurspion is toch ingesteld, en gezichtsherkenning werkt zonder, op de tragere motor. U kunt het opnieuw proberen vanaf de Imou-pagina."
+      },
+      "addon_manual": {
+        "title": "Eén ding moet u zelf doen",
+        "description": "De add-on-winkel nam deze repository niet op ons woord aan, dus de snellere motor kon niet worden opgehaald. Voeg hem één keer zelf toe: Instellingen, Add-ons, Add-on-winkel, het menu met drie puntjes, Repositories — en plak dit adres: {repository}\n\nUw deurspion is toch ingesteld, en gezichtsherkenning werkt zonder, op de tragere motor."
       }
     },
     "error": {
@@ -38,6 +53,9 @@
     "abort": {
       "already_configured": "Deze VD1 is al geconfigureerd.",
       "reconfigure_successful": "Sleutels gewijzigd."
+    },
+    "progress": {
+      "install_addon": "De add-on wordt gedownload en gestart. Dat duurt enkele minuten."
     }
   },
   "options": {
@@ -350,6 +368,13 @@
     "live_go": "Deur live bekijken",
     "live_what": "Wat de herkenning nu bij de deur ziet, met een kader om elk gezicht. Draait minstens 30 seconden en gaat door zolang er iets beweegt. Alleen bij doorlopende video.",
     "try_watching_live": "De deur, live, met een kader om elk gevonden gezicht. Stopt als er een tijdje niets heeft bewogen.",
-    "try_judging_elsewhere": "Er wordt nu een andere clip beoordeeld. Beoordelen bezet de enige herkenning die ook de deur zelf gebruikt, dus het gebeurt één voor één; open deze clip zo meteen opnieuw."
+    "try_judging_elsewhere": "Er wordt nu een andere clip beoordeeld. Beoordelen bezet de enige herkenning die ook de deur zelf gebruikt, dus het gebeurt één voor één; open deze clip zo meteen opnieuw.",
+    "addon_title": "Herkenningsmotor",
+    "addon_what": "Gezichtsherkenning kan in een eigen add-on draaien, op een Debian-container: 19,9 keer sneller op de gezichtsdetector, en een blik van 6,5 seconden op de deur daalt van 27 seconden rekenwerk naar 2,5. De download is ongeveer 78 MB en het houdt zo'n 238 MB geheugen bezet in plaats van 134 terwijl het draait. Zonder werkt alles net zo goed, op de tragere motor in Home Assistant.",
+    "addon_install": "Snellere motor installeren",
+    "addon_working": "Wordt gedownload en gestart. Dat duurt enkele minuten.",
+    "addon_running": "De snellere motor is geïnstalleerd en draait.",
+    "addon_failed": "Hij kon niet worden geïnstalleerd; de reden staat in het logboek van Home Assistant. Gezichtsherkenning werkt verder op de tragere motor.",
+    "addon_manual": "De add-on-winkel nam deze repository niet op ons woord aan. Voeg hem één keer zelf toe: Instellingen, Add-ons, Add-on-winkel, het menu met drie puntjes, Repositories — en plak dit adres: {repository}"
   }
 }

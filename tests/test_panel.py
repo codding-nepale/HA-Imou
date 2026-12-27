@@ -326,6 +326,7 @@ async def test_entries_lists_the_loaded_peepholes(hass, hass_ws_client, entry, m
             "title": entry.title,
             "camera": None,
             "has_battery": True,
+            "faces": True,
         }
     ]
 
@@ -937,6 +938,10 @@ async def test_every_face_command_is_an_administrators(
             {"entry_id": "any", "near_metres": 0.4, "far_metres": 6.0},
         ),
         ("face/calibrate/distance/forget", {"entry_id": "any"}),
+        # Installing an add-on is an administrator's errand anywhere in
+        # Home Assistant, and this one downloads eighty megabytes.
+        ("face/addon", {}),
+        ("face/addon/install", {}),
         # Watching the engine work on a recording of the landing is the
         # same kind of looking as everything else behind this door.
         ("face/watch", {"entry_id": "any", "name": "2026-12-27/10-31-06.mp4"}),
@@ -958,6 +963,86 @@ async def test_every_face_command_is_an_administrators(
     listed = (await call(admin, "people"))["result"]["people"]
     assert len(listed) == 1 and len(listed[0]["photos"]) == 1
     assert len(list((faces / DOMAIN / "faces").rglob("*.jpg"))) == 2
+
+
+async def test_the_entry_listing_says_whether_an_add_on_can_exist_here(
+    hass, hass_ws_client, entry, media, no_supervisor
+):
+    """What the page hangs the whole feature on.
+
+    It travels with the listing rather than with the settings because the
+    listing is the first thing the page is told -- and because on such an
+    installation the settings have no face key in them to read an answer
+    off at all.
+    """
+    client = await hass_ws_client(hass)
+    assert (await call(client, "entries"))["result"][0]["faces"] is False
+
+
+async def test_the_entry_listing_says_so_where_one_can(
+    hass, hass_ws_client, entry, media
+):
+    client = await hass_ws_client(hass)
+    assert (await call(client, "entries"))["result"][0]["faces"] is True
+
+
+async def test_the_page_can_ask_what_the_add_on_is_doing(
+    hass, hass_ws_client, entry, media
+):
+    """One word, and the address, which is what the page needs to say both
+    the offer and the one thing the owner may have to do by hand."""
+    from custom_components.imou_vd1_local import supervisor
+    from custom_components.imou_vd1_local.const import FACE_ADDON_REPOSITORY
+
+    client = await hass_ws_client(hass)
+    with patch.object(
+        supervisor, "async_state", AsyncMock(return_value=supervisor.NOT_INSTALLED)
+    ):
+        reply = await call(client, "face/addon")
+    assert reply["result"] == {
+        "state": "not_installed",
+        "why": None,
+        "repository": FACE_ADDON_REPOSITORY,
+    }
+
+
+async def test_installing_from_the_page_says_what_came_of_it(
+    hass, hass_ws_client, entry, media
+):
+    """Including when nothing did: a named reason the page has words for,
+    never an error the owner has to read a traceback for."""
+    from custom_components.imou_vd1_local import supervisor
+
+    client = await hass_ws_client(hass)
+    with (
+        patch.object(
+            supervisor,
+            "async_install",
+            AsyncMock(return_value=supervisor.REPOSITORY_REFUSED),
+        ),
+        patch.object(
+            supervisor,
+            "async_state",
+            AsyncMock(return_value=supervisor.NOT_INSTALLED),
+        ),
+    ):
+        reply = await call(client, "face/addon/install")
+    assert reply["result"]["why"] == "repository_refused"
+    assert reply["result"]["state"] == "not_installed"
+
+
+async def test_installing_from_the_page_is_refused_where_there_is_no_supervisor(
+    hass, hass_ws_client, entry, media, no_supervisor
+):
+    """The page cannot show the button there, and the command behind it
+    must not be reachable either: a websocket is not a screen."""
+    from custom_components.imou_vd1_local import supervisor
+
+    client = await hass_ws_client(hass)
+    with patch.object(supervisor, "async_install", AsyncMock()) as install:
+        reply = await call(client, "face/addon/install")
+    install.assert_not_awaited()
+    assert reply["error"]["code"] == "not_allowed"
 
 
 async def test_a_model_that_cannot_be_run_is_said_and_nothing_is_kept(
@@ -1365,8 +1450,8 @@ def test_the_page_and_the_version_the_browser_caches_it_by_move_together():
     """
     digest = hashlib.sha256(PAGE.read_bytes()).hexdigest()
     assert (panel_module.PANEL_VERSION, digest) == (
-        "18",
-        "5adf0ec6b9b0432bb4df18c46ee572faf9f447698ba18a7d86affdf80856b94a",
+        "19",
+        "cb96254ab603e17bc54dbf6844e4d97499f6614438eee6344306191b111d31a6",
     ), "panel.js changed: bump PANEL_VERSION and pin the new digest here"
 
 
@@ -1472,12 +1557,11 @@ globalThis.customElements = {
 // Enough of an element for the page to build with: it keeps what it is
 // given, so that a tab can be rendered here and read back. Nothing draws.
 function element(tag) {
-  return {
+  const node = {
     tagName: tag,
     children: [],
     attributes: {},
     listeners: {},
-    textContent: "",
     classList: { toggle() {}, add() {}, remove() {} },
     append(...kids) { for (const kid of kids) this.children.push(kid); },
     replaceChildren(...kids) { this.children = kids.slice(); },
@@ -1487,6 +1571,20 @@ function element(tag) {
     querySelector() { return null; },
     remove() {},
   };
+  // Writing textContent empties the element, as a browser's does. The page
+  // leans on that: a block that is redrawn clears itself with
+  // `box.textContent = ""` and then appends, and a stub that kept the old
+  // children would show two drawings at once and let a stale one pass.
+  let text = "";
+  Object.defineProperty(node, "textContent", {
+    enumerable: true,
+    get: () => text,
+    set(value) {
+      text = value;
+      node.children = [];
+    },
+  });
+  return node;
 }
 globalThis.document = { createElement: element };
 globalThis.window = {
@@ -1678,6 +1776,45 @@ const settle = async () => { for (let i = 0; i < 5; i += 1) await new Promise((r
   report.faces_form_sent = sent;
   customElements.get = () => undefined;
 
+  // The bar where no add-on can exist. `entries` is what carries that
+  // answer, because it is the first thing the page is told and because the
+  // settings do not carry a face key at all on such an installation.
+  const bar = open(() => Promise.resolve({ resources: resources(section(frPath)) }));
+  bar.hass = { ...bar.hass, user: { is_admin: true } };
+  await settle();
+  bar.entries = [{ entry_id: "a", faces: true }];
+  bar.entry = bar.entries[0];
+  report.tabs_where_faces_can_be = bar._tabs().map((tab) => tab.id);
+  bar.entry = { entry_id: "a", faces: false };
+  report.tabs_where_faces_cannot_be = bar._tabs().map((tab) => tab.id);
+  // And an address naming the tab that is not there lands somewhere real.
+  bar.route = { path: "/faces" };
+  report.faces_by_address_without_an_addon = bar._currentTab().id;
+
+  // The offer, drawn on the faces tab in each state the add-on can be in.
+  // Nothing is installed from here without a click.
+  const offer = open(() => Promise.resolve({ resources: resources(section(frPath)) }));
+  offer.hass = { ...offer.hass, user: { is_admin: true } };
+  await settle();
+  const offerTab = Panel.TABS.find((tab) => tab.id === "faces");
+  const offerBuilt = offerTab.render(offer);
+  await settle();
+  offer.people = [];
+  offer.models = { ready: true, why: null };
+  offer.record = { readable: true };
+  offer.limits = { image: 1000 };
+  const readOffer = (state) => {
+    offer.addon = { state, repository: "https://example.invalid/repo" };
+    offerTab.update(offerBuilt, offer);
+    return walk(offerBuilt).map((node) => node.textContent || "").join("\n");
+  };
+  report.offer_when_not_installed = readOffer("not_installed");
+  report.offer_when_the_store_refused = readOffer("repository_refused");
+  report.offer_when_running = readOffer("running");
+  report.offer_installed_nothing_by_itself = offer.asked.filter(
+    (message) => String(message.type).includes("addon/install"),
+  ).length;
+
   // Answered with nothing in it at all.
   const empty = open(() => Promise.resolve({}));
   await settle();
@@ -1805,6 +1942,52 @@ def test_the_bar_carries_a_tab_of_its_own_for_faces(page_answers):
         ["faces", "tab_faces", True],
         ["settings", "tab_settings", True],
     ]
+
+
+def test_the_faces_tab_is_off_the_bar_where_no_add_on_can_exist(page_answers):
+    """Home Assistant Container and Core: the option is gone, not refusing.
+
+    The owner's ruling, in his words: « on enlève l'option pour les versions
+    qui ne peuvent pas installer d'image Debian ». A tab that opens and says
+    "not here" is still an option on the screen; this one is not drawn.
+    """
+    assert page_answers["tabs_where_faces_can_be"] == [
+        "live",
+        "recordings",
+        "faces",
+        "settings",
+    ]
+    assert page_answers["tabs_where_faces_cannot_be"] == [
+        "live",
+        "recordings",
+        "settings",
+    ]
+    # And typing the address of a tab that is not there lands on a real one
+    # rather than on nothing at all.
+    assert page_answers["faces_by_address_without_an_addon"] == "live"
+
+
+def test_the_page_offers_the_add_on_and_says_what_it_costs(page_answers):
+    """The second place the offer is made: for the owner who said no at
+    setup time, or who was never asked because he set the peephole up before
+    this existed.
+
+    The figures are the same ones, because they are the same measurement.
+    """
+    french = _panel_words("fr")
+    offered = page_answers["offer_when_not_installed"]
+    assert french["addon_what"] in offered
+    assert french["addon_install"] in offered
+    # Nothing was downloaded by the page's own hand.
+    assert page_answers["offer_installed_nothing_by_itself"] == 0
+    # Once it is running the offer is gone and what is said is what is true.
+    running = page_answers["offer_when_running"]
+    assert french["addon_running"] in running
+    assert french["addon_install"] not in running
+    # And the one case the owner has to finish himself is said in words,
+    # with the address in them.
+    refused = page_answers["offer_when_the_store_refused"]
+    assert "https://example.invalid/repo" in refused
 
 
 def test_the_faces_tab_builds_and_fills_without_a_browser_falling_over(

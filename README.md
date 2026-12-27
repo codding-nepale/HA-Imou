@@ -488,14 +488,37 @@ address that keeps failing.
 
 **Why it is built the way it is.** `onnxruntime`, which almost every project
 of this kind depends on, publishes no wheel for musl and no source
-distribution at all. Home Assistant OS is musl. So the usual answer — an
-add-on, a container, a second thing to install — is the only one the
-ecosystem offers, and it exists only on Home Assistant OS and Supervised.
-The engine here executes the models with **numpy alone** instead: the same
-code on Home Assistant OS, Container, Core and Supervised, with no binary
-downloaded and nothing to install beyond the integration. Where
-`onnxruntime` does happen to be importable it is used automatically, for the
-same models and the same results, faster.
+distribution at all. Home Assistant OS is musl. So the engine here executes
+the models with **numpy alone**: 23 hand-written operators, no binary
+downloaded, nothing to install beyond the integration. Where `onnxruntime`
+can be imported it is used automatically instead, for the same models and
+the same results — the detector is **19.9× faster**, and a 6.5 s arrival
+goes from 25.7 s of analysis to 2.5 s.
+
+**Where face recognition is offered at all.** Only on installations with a
+Supervisor: Home Assistant **OS** and **Supervised**. Container and Core do
+not show the feature, and the setting is not there to be turned on. The
+reason is the paragraph above: those two cannot run a Debian image, so they
+would be left with the numpy path at 25.7 s an arrival, and an answer that
+late at a door is not an answer. The ruling was to leave the option out
+rather than offer a slow one.
+
+**The add-on, which installs itself.** This repository is two things at
+once. HACS reads it as an integration; the Supervisor reads `repository.yaml`
+and finds the add-on in `addon/imou_vd1_face/`. One URL serves both, so there
+is no second repository to add: when face recognition is enabled the
+integration adds this repository to the add-on store and offers to install
+**Imou VD1 face engine**, a Debian container where `onnxruntime` installs
+normally.
+
+Nothing is copied into that image. It owns one Python file, which holds a
+socket open and carries bytes; the worker, the protocol and the engine are
+run from `custom_components/imou_vd1_local/` as HACS installed it, mapped
+read-only. A copy would be a second version, and the day it drifted would be
+the day the door and the debug page disagreed about what the camera saw. The
+add-on asks for no Supervisor token, opens no port and takes no
+configuration. Declining it is an ordinary answer: the integration falls back
+to its own numpy worker, and the verdict says which engine answered.
 
 **The models**, all permissively licensed, which was a hard filter: YuNet
 (MIT) to find a face, SFace (Apache 2.0) to turn it into a vector, and
@@ -510,10 +533,12 @@ licence it is redistributed under, and are fetched over
 installation trusts cannot change under it. None of them is *shipped* with
 the integration: HACS installs `custom_components/imou_vd1_local/` alone, so
 the weights are downloaded once, by the households that enable recognition,
-and never as part of an update — **40.5 MiB** on Home Assistant OS, which
-cannot import `onnxruntime` and so is never sent the four `model.onnx` that
-only `onnxruntime` opens, and **80.9 MiB** where it can be imported and the
-faster path is worth having. `models/README.md` says where each came from.
+and never as part of an update — **80.9 MiB** where something will open the
+four `model.onnx`, which is every installation that offers the feature, and
+**40.5 MiB** where nothing will. The question is not "can this process
+import `onnxruntime`": on Home Assistant OS it never can, and the add-on's
+container always can. It is asked of the installation, not of the process.
+`models/README.md` says where each came from.
 
 **What it can and cannot stop**, said plainly, because people will wire this
 to doors. A printed photograph: stopped. A face on a phone or tablet screen:

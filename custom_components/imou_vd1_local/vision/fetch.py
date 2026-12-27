@@ -57,15 +57,15 @@ async def async_fetch_model(hass: HomeAssistant, name: str) -> Path:
     Every call reads and hashes the whole bundle, tens of megabytes for the
     largest: call it once when a model is set up, not for each frame.
 
-    Whether onnxruntime is installed is looked up afresh every call and never
-    remembered, so that a machine which gains it afterwards fetches the
-    ``model.onnx`` it skipped the next time a model is set up.
+    Who will open ``model.onnx`` is looked up afresh every call and never
+    remembered, so that a machine which gains onnxruntime -- or a Supervisor
+    -- afterwards fetches the file it skipped the next time a model is set up.
     """
     source = MODELS.get(name)
     if source is None:
         raise VisionDownloadError(f"unknown model: {name!r}")
     _check_source(name, source)
-    wanted = _wanted(source, runs_onnx=await hass.async_add_executor_job(_runs_onnx))
+    wanted = _wanted(source, runs_onnx=await _asks_for_onnx(hass))
 
     root = Path(hass.config.path(DOMAIN, "models"))
     directory = root / name
@@ -117,6 +117,35 @@ def _published(source: ModelSource) -> dict[str, BundleFile]:
         for filename, expected in source.optional.items()
         if expected.sha256 or expected.size
     }
+
+
+async def _asks_for_onnx(hass: HomeAssistant) -> bool:
+    """Whether anything on this machine will open ``model.onnx``.
+
+    Two processes may, and only one of them is this one. Where there is a
+    Supervisor the models are opened in the add-on, a Debian container where
+    onnxruntime installs normally and runs the detector some twenty times
+    faster; ``find_spec`` cannot see into it, and on Home Assistant OS it
+    always answers no for Core -- onnxruntime publishes no musl wheel.
+    Asking Core alone would skip the file on exactly the installations built
+    to use it, and the add-on would then fall back to numpy, buying nothing.
+
+    So the Supervisor is asked first, and cheaply: ``faces_possible`` is a
+    set lookup against ``hass.config.components``, no filesystem, nothing to
+    hand an executor. Only where there is none does it cost a thread.
+
+    An installation with a Supervisor that never installs the add-on pays
+    the file's bytes for nothing. That is the side to be wrong on: the other
+    is a model that cannot be opened by the only thing meant to open it.
+    """
+    # Imported here, not above: ``supervisor`` is what holds the integration's
+    # one Supervisor import, and this module is also read by tools that have
+    # no Home Assistant to speak to.
+    from ..supervisor import faces_possible
+
+    if faces_possible(hass):
+        return True
+    return await hass.async_add_executor_job(_runs_onnx)
 
 
 def _runs_onnx() -> bool:

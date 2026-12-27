@@ -26,6 +26,21 @@
           "app_secret": "App Secret",
           "region": "Dátové centrum"
         }
+      },
+      "face_addon": {
+        "title": "Rýchlejší motor na rozpoznávanie tvárí",
+        "description": "Rozpoznávanie tvárí môže bežať vo vlastnom doplnku: v debianovskom kontajneri, kde sa onnxruntime inštaluje normálne. Vnútri Home Assistant to nejde, lebo Home Assistant OS stojí na Alpine a pre ten sa taký balík nevydáva.\n\nNamerané na týchto modeloch: detektor tvárí je 19,9-krát rýchlejší a 6,5-sekundový pohľad na dvere klesne z 27 sekúnd počítania na 2,5. Stiahne asi 78 MB a počas behu drží asi 238 MB pamäte namiesto 134 — na stroji, ktorý riadi aj váš dom, je tá pamäť vaša.\n\nAk odmietnete, nič sa nestratí: rozpoznávanie tvárí potom beží vo vnútri Home Assistant na pomalšom motore, presne ako doteraz. Doplnok môžete nainštalovať neskôr zo stránky Imou.",
+        "data": {
+          "install_face_addon": "Nainštalovať rýchlejší motor"
+        }
+      },
+      "addon_failed": {
+        "title": "Doplnok sa nenainštaloval",
+        "description": "Home Assistant ho nedokázal nainštalovať ani spustiť; dôvod je v jeho zázname. Kukátko je nastavené tak či tak a rozpoznávanie tvárí funguje aj bez neho, na pomalšom motore. Skúsiť znova môžete zo stránky Imou."
+      },
+      "addon_manual": {
+        "title": "Jedna vec zostáva urobiť ručne",
+        "description": "Obchod s doplnkami tento repozitár na naše slovo neprijal, takže rýchlejší motor sa nedal stiahnuť. Pridajte si ho raz sami: Nastavenia, Doplnky, Obchod s doplnkami, ponuka s tromi bodkami, Repozitáre — a vložte túto adresu: {repository}\n\nKukátko je nastavené tak či tak a rozpoznávanie tvárí funguje aj bez neho, na pomalšom motore."
       }
     },
     "error": {
@@ -38,6 +53,9 @@
     "abort": {
       "already_configured": "Toto VD1 je už nakonfigurované.",
       "reconfigure_successful": "Kľúče zmenené."
+    },
+    "progress": {
+      "install_addon": "Sťahuje sa a spúšťa doplnok. Trvá to niekoľko minút."
     }
   },
   "options": {
@@ -350,6 +368,13 @@
     "live_go": "Sledovať dvere naživo",
     "live_what": "Čo rozpoznávanie vidí pri dverách práve teraz, s rámčekom na každej tvári. Beží aspoň 30 sekúnd a pokračuje, kým sa niečo hýbe. Len pri trvalom videu.",
     "try_watching_live": "Dvere naživo, s rámčekom na každej nájdenej tvári. Skončí, keď sa chvíľu nič nepohne.",
-    "try_judging_elsewhere": "Práve sa posudzuje iný klip. Posudzovanie zaberá jediný engine, ktorý používajú samotné dvere, takže prebieha po jednom; otvorte tento klip o chvíľu znova."
+    "try_judging_elsewhere": "Práve sa posudzuje iný klip. Posudzovanie zaberá jediný engine, ktorý používajú samotné dvere, takže prebieha po jednom; otvorte tento klip o chvíľu znova.",
+    "addon_title": "Motor rozpoznávania",
+    "addon_what": "Rozpoznávanie tvárí môže bežať vo vlastnom doplnku, v debianovskom kontajneri: 19,9-krát rýchlejšie na detektore tvárí a 6,5-sekundový pohľad na dvere klesne z 27 sekúnd počítania na 2,5. Stiahne asi 78 MB a počas behu drží asi 238 MB pamäte namiesto 134. Bez neho všetko funguje rovnako, na pomalšom motore v Home Assistant.",
+    "addon_install": "Nainštalovať rýchlejší motor",
+    "addon_working": "Sťahuje sa a spúšťa. Trvá to niekoľko minút.",
+    "addon_running": "Rýchlejší motor je nainštalovaný a beží.",
+    "addon_failed": "Nedal sa nainštalovať; dôvod je v zázname Home Assistant. Rozpoznávanie tvárí beží ďalej na pomalšom motore.",
+    "addon_manual": "Obchod s doplnkami tento repozitár na naše slovo neprijal. Pridajte si ho raz sami: Nastavenia, Doplnky, Obchod s doplnkami, ponuka s tromi bodkami, Repozitáre — a vložte túto adresu: {repository}"
   }
 }

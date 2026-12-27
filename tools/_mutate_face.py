@@ -316,6 +316,14 @@ T_TRIGGER = "tests/test_trigger.py"
 T_DISTANCE = "tests/face/test_distance.py"
 NAMING = "custom_components/imou_vd1_local/face/naming.py"
 T_NAMING = "tests/face/test_naming.py"
+
+FETCH = "custom_components/imou_vd1_local/vision/fetch.py"
+T_FETCH = "tests/vision/test_fetch.py"
+
+SUPERVISOR = "custom_components/imou_vd1_local/supervisor.py"
+STORE = "custom_components/imou_vd1_local/store.py"
+FLOW = "custom_components/imou_vd1_local/config_flow.py"
+T_ADDON = "tests/test_addon.py"
 REPLAY = "custom_components/imou_vd1_local/face/replay.py"
 T_REPLAY = "tests/face/test_replay.py"
 TRYING = "custom_components/imou_vd1_local/face/trying.py"
@@ -996,6 +1004,51 @@ MUTATIONS += [
      "if every < 1:", "if False:", T_T, "new"),
     ("carry: landmarks get only the detections", TAKE,
      "if not isinstance(face, Carried)", "if True", T_T, "new"),
+    ("fetch: the add-on's machine asks for the onnx too", FETCH,
+     "    if faces_possible(hass):\n        return True",
+     "    if False:\n        return True", T_FETCH, "new"),
+    ("addon: no add-on means our own worker", CLIENT,
+     "if await self._attach():", "if True:", T_FACE, "new"),
+    ("addon: broken mid-answer is asked again", CLIENT,
+     "return _Broken(f\"the add-on's worker stopped answering ({error})\")",
+     "return _Refusal(f\"the add-on's worker stopped answering ({error})\")",
+     T_FACE, "new"),
+    ("addon: the engine is named on the verdict", CLIENT,
+     'conditions={**verdict.conditions, "engine": engine}',
+     "conditions=verdict.conditions", T_FACE, "new"),
+    ("addon: the worker names its engine", WORKER,
+     '"engine": _engine_of(models),', '"engine": None,', T_FACE, "new"),
+    ("addon: only a known engine is believed", PROTOCOL,
+     "if data not in ENGINES:", "if False:", T_FACE, "new"),
+    ("addon: a socket anybody may replace is refused", CLIENT,
+     "if stat.S_IMODE(folder.st_mode) & 0o077:", "if False:", T_FACE, "new"),
+    ("addon: a wedged add-on is left alone", CLIENT,
+     "if self._waved_off() or not self._offered():",
+     "if not self._offered():", T_FACE, "new"),
+    ("addon: closing ends the exchange", CLIENT,
+     "if self._attached and self._streams is not None:", "if False:",
+     T_FACE, "new"),
+    ("addon: the greeting carries the engine", WORKER,
+     'confinement["engine"] = _expects(Path(models) / DETECTOR / ONNX_FILE)',
+     'confinement.pop("engine", None)', T_FACE, "new"),
+    ("addon: the expected engine is worked out", WORKER,
+     'return "onnxruntime" if onnx.is_file() else "numpy"',
+     'return "numpy"', T_FACE, "new"),
+    ("addon: the attach window fits a cold start", CLIENT,
+     "ADDON_TIMEOUT = 5.0", "ADDON_TIMEOUT = 2.0", T_FACE, "new"),
+    ("addon: faces are not offered without a Supervisor", STORE,
+     "        return faces_possible(self._hass)", "        return True",
+     "tests/test_store.py tests/test_setup.py tests/test_panel.py", "new"),
+    ("addon: refusing the offer installs nothing", FLOW,
+     "            if not user_input.get(CONF_INSTALL_ADDON):",
+     "            if False:", T_ADDON, "new"),
+    ("addon: nothing is installed without being asked", FLOW,
+     "                return await self.async_step_face_addon()",
+     "                return await self.async_step_install_addon()",
+     T_ADDON, "new"),
+    ("addon: the name is not the proof, the repository is", SUPERVISOR,
+     '        if (getattr(addon, "repository", "") or "") != ours:',
+     "        if False:", T_ADDON, "new"),
 ]
 
 

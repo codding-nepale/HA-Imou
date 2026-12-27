@@ -26,6 +26,21 @@
           "app_secret": "App Secret",
           "region": "Datové centrum"
         }
+      },
+      "face_addon": {
+        "title": "Rychlejší motor pro rozpoznávání obličejů",
+        "description": "Rozpoznávání obličejů může běžet ve vlastním doplňku: v debianovském kontejneru, kde se onnxruntime instaluje normálně. Uvnitř Home Assistant to nejde, protože Home Assistant OS stojí na Alpine a žádný takový balíček pro něj nevychází.\n\nNaměřeno na těchto modelech: detektor obličejů je 19,9krát rychlejší a 6,5sekundový pohled ke dveřím klesne z 27 sekund počítání na 2,5. Stáhne asi 78 MB a za běhu drží asi 238 MB paměti místo 134 — na stroji, který zároveň řídí váš dům, je ta paměť vaše.\n\nKdyž odmítnete, nic se neztratí: rozpoznávání obličejů pak běží uvnitř Home Assistant na pomalejším motoru, přesně jako dosud. Doplněk můžete nainstalovat později ze stránky Imou.",
+        "data": {
+          "install_face_addon": "Nainstalovat rychlejší motor"
+        }
+      },
+      "addon_failed": {
+        "title": "Doplněk se nenainstaloval",
+        "description": "Home Assistant ho nedokázal nainstalovat ani spustit; důvod je v jeho protokolu. Kukátko je nastavené tak jako tak a rozpoznávání obličejů funguje i bez něj, na pomalejším motoru. Zkusit to znovu můžete ze stránky Imou."
+      },
+      "addon_manual": {
+        "title": "Jedna věc zbývá udělat ručně",
+        "description": "Obchod s doplňky tento repozitář na naše slovo nepřijal, takže rychlejší motor nešlo stáhnout. Přidejte si ho jednou sami: Nastavení, Doplňky, Obchod s doplňky, nabídka se třemi tečkami, Repozitáře — a vložte tuto adresu: {repository}\n\nKukátko je nastavené tak jako tak a rozpoznávání obličejů funguje i bez něj, na pomalejším motoru."
       }
     },
     "error": {
@@ -38,6 +53,9 @@
     "abort": {
       "already_configured": "Toto VD1 je již nakonfigurováno.",
       "reconfigure_successful": "Klíče změněny."
+    },
+    "progress": {
+      "install_addon": "Stahuje se a spouští doplněk. Trvá to několik minut."
     }
   },
   "options": {
@@ -350,6 +368,13 @@
     "live_go": "Sledovat dveře živě",
     "live_what": "Co rozpoznávání vidí u dveří právě teď, s rámečkem na každé tváři. Běží nejméně 30 sekund a pokračuje, dokud se něco hýbe. Jen při trvalém videu.",
     "try_watching_live": "Dveře živě, s rámečkem na každé nalezené tváři. Skončí, když se chvíli nic nehne.",
-    "try_judging_elsewhere": "Právě se posuzuje jiný klip. Posuzování zabírá jediný engine, který používají samotné dveře, takže probíhá po jednom; otevřete tento klip za chvíli znovu."
+    "try_judging_elsewhere": "Právě se posuzuje jiný klip. Posuzování zabírá jediný engine, který používají samotné dveře, takže probíhá po jednom; otevřete tento klip za chvíli znovu.",
+    "addon_title": "Motor rozpoznávání",
+    "addon_what": "Rozpoznávání obličejů může běžet ve vlastním doplňku, v debianovském kontejneru: 19,9krát rychleji na detektoru obličejů a 6,5sekundový pohled ke dveřím klesne z 27 sekund počítání na 2,5. Stáhne asi 78 MB a za běhu drží asi 238 MB paměti místo 134. Bez něj všechno funguje stejně, na pomalejším motoru v Home Assistant.",
+    "addon_install": "Nainstalovat rychlejší motor",
+    "addon_working": "Stahuje se a spouští. Trvá to několik minut.",
+    "addon_running": "Rychlejší motor je nainstalovaný a běží.",
+    "addon_failed": "Nešlo ho nainstalovat; důvod je v protokolu Home Assistant. Rozpoznávání obličejů běží dál na pomalejším motoru.",
+    "addon_manual": "Obchod s doplňky tento repozitář na naše slovo nepřijal. Přidejte si ho jednou sami: Nastavení, Doplňky, Obchod s doplňky, nabídka se třemi tečkami, Repozitáře — a vložte tuto adresu: {repository}"
   }
 }

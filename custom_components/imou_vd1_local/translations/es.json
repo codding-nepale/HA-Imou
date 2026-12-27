@@ -26,6 +26,21 @@
           "app_secret": "Secreto de app",
           "region": "Centro de datos"
         }
+      },
+      "face_addon": {
+        "title": "Un motor más rápido para el reconocimiento facial",
+        "description": "El reconocimiento facial puede ejecutarse en un complemento propio: un contenedor Debian, donde onnxruntime se instala con normalidad. Dentro de Home Assistant no puede, porque Home Assistant OS usa Alpine y no se publica ningún paquete así para él.\n\nMedido en estos modelos: el detector de caras es 19,9 veces más rápido, y una mirada de 6,5 segundos a la puerta baja de 27 segundos de cálculo a 2,5. La descarga ocupa unos 78 MB y, mientras funciona, retiene unos 238 MB de memoria en lugar de 134: en una máquina que además gobierna su casa, esa memoria también es suya.\n\nSi dice que no, no se pierde nada: el reconocimiento facial se ejecuta entonces dentro de Home Assistant, con el motor más lento, igual que antes. Puede instalarlo más tarde desde la página Imou.",
+        "data": {
+          "install_face_addon": "Instalar el motor rápido"
+        }
+      },
+      "addon_failed": {
+        "title": "El complemento no se instaló",
+        "description": "Home Assistant no pudo instalarlo ni iniciarlo; el motivo está en su registro. Su mirilla queda configurada igualmente, y el reconocimiento facial funciona sin él, con el motor más lento. Puede volver a intentarlo desde la página Imou."
+      },
+      "addon_manual": {
+        "title": "Queda una cosa por hacer a mano",
+        "description": "La tienda de complementos no aceptó este repositorio por nuestra palabra, así que no se pudo obtener el motor rápido. Añádalo usted mismo, una vez: Ajustes, Complementos, Tienda de complementos, el menú de tres puntos, Repositorios — y pegue esta dirección: {repository}\n\nSu mirilla queda configurada igualmente, y el reconocimiento facial funciona sin él, con el motor más lento."
       }
     },
     "error": {
@@ -38,6 +53,9 @@
     "abort": {
       "already_configured": "Este VD1 ya está configurado.",
       "reconfigure_successful": "Claves cambiadas."
+    },
+    "progress": {
+      "install_addon": "Descargando e iniciando el complemento. Tarda unos minutos."
     }
   },
   "options": {
@@ -350,6 +368,13 @@
     "live_go": "Ver la puerta en directo",
     "live_what": "Lo que el reconocimiento ve en la puerta ahora mismo, con un recuadro en cada cara. Funciona al menos 30 segundos y sigue mientras algo se mueva. Solo con vídeo permanente.",
     "try_watching_live": "La puerta, en directo, con un recuadro en cada cara encontrada. Se detiene cuando nada se ha movido durante un rato.",
-    "try_judging_elsewhere": "Se está evaluando otro clip ahora mismo. La evaluación ocupa el único motor que usa la propia puerta, así que se hace de uno en uno; vuelva a abrir este clip en un momento."
+    "try_judging_elsewhere": "Se está evaluando otro clip ahora mismo. La evaluación ocupa el único motor que usa la propia puerta, así que se hace de uno en uno; vuelva a abrir este clip en un momento.",
+    "addon_title": "Motor de reconocimiento",
+    "addon_what": "El reconocimiento facial puede ejecutarse en un complemento propio, en un contenedor Debian: 19,9 veces más rápido en el detector de caras, y una mirada de 6,5 segundos a la puerta baja de 27 segundos de cálculo a 2,5. La descarga ocupa unos 78 MB y retiene unos 238 MB de memoria en lugar de 134 mientras funciona. Sin él todo funciona igual, con el motor más lento de Home Assistant.",
+    "addon_install": "Instalar el motor rápido",
+    "addon_working": "Descargando e iniciando. Tarda unos minutos.",
+    "addon_running": "El motor rápido está instalado y en marcha.",
+    "addon_failed": "No se pudo instalar; el motivo está en el registro de Home Assistant. El reconocimiento facial sigue funcionando con el motor más lento.",
+    "addon_manual": "La tienda de complementos no aceptó este repositorio por nuestra palabra. Añádalo usted mismo, una vez: Ajustes, Complementos, Tienda de complementos, el menú de tres puntos, Repositorios — y pegue esta dirección: {repository}"
   }
 }

@@ -26,6 +26,21 @@
           "app_secret": "App Secret",
           "region": "Centro de dados"
         }
+      },
+      "face_addon": {
+        "title": "Um motor mais rápido para o reconhecimento facial",
+        "description": "O reconhecimento facial pode correr num add-on próprio: um contentor Debian, onde o onnxruntime se instala normalmente. Dentro do Home Assistant não pode, porque o Home Assistant OS é Alpine e não há pacote desses publicado para ele.\n\nMedido nestes modelos: o detetor de rostos é 19,9 vezes mais rápido, e um olhar de 6,5 segundos à porta desce de 27 segundos de cálculo para 2,5. A transferência ocupa cerca de 78 MB e, a correr, retém cerca de 238 MB de memória em vez de 134 — numa máquina que também faz andar a sua casa, essa memória é sua.\n\nSe recusar, nada se perde: o reconhecimento facial corre então dentro do Home Assistant, no motor mais lento, tal como antes. Pode instalá-lo mais tarde a partir da página Imou.",
+        "data": {
+          "install_face_addon": "Instalar o motor rápido"
+        }
+      },
+      "addon_failed": {
+        "title": "O add-on não foi instalado",
+        "description": "O Home Assistant não o conseguiu instalar nem iniciar; a razão está no registo. O seu óculo fica configurado na mesma, e o reconhecimento facial funciona sem ele, no motor mais lento. Pode tentar de novo a partir da página Imou."
+      },
+      "addon_manual": {
+        "title": "Falta uma coisa a fazer à mão",
+        "description": "A loja de add-ons não aceitou este repositório pela nossa palavra, por isso o motor rápido não pôde ser obtido. Adicione-o você mesmo, uma vez: Definições, Add-ons, Loja de add-ons, o menu de três pontos, Repositórios — e cole este endereço: {repository}\n\nO seu óculo fica configurado na mesma, e o reconhecimento facial funciona sem ele, no motor mais lento."
       }
     },
     "error": {
@@ -38,6 +53,9 @@
     "abort": {
       "already_configured": "Este VD1 já está configurado.",
       "reconfigure_successful": "Chaves alteradas."
+    },
+    "progress": {
+      "install_addon": "A transferir e a iniciar o add-on. Demora alguns minutos."
     }
   },
   "options": {
@@ -350,6 +368,13 @@
     "live_go": "Ver a porta em direto",
     "live_what": "O que o reconhecimento vê na porta neste momento, com um retângulo em cada rosto. Dura pelo menos 30 segundos e continua enquanto algo se mexer. Só com vídeo permanente.",
     "try_watching_live": "A porta, em direto, com um retângulo em cada rosto encontrado. Para quando nada se mexe há algum tempo.",
-    "try_judging_elsewhere": "Está a ser avaliado outro clipe neste momento. A avaliação ocupa o único motor que a própria porta usa, por isso faz-se um de cada vez; volte a abrir este clipe daqui a pouco."
+    "try_judging_elsewhere": "Está a ser avaliado outro clipe neste momento. A avaliação ocupa o único motor que a própria porta usa, por isso faz-se um de cada vez; volte a abrir este clipe daqui a pouco.",
+    "addon_title": "Motor de reconhecimento",
+    "addon_what": "O reconhecimento facial pode correr num add-on próprio, num contentor Debian: 19,9 vezes mais rápido no detetor de rostos, e um olhar de 6,5 segundos à porta desce de 27 segundos de cálculo para 2,5. A transferência ocupa cerca de 78 MB e retém cerca de 238 MB de memória em vez de 134 enquanto corre. Sem ele tudo funciona na mesma, no motor mais lento do Home Assistant.",
+    "addon_install": "Instalar o motor rápido",
+    "addon_working": "A transferir e a iniciar. Demora alguns minutos.",
+    "addon_running": "O motor rápido está instalado e a correr.",
+    "addon_failed": "Não foi possível instalá-lo; a razão está no registo do Home Assistant. O reconhecimento facial continua a funcionar no motor mais lento.",
+    "addon_manual": "A loja de add-ons não aceitou este repositório pela nossa palavra. Adicione-o você mesmo, uma vez: Definições, Add-ons, Loja de add-ons, o menu de três pontos, Repositórios — e cole este endereço: {repository}"
   }
 }
