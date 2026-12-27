@@ -1572,35 +1572,66 @@ def test_a_look_describes_every_face_and_refuses_none():
     """
     module = _load_worker()
 
-    class Crowd:
-        def faces(self, frame):
-            return [
-                SimpleNamespace(box=(10, 20, 30, 40), score=0.91),
-                SimpleNamespace(box=(80, 25, 28, 36), score=0.77),
-            ]
+    # A detector as one really behaves: it is shown a picture and finds
+    # what is in *that* picture, reporting it in that picture's own
+    # coordinates. Anything that had to be told where its tile began
+    # would be testing the arithmetic against itself.
+    class Painted:
+        """Finds the white blocks in whatever array it is handed."""
 
-    engine = SimpleNamespace(Detector=lambda found, size: Crowd())
-    frames = [np.zeros((60, 60, 3), np.uint8) for _ in range(3)]
+        def faces(self, part, threshold=None):
+            lit = part.any(axis=(0, 2))
+            seen, at = [], 0
+            while at < len(lit):
+                if not lit[at]:
+                    at += 1
+                    continue
+                end = at
+                while end < len(lit) and lit[end]:
+                    end += 1
+                rows = np.flatnonzero(part[:, at:end].any(axis=(1, 2)))
+                seen.append(
+                    SimpleNamespace(
+                        box=(at, int(rows[0]), end - at,
+                             int(rows[-1] - rows[0] + 1)),
+                        score=0.91 if end - at > 28 else 0.77,
+                    )
+                )
+                at = end
+            return seen
 
-    got = module.watch(engine, (Crowd(), None, object()), {}, frames)
+    engine = SimpleNamespace(Detector=lambda found, size: Painted())
+    frames = []
+    for _ in range(3):
+        frame = np.zeros((100, 400, 3), np.uint8)
+        frame[20:60, 10:40] = 255    # one face, 30 wide
+        frame[25:61, 120:148] = 255  # another, 28 wide
+        frames.append(frame)
+
+    got = module.watch(engine, (Painted(), None, object()), {}, frames)
 
     assert len(got) == 3
+    # One box a face, in spite of the whole frame and both columns each
+    # having seen them.
     assert got[0] == [[10.0, 20.0, 30.0, 40.0, 0.91],
-                      [80.0, 25.0, 28.0, 36.0, 0.77]]
+                      [120.0, 25.0, 28.0, 36.0, 0.77]]
 
 
 def test_a_look_never_describes_more_faces_than_the_reply_may_carry():
     module = _load_worker()
 
     class Many:
-        def faces(self, frame):
+        def faces(self, part, threshold=None):
+            # Far apart, so none of them is another one seen twice.
             return [
-                SimpleNamespace(box=(at, at, 10, 10), score=0.8)
+                SimpleNamespace(box=(at * 40, 0, 10, 10), score=0.8)
                 for at in range(module.MOST_FACES + 4)
             ]
 
     engine = SimpleNamespace(Detector=lambda found, size: Many())
-    got = module.watch(engine, (Many(), None, object()), {}, [np.zeros((8, 8, 3), np.uint8)])
+    got = module.watch(
+        engine, (Many(), None, object()), {}, [np.zeros((40, 400, 3), np.uint8)]
+    )
 
     assert len(got[0]) == module.MOST_FACES
 
@@ -1610,7 +1641,7 @@ def test_a_score_outside_what_a_score_can_be_is_clamped():
     module = _load_worker()
 
     class Odd:
-        def faces(self, frame):
+        def faces(self, part, threshold=None):
             return [SimpleNamespace(box=(1, 1, 2, 2), score=1.4)]
 
     engine = SimpleNamespace(Detector=lambda found, size: Odd())
@@ -1646,3 +1677,67 @@ async def test_a_replay_is_not_counted_in_the_queue_the_door_uses(home):
     # A replay in flight, and the door's queue is still empty.
     assert seen == [0], f"a replay counted itself into the queue: {seen}"
     assert worker.waiting == 0
+
+
+def test_a_face_too_small_for_the_whole_frame_is_found_in_a_column():
+    """What the columns are for, and the only reason they are worth
+    three detections a frame.
+
+    Measured on the owner's own approach: the whole frame alone finds a
+    face 8.8 s into the walk, at 27 px across; with two columns, 4.4 s
+    in at 9 px -- somebody about three times further down the corridor.
+    """
+    module = _load_worker()
+
+    class Choosy:
+        """A detector that cannot see a face under a fifth of the width."""
+
+        def faces(self, part, threshold=None):
+            wide = part.shape[1]
+            lit = part.any(axis=(0, 2))
+            at = int(np.argmax(lit)) if lit.any() else None
+            if at is None:
+                return []
+            end = at
+            while end < len(lit) and lit[end]:
+                end += 1
+            if (end - at) * 5 < wide:
+                return []  # too small a thing in too wide a picture
+            rows = np.flatnonzero(part[:, at:end].any(axis=(1, 2)))
+            return [
+                SimpleNamespace(
+                    box=(at, int(rows[0]), end - at, int(rows[-1] - rows[0] + 1)),
+                    score=0.8,
+                )
+            ]
+
+    engine = SimpleNamespace(Detector=lambda found, size: Choosy())
+    frame = np.zeros((100, 400, 3), np.uint8)
+    frame[20:60, 30:75] = 255  # 45 across: an eighth of 400, a fifth of 222
+
+    got = module.watch(engine, (Choosy(), None, object()), {}, [frame])
+
+    assert got[0], "the columns found nothing the whole frame missed"
+    assert got[0][0][:2] == [30.0, 20.0], "the box came back in the wrong place"
+
+
+def test_the_columns_cover_the_whole_width_between_them():
+    """A face standing in the seam would otherwise be the one it misses."""
+    module = _load_worker()
+    parts = [(one.shape[1], left) for one, left in module._columns(
+        np.zeros((100, 400, 3), np.uint8), 400
+    )]
+
+    whole, first, second = parts
+    assert whole == (400, 0)
+    assert first[1] == 0
+    assert second[1] + second[0] == 400
+    # And they overlap rather than meeting exactly.
+    assert second[1] < first[0]
+
+
+def test_a_picture_too_narrow_to_divide_is_only_looked_at_whole():
+    module = _load_worker()
+    parts = list(module._columns(np.zeros((8, 8, 3), np.uint8), 8))
+
+    assert len(parts) == 1

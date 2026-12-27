@@ -52,10 +52,16 @@ LONGEST = 300.0
 SUPPOSED = 12.0
 
 #: How long boxes stay on screen after the look that found them. Long
-#: enough to bridge the gap between two looks on a slow machine, short
-#: enough that somebody who has walked out of shot does not keep a box
-#: hanging in the corridor behind them.
-HOLD = 1.5
+#: enough to bridge the gap between two looks, short enough that
+#: somebody who has walked out of shot does not keep a box hanging in
+#: the corridor behind them.
+#:
+#: A look is three detections now -- the whole frame and two columns, so
+#: that a face three times further down the corridor is found at all --
+#: which is 0.78 s on the numpy Home Assistant runs, and the engine
+#: rests as long as it looked. So a box is replaced about every 1.6 s,
+#: and held for 1.5 it would blink out between its own refreshes.
+HOLD = 2.4
 
 #: The longest a look may be rested for afterwards. The rest itself is
 #: as long as the look took, so the engine never takes more than half a
