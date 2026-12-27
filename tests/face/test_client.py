@@ -173,9 +173,27 @@ async def talk(reader, writer):
         await writer.drain()
     if mode == "silent":
         await asyncio.sleep(600)
+    if role == "listen" and mode == "impostor":
+        # Enough bytes to be an answer, and the wrong ones.
+        writer.write(bytes(96))
+        await writer.drain()
     if role == "listen" and mode != "impostor":
+        # Woken first, then the secret -- the order the real listener keeps,
+        # and the one that matters: a call waits in the kernel's queue until
+        # Home Assistant wants a worker, and Home Assistant writes the secret
+        # before it says anything. Reading it on connecting would be reading
+        # it before it is written.
+        held = bytearray(await reader.readexactly(1))
+
+        async def read_exactly(how_many):
+            while len(held) < how_many:
+                held.extend(await reader.readexactly(how_many - len(held)))
+            taken = bytes(held[:how_many])
+            del held[:how_many]
+            return taken
+
         await greeting.answer(
-            reader.readexactly,
+            read_exactly,
             writer.write,
             greeting.read_secret(os.path.join(secrets, greeting.SECRET_NAME)),
         )
@@ -212,18 +230,26 @@ async def talk(reader, writer):
             }})
 
 async def main():
+    # Both roles call now: the worker calls the socket Home Assistant made
+    # for it, and the add-on calls the one Home Assistant listens on for
+    # add-ons. The difference is which socket, and the handshake.
     if role != "listen":
         reader, writer = await asyncio.open_unix_connection(path)
         await talk(reader, writer)
         return
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    os.chmod(os.path.dirname(path), 0o700)
-    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    listener.bind(path)
-    os.chmod(path, 0o600)
-    server = await asyncio.start_unix_server(talk, sock=listener)
-    async with server:
-        await server.serve_forever()
+    calls = []
+    # A wedged add-on has called more than once by the time anybody looks:
+    # it hangs up on nothing, so every call it ever made is still queued.
+    # One of them would make the cost of a wedged add-on look like the cost
+    # of a single call, which is the thing being measured.
+    wanted = 4 if mode == "silent" else 1
+    while len(calls) < wanted:
+        try:
+            calls.append(await asyncio.open_unix_connection(path))
+        except OSError:
+            await asyncio.sleep(0.05)
+    for reader, writer in calls:
+        await talk(reader, writer)
 
 asyncio.run(main())
 """
@@ -252,7 +278,12 @@ async def make(home):
         # itself is about a worker of our own, and a developer's machine
         # that happened to have an add-on's socket would quietly run them
         # against something else.
-        options.setdefault("addon", home / "no-addon" / FACE_SOCKET)
+        if "addon" not in options:
+            options["addon"] = home / "no-addon" / client.ADDON_SOCKET
+            # And since none is coming, nothing waits for one. The wait is
+            # for the first look of a door that does have an add-on, and
+            # the tests about that pass a path one is calling.
+            options.setdefault("call", 0.0)
         if standin:
             script = home / "standin.py"
             script.write_text(BOTH)
@@ -297,20 +328,28 @@ def unix_sockets():
 
 @pytest.fixture
 async def addon(home, unix_sockets):
-    """An add-on's worker, listening where the integration will look."""
+    """An add-on, calling the socket the integration listens on.
+
+    It calls rather than listens, because that is the way round the real
+    one works: Home Assistant's configuration directory is mapped into the
+    add-on read-only, so nothing in there can bind a socket, and nothing
+    can replace the one Home Assistant bound.
+
+    So this returns the path for the worker to *listen* on, and the
+    stand-in knocks at it until it is there.
+    """
     started: list[asyncio.subprocess.Process] = []
 
     async def serve(mode: str = "fine", engine: str = "onnxruntime") -> Path:
         script = home / "standin.py"
         script.write_text(BOTH)
-        where = home / "addon" / FACE_SOCKET
+        where = home / DOMAIN / client.ADDON_SOCKET
         started.append(
             await asyncio.create_subprocess_exec(
                 sys.executable, str(script), mode, str(home / "heard"),
                 engine, "listen", str(where), str(home / DOMAIN),
             )
         )
-        await _until(lambda: where.is_socket(), 20.0)
         return where
 
     yield serve
@@ -348,7 +387,17 @@ def _gone(pid: int) -> bool:
 
 
 def _sockets(home: Path) -> list[Path]:
-    return [one for one in home.rglob("*") if one.is_socket()]
+    """Every socket left lying about -- except the one that is meant to be.
+
+    The door listens for the add-on's call for as long as the worker
+    exists, so that socket is not litter; it is the thing itself, and
+    `close` is what takes it away. A test about that is below.
+    """
+    return [
+        one
+        for one in home.rglob("*")
+        if one.is_socket() and one.name != client.ADDON_SOCKET
+    ]
 
 
 def _refused(sighting, *words: str) -> None:
@@ -1914,8 +1963,8 @@ def test_a_picture_too_narrow_to_divide_is_only_looked_at_whole():
 
 
 def _stale(home: Path) -> Path:
-    """A socket file with nobody behind it: an add-on that is stopped."""
-    where = home / "addon" / FACE_SOCKET
+    """A name left behind by a Home Assistant that is no longer running."""
+    where = home / DOMAIN / client.ADDON_SOCKET
     where.parent.mkdir(parents=True, exist_ok=True)
     where.parent.chmod(0o700)
     left = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -1926,32 +1975,10 @@ def _stale(home: Path) -> Path:
     return where
 
 
-def _deaf(home: Path, kept: list) -> Path:
-    """A socket that accepts and then says nothing: an add-on that hangs."""
-    where = home / "addon" / FACE_SOCKET
-    where.parent.mkdir(parents=True, exist_ok=True)
-    where.parent.chmod(0o700)
-    listening = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    listening.bind(str(where))
-    # Listening, so the kernel completes the connection out of the backlog
-    # and nobody ever greets it. Never accepted here on purpose.
-    listening.listen(4)
-    kept.append(listening)
-    return where
-
-
 async def _timed(work) -> float:
     started = asyncio.get_running_loop().time()
     await work
     return asyncio.get_running_loop().time() - started
-
-
-@pytest.fixture
-def deaf(home, unix_sockets):
-    kept: list[socket.socket] = []
-    yield lambda: _deaf(home, kept)
-    for one in kept:
-        one.close()
 
 
 async def test_the_addons_worker_is_asked_when_there_is_one(make, addon):
@@ -1968,12 +1995,25 @@ async def test_the_addons_worker_is_asked_when_there_is_one(make, addon):
 
 
 async def test_no_add_on_at_all_is_our_own_worker_and_no_delay(make, home):
-    worker = make("fine", addon=home / "nowhere" / FACE_SOCKET)
+    """A door without an add-on waits once, and never again.
 
-    spent = await _timed(_ask(worker))
+    Once, because until it listened there was nothing for an add-on to
+    call, so an empty queue proves nothing yet. Never again, because the
+    socket stays bound: an add-on installed this afternoon calls it then,
+    and every look after this one costs a syscall to find out.
+    """
+    worker = make(
+        "fine", addon=home / "nowhere" / client.ADDON_SOCKET,
+        call=0.4, idle=0.05,
+    )
+
+    first = await _timed(_ask(worker))
+    await _until(lambda: worker.pid is None)
+    second = await _timed(_ask(worker))
 
     assert worker.pid is not None
-    assert spent < 2.0, "a door with no add-on waited for one"
+    assert first >= 0.4, "it did not wait for the add-on even once"
+    assert second < 0.3, f"a door with no add-on waited again: {second:.2f} s"
 
 
 async def test_an_addon_that_is_stopped_falls_back_rather_than_fails(
@@ -1988,8 +2028,8 @@ async def test_an_addon_that_is_stopped_falls_back_rather_than_fails(
     assert worker.pid is not None
 
 
-async def test_an_addon_that_answers_and_says_nothing_falls_back(make, deaf):
-    worker = make("fine", addon=deaf(), attach=1.0)
+async def test_an_addon_that_answers_and_says_nothing_falls_back(make, addon):
+    worker = make("fine", addon=await addon("silent"), attach=1.0)
 
     verdict = await asyncio.wait_for(_ask(worker), 20)
 
@@ -2041,10 +2081,15 @@ async def test_an_addon_that_dies_mid_answer_does_not_lose_the_run(
 
 
 async def test_an_addon_that_went_wrong_is_not_waited_for_at_every_ring(
-    make, deaf
+    make, addon
 ):
-    """A dead add-on must cost its wait once, not once a doorbell."""
-    worker = make("fine", addon=deaf(), attach=1.0, retry=300.0, idle=0.05)
+    """A wedged add-on must cost its wait once, not once a doorbell.
+
+    It calls, as a working one does, and then says nothing at all.
+    """
+    worker = make(
+        "fine", addon=await addon("silent"), attach=1.0, retry=300.0, idle=0.05
+    )
 
     first = await _timed(_ask(worker))
     # The worker we fell back to is reaped, so the next run chooses again.
@@ -2065,11 +2110,16 @@ async def test_an_addon_installed_later_is_used_without_a_restart(
     installed at noon is judging by the first visit after a minute's
     quiet, with nothing restarted.
     """
-    worker = make("fine", addon=home / "addon" / FACE_SOCKET, idle=0.05)
+    worker = make(
+        "fine", addon=home / DOMAIN / client.ADDON_SOCKET, call=0.2, idle=0.05
+    )
     first = await _ask(worker)
     assert worker.pid is not None and "engine" not in first.conditions
 
     await addon()
+    # The real one calls every `BETWEEN_CALLS`, so a door that has just
+    # gained an add-on waits that long for its first call and no longer.
+    await asyncio.sleep(0.5)
     await _until(lambda: worker.pid is None)
     second = await _ask(worker)
 
@@ -2077,19 +2127,65 @@ async def test_an_addon_installed_later_is_used_without_a_restart(
     assert worker.pid is None
 
 
-async def test_a_socket_anybody_could_have_put_there_is_not_trusted(
-    make, addon, caplog
+async def test_a_name_left_by_a_home_assistant_that_is_gone_is_replaced(
+    make, home, addon
 ):
-    where = await addon()
-    where.parent.chmod(0o777)
-    worker = make("fine", addon=where)
+    """A socket file outlives the process that bound it.
 
+    Home Assistant does not always get to tidy up -- a power cut, a kill
+    -9 -- and the name it left would make the next start unable to bind.
+    So a name nothing is answering behind is removed and bound afresh, and
+    the add-on's calls are taken as usual.
+    """
+    left = _stale(home)
+    where = await addon()
+    assert where == left
+
+    worker = make("fine", addon=where)
     verdict = await _ask(worker)
 
-    assert worker.pid is not None, "a socket in an open directory was used"
+    assert verdict.conditions["engine"] == "onnxruntime"
+    assert worker.pid is None
+
+
+async def test_the_socket_the_add_on_calls_is_closed_to_other_users(
+    make, home
+):
+    """0600, and set rather than asked for, because the umask has a say.
+
+    It is not what keeps another add-on out -- the read-only mapping and
+    the handshake are -- but there is no reason to let another *user* on
+    the machine reach the engine either.
+    """
+    import stat as stat_module
+
+    where = home / DOMAIN / client.ADDON_SOCKET
+    worker = make("fine", addon=where, call=0.0)
+    await _ask(worker)
+
+    assert where.is_socket()
+    assert stat_module.S_IMODE(where.stat().st_mode) == 0o600
+
+
+async def test_a_name_another_door_is_answering_behind_is_left_alone(
+    make, home, caplog, unix_sockets
+):
+    """One path, one listener, and the second door says so.
+
+    Two peepholes in one Home Assistant share the name the add-on calls,
+    and the add-on serves one caller at a time anyway. The second takes a
+    worker of its own -- which is what it would have had before any of
+    this existed -- rather than unbinding the first and leaving it deaf.
+    """
+    first = make("fine", addon=home / DOMAIN / client.ADDON_SOCKET, call=0.1)
+    await _ask(first)
+    second = make("fine", addon=home / DOMAIN / client.ADDON_SOCKET, call=0.1)
+
+    verdict = await _ask(second)
+
     assert "refused" not in verdict.conditions
-    assert "engine" not in verdict.conditions
-    assert any("not trusted" in one.message for one in caplog.records)
+    assert second.pid is not None, "the second door took the first one's socket"
+    assert any("cannot be waited for" in one.message for one in caplog.records)
 
 
 async def test_closing_does_not_wait_for_the_addons_answer(make, addon):
@@ -2167,7 +2263,7 @@ async def test_something_that_cannot_prove_itself_is_shown_no_picture(
     assert not (home / "heard").exists(), (home / "heard").read_text()
     assert worker.pid is not None
     assert seen.name, "the visitor was still judged, by our own worker"
-    assert "is not the face add-on" in caplog.text
+    assert "is not the add-on" in caplog.text
 
 
 async def test_an_impostor_is_not_asked_again_at_every_doorbell(

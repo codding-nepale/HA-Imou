@@ -1,32 +1,36 @@
 """Proving, to each other, that the two ends of the add-on's socket are ours.
 
-**Why there is anything to prove.** The socket lives in ``/share``, because
-that is the one directory the Supervisor mounts read-write into Home
-Assistant Core *and* into add-ons -- the configuration directory it mounts
-into Core alone, and an add-on's own configuration directory into neither
-the other. So ``/share`` is the only place the two containers can meet, and
-it is the same ``/share`` for every add-on the owner has installed.
+**Why there is anything to prove.** The kernel cannot say who is on the
+other end: across two containers ``SO_PEERCRED`` gives a pid from another
+namespace and a uid that is root on both sides. And what is on the other
+end is handed the frames of somebody's doorstep, while what it replies
+becomes a verdict about who is standing at the door.
 
-Every add-on runs as root inside its own container, and those containers
-share the host's user namespace. So the directory being 0700 and the socket
-0600 keeps out another *user*, and does not keep out another *add-on*: one
-with ``share:rw`` can enter the directory, remove the socket and bind its
-own. What answers then is handed the frames of somebody's doorstep, and what
-it replies becomes a verdict about who is standing at the door. The kernel
-cannot help: ``SO_PEERCRED`` across two containers gives a pid from another
-namespace and a uid that is root on both sides.
+**Where this sits, which matters more than the handshake does.** Home
+Assistant listens inside its own configuration directory and the add-on
+calls. That directory is mapped into the add-on **read-only**, and a
+read-only mount is the right shape for exactly this: a process may connect
+to a unix socket through one, and may not unlink a file, create one, or
+bind its own. So no add-on can take Home Assistant's place and relay -- and
+a handshake alone would not have stopped one that could, since it could
+have passed the handshake between the two real ends and read everything
+after it.
 
-**What this closes, and what it does not.** The secret is a file in Home
-Assistant's configuration directory, which the face add-on maps read-only
-and which an add-on that asked for ``share`` alone cannot see at all. That
-is the whole gain, and it is a real one: most add-ons ask for ``share``
-without ever asking for the configuration directory.
+It began in ``/share``, which is the only directory the Supervisor mounts
+read-write into both containers, and which is the same ``/share`` for every
+add-on the owner installed, all of them root. That was the hole; moving the
+rendezvous closed it, and left this add-on with no writable mapping at all.
 
-An add-on that *does* map the configuration directory can read this secret.
+**What the handshake adds on top.** The configuration directory is mapped
+by more than one kind of add-on, and this says which of them is Home
+Assistant. The secret is a file in that directory, 0600, written by Home
+Assistant and never by anybody else.
+
+An add-on that maps the configuration directory can read this secret.
 Nothing here can prevent that, and nothing needs to: the same mapping gives
 it ``secrets.yaml`` and ``.storage``, so it already holds Home Assistant's
-own credentials and can do anything the owner can. The bar this raises is
-the one that could be raised.
+own credentials and can do anything the owner can. What it still cannot do
+is interpose -- the kernel refuses it that.
 
 **One file, two containers, no second version.** The add-on loads this
 module from the integration by path, the way it runs the worker, rather than
@@ -78,7 +82,18 @@ SHORTEST = 32
 
 
 class Unproven(Exception):
-    """The other end of this socket did not prove it was ours."""
+    """The other end of this socket did not prove it was ours.
+
+    ``ended_early`` tells the two reasons apart, and they are not alike.
+    A stream that stopped is almost always a container restarting, and
+    costs nothing but this exchange. An answer that was given and did not
+    match is something holding a connection it should not have, and is
+    worth saying loudly.
+    """
+
+    def __init__(self, said: str, *, ended_early: bool = False) -> None:
+        super().__init__(said)
+        self.ended_early = ended_early
 
 
 def secret_at(folder: str | os.PathLike[str]) -> bytes:
@@ -144,7 +159,7 @@ async def offer(read_exactly, write, secret: bytes) -> None:
     said = await _get(read_exactly, NONCE + MAC)
     answered, theirs = said[:NONCE], said[NONCE:]
     if not hmac.compare_digest(theirs, _mac(secret, b"addon", asked, answered)):
-        raise Unproven("what answered the add-on's socket is not the add-on")
+        raise Unproven("what is on the other end of this is not the add-on")
     await _put(write, _mac(secret, b"core", asked, answered))
 
 
@@ -170,9 +185,12 @@ async def _get(read_exactly, how_many: int) -> bytes:
     try:
         said = await read_exactly(how_many)
     except Exception as error:
-        raise Unproven(f"the exchange ended early ({type(error).__name__})") from error
+        raise Unproven(
+            f"the exchange ended early ({type(error).__name__})",
+            ended_early=True,
+        ) from error
     if len(said) != how_many:
-        raise Unproven("the exchange ended early")
+        raise Unproven("the exchange ended early", ended_early=True)
     return said
 
 
@@ -184,5 +202,6 @@ async def _put(write, data: bytes) -> None:
             await sent
     except Exception as error:
         raise Unproven(
-            f"the exchange could not go on ({type(error).__name__})"
+            f"the exchange could not go on ({type(error).__name__})",
+            ended_early=True,
         ) from error

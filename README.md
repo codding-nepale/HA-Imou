@@ -520,13 +520,24 @@ add-on asks for no Supervisor token, opens no port and takes no
 configuration. Declining it is an ordinary answer: the integration falls back
 to its own numpy worker, and the verdict says which engine answered.
 
-The two containers meet on a socket in `/share`, which is the only place
-they both can reach — and which every add-on may ask for. They all run as
-root, so the socket's mode keeps out another user and not another add-on, and
-the kernel cannot tell them apart across containers. So before a picture
-crosses, each end proves it holds a secret kept in Home Assistant's own
-configuration directory, over nonces fresh in both directions. An add-on that
-could not prove it is sent away before a worker is started, nothing of the
+**Home Assistant listens and the add-on calls**, on a socket inside Home
+Assistant's own configuration directory — which the add-on maps *read-only*.
+Through a read-only mount a process may connect to a unix socket, and may
+not unlink one, create a file, or bind its own; measured here rather than
+assumed. So nothing can take Home Assistant's place and sit in the middle,
+and the add-on needs no writable folder at all.
+
+It began the other way, on a socket in `/share`, which is the only directory
+both containers can write to — and which every add-on may ask for, all of
+them running as root. One of them could have replaced that socket, passed
+the handshake through to the real engine, and then read every frame of the
+doorstep and rewritten every verdict. Moving the rendezvous is what closed
+that; a handshake alone would not have.
+
+The handshake is still there, because the configuration directory is mapped
+by more than one kind of add-on: each end proves it holds a 32-byte secret
+Home Assistant keeps there, over nonces fresh in both directions. Whatever
+cannot prove it is hung up on before a worker is started, nothing of the
 doorstep reaches it, and the log says so.
 
 **The models**, all permissively licensed, which was a hard filter: YuNet

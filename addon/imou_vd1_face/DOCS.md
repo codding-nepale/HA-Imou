@@ -92,46 +92,43 @@ socket on your own disk.
 
 ## Where the socket is, and what guards it
 
-`/share/imou_vd1_local/face.sock`.
+`/homeassistant/imou_vd1_local/face-addon.sock`, inside Home Assistant's own
+configuration directory — which this add-on maps **read-only**. Home
+Assistant listens there and this add-on calls, every half second until
+somebody answers, and its call then waits in the kernel's queue until there
+is a visitor to judge.
 
-The share directory is the one place the Supervisor mounts read-write into
-both Home Assistant Core and add-ons, so it is where two containers can meet.
-The configuration directory would have been the obvious place, but this
-add-on maps that one read-only on purpose and will not write to it.
+**That direction is the guard.** Through a read-only mount a process may
+connect to a unix socket, and may not unlink one, create a file, or bind its
+own. Measured, not assumed. So nothing in any container can take Home
+Assistant's place here — and this add-on, having nowhere writable, could not
+either.
 
-The directory is created **0700** and the socket **0600**, owned by root —
-the same two numbers the integration sets when it starts the worker itself,
-and they were proved there by a mutation run rather than chosen. The share
-directory is mapped by every add-on that asks for it, so those two numbers
-are what keep an add-on running as some other user from reaching the engine.
-On top of that, a caller running as a different user is refused by the
-add-on even if it somehow gets to the socket, and the add-on takes the
-worker's connection only from the process it started itself.
-
-**And those two numbers are not enough, which is why there is a
-handshake.** Every add-on runs as root inside its own container, and they
-share the host's user namespace — so 0700 keeps out another *user* and not
-another *add-on*, and one with `share:rw` could remove this socket and bind
-its own. What answered would be handed the frames of somebody's doorstep,
-and its reply would become a verdict about who is standing at the door. The
-kernel cannot tell the two apart: across containers it reports a process id
+It began the other way round: this add-on listened on a socket in `/share`,
+the only directory the Supervisor mounts read-write into both containers.
+That was wrong, and a handshake did not make it right. `/share` is the same
+`/share` for every add-on the owner installed and they all run as root, so
+one of them could have removed that socket, bound its own, connected to the
+real engine first and relayed the handshake between the two real ends — and
+then read every frame of the doorstep and rewritten every verdict. The
+kernel cannot tell containers apart: across them it reports a process id
 from another namespace and a user that is root on both sides.
 
-So before a single picture crosses, each end proves to the other that it
-holds a secret Home Assistant wrote in its own configuration directory —
-32 random bytes, mode 0600, which this add-on reads and never writes. The
-secret itself never crosses the socket; what crosses is an HMAC over two
-nonces, one chosen by each side, so a recording of one exchange cannot be
-played back as another. An impostor is hung up on before a worker is
-started, so it costs a closed connection rather than four models and
-250 MB, and Home Assistant says so in its log and falls back to its own
-engine.
+**The handshake is still here**, because the configuration directory is
+mapped by more than one kind of add-on, and taking the call is not proof of
+being Home Assistant. Each end proves to the other that it holds a secret
+Home Assistant wrote in that directory — 32 random bytes, mode 0600, which
+this add-on reads and never writes. The secret itself never crosses; what
+crosses is an HMAC over two nonces, one chosen by each side, so a recording
+of one exchange cannot be played back as another. Whatever cannot prove it
+is hung up on before a worker is started, so it costs a closed connection
+rather than four models and 250 MB, and Home Assistant says so in its log
+and falls back to its own engine.
 
 An add-on that maps the configuration directory can read that secret. That
 one is not kept out, and cannot be: the same mapping gives it `secrets.yaml`
-and `.storage`, so it already holds Home Assistant's credentials. What this
-keeps out is every add-on that asked for `share` and not for your
-configuration — which is most of them.
+and `.storage`, so it already holds Home Assistant's credentials. What even
+it cannot do is sit between the two — the kernel refuses it that.
 
 ## What it is allowed to do
 
@@ -145,8 +142,8 @@ As little as it can be:
   itself to one core, forbidding core dumps, and asking to be killed before
   Home Assistant is when memory runs out — already fails softly and says so
   in the log. A refusal would cost confinement, not the feature.
-- **Two folders:** Home Assistant's configuration directory, read-only, and
-  the share directory, read-write.
+- **One folder, and nothing writable:** Home Assistant's configuration
+  directory, read-only. There is nowhere this add-on may write.
 
 Said plainly about the first of those, because it is the largest thing this
 add-on is granted: *read-only* is not *narrow*. The Supervisor maps that
@@ -195,7 +192,13 @@ it, the socket goes with it — the add-on deletes it on the way out.
 Everything this add-on has to say is in its log, one line at a time, and the
 worker's own messages go there too.
 
-- `listening on /share/imou_vd1_local/face.sock` — it is up.
+- `calling Home Assistant at /homeassistant/imou_vd1_local/face-addon.sock`
+  — it is up.
+- `waiting for Home Assistant to listen at ...` — ordinary at first: this
+  add-on starts before Home Assistant does, and the socket appears when
+  face recognition is first used. It keeps calling.
+- `what took this call could not prove it was Home Assistant` — something
+  else in this Home Assistant answered, and was given nothing.
 - `... worker.py is not there yet` — the integration is not installed in
   this Home Assistant, or not at the usual path. Harmless until something
   asks.

@@ -1,23 +1,26 @@
-"""The add-on's listener, against the integration's own client.
+"""The add-on's caller, against the integration's own listener.
 
 The one file this image owns is `addon/imou_vd1_face/rootfs/.../listen.py`,
 and it is run by a container rather than imported by anything, so it is
 loaded here the way that container loads it: by path, with nothing of Home
 Assistant on the import path.
 
-What these prove is the property the whole handshake exists for -- that
-something which connects to the shared socket without the secret is sent
-away before it is given a worker or shown a picture. Both ends are the real
-ones: a test of one against a stub of the other would pass however far
-apart they had drifted.
+What these prove is the shape the whole thing rests on -- that the add-on
+*calls* and Home Assistant listens, inside a configuration directory the
+add-on maps read-only, so that nothing can take Home Assistant's place and
+relay. And that what took the call still has to prove whose it is. Both
+ends are the real ones: a test of one against a stub of the other would
+pass however far apart they had drifted.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import importlib.util
 import os
-import stat
+import shutil
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -29,10 +32,9 @@ HERE = Path(__file__).resolve().parents[1]
 LISTEN = HERE / "addon/imou_vd1_face/rootfs/usr/lib/imou-vd1-face/listen.py"
 
 
-def _loaded(monkeypatch, config: Path, share: Path):
+def _loaded(monkeypatch, config: Path):
     """`listen.py` as the container runs it, pointed at a test's folders."""
     monkeypatch.setenv("VD1_HA_CONFIG", str(config))
-    monkeypatch.setenv("VD1_SHARE", str(share))
     spec = importlib.util.spec_from_file_location("vd1_listen", LISTEN)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -41,11 +43,11 @@ def _loaded(monkeypatch, config: Path, share: Path):
 
 @pytest.fixture
 def unix_sockets():
-    """Lets this file connect to a unix socket at all.
+    """Lets this file use a unix socket at all.
 
     Home Assistant's test plugin blocks ``socket.connect`` by host, and a
-    unix socket has no host, so it blocks the very thing the add-on is
-    reached by.
+    unix socket has no host, so it blocks the very thing the two
+    containers meet on.
     """
     pytest_socket.socket_allow_hosts(["127.0.0.1"], allow_unix_socket=True)
     yield
@@ -53,37 +55,46 @@ def unix_sockets():
 
 
 @pytest.fixture
-def listener(tmp_path, monkeypatch, unix_sockets):
-    """The listener, and a configuration directory holding the real
+def home():
+    # Short on purpose: a Unix socket's path has about a hundred bytes, and
+    # pytest's own temporary directories spend most of them on their name.
+    made = Path(tempfile.mkdtemp(prefix="vd1l-"))
+    yield made
+    shutil.rmtree(made, ignore_errors=True)
+
+
+@pytest.fixture
+def listener(home, monkeypatch, unix_sockets):
+    """The add-on, and a configuration directory holding the real
     `greeting.py` where it expects the integration to be mapped.
     """
-    config = tmp_path / "homeassistant"
+    config = home / "ha"
     component = config / "custom_components" / "imou_vd1_local" / "face"
     component.mkdir(parents=True)
     (component / "greeting.py").write_bytes(Path(greeting.__file__).read_bytes())
-    share = tmp_path / "share"
-    share.mkdir()
-    return _loaded(monkeypatch, config, share), config
+    module = _loaded(monkeypatch, config)
+    # Quick, so that a test which never answers does not sit through the
+    # add-on's ordinary patience.
+    module.BETWEEN_CALLS = 0.02
+    return module, config
 
 
-async def _serving(module, calls: list):
-    """The accept loop, with the worker replaced by a note of being asked.
+async def _running(module, calls: list):
+    """The add-on's loop, with the worker replaced by a note of being asked.
 
-    What a proved caller is given is not the point here and costs four
+    What a proved exchange is given is not the point here and costs four
     models to make; what matters is whether it is given anything at all.
     """
 
     async def _one(link):
+        # Held, the way a real exchange is: one call, one session, and the
+        # next call only once this one has ended. Without that the loop
+        # would serve, hang up and call again as fast as it could.
         calls.append("served")
+        await asyncio.sleep(3600)
 
     module._one = _one
-    running = asyncio.ensure_future(module.serve())
-    # Let it bind before anybody knocks.
-    for _ in range(50):
-        await asyncio.sleep(0)
-        if module.SOCKET.exists():
-            break
-    return running
+    return asyncio.ensure_future(module.serve())
 
 
 async def _stop(running) -> None:
@@ -92,22 +103,10 @@ async def _stop(running) -> None:
         await running
 
 
-async def _knock(path, secret: bytes | None) -> None:
-    """Connect the way Home Assistant does, or the way an impostor would.
-
-    ``None`` says nothing the handshake would recognise and reads whatever
-    comes back, which is how an add-on that found the socket would start.
-    """
-    reader, writer = await asyncio.open_unix_connection(str(path))
-    try:
-        if secret is None:
-            writer.write(b"\0" * (len(greeting.MAGIC) + greeting.NONCE))
-            await writer.drain()
-            await reader.read(1)
-        else:
-            await greeting.offer(reader.readexactly, writer.write, secret)
-    finally:
-        writer.close()
+async def _listening(path: Path):
+    """Home Assistant's end: a socket the add-on can call, and no more."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return await asyncio.start_unix_server(lambda r, w: None, path=str(path))
 
 
 def test_it_is_the_integrations_own_handshake_that_is_loaded(listener):
@@ -122,61 +121,111 @@ def test_it_is_the_integrations_own_handshake_that_is_loaded(listener):
     assert not (LISTEN.parent / "greeting.py").exists()
 
 
-async def test_a_caller_with_the_secret_is_served(listener):
+def test_it_calls_home_assistant_and_binds_nothing_itself(listener):
+    """The shape the whole thing rests on.
+
+    Home Assistant's configuration directory is mapped here read-only, so
+    nothing in this container can create a socket in it -- and nothing can
+    replace the one Home Assistant created. That is what stops another
+    add-on relaying between the two real ends, which a handshake alone
+    would not have stopped.
+    """
     module, config = listener
-    secret = greeting.secret_at(config / "imou_vd1_local")
-    calls: list = []
-    running = await _serving(module, calls)
 
-    try:
-        await _knock(module.SOCKET, secret)
-        await asyncio.sleep(0.05)
-    finally:
-        await _stop(running)
-
-    assert calls == ["served"]
+    assert module.CALL == config / "imou_vd1_local" / "face-addon.sock"
+    source = LISTEN.read_text()
+    assert "def bind(" not in source, "this end listens for nobody"
+    assert "/share" not in source.replace("`/share`", "")
 
 
-async def test_a_caller_without_the_secret_is_given_nothing(listener):
-    """The property the whole handshake exists for.
+async def test_a_call_waits_without_a_clock_until_it_is_wanted(listener):
+    """A call sits in Home Assistant's queue until there is a visitor.
 
-    An add-on with `share:rw` can reach this socket -- they all run as root
-    and it is the same `/share` for all of them. Without the secret it is
-    hung up on, and no worker is started: not four models, not 250 MB, and
-    not one frame of anybody's doorstep.
+    That may be hours, so nothing times out before the first byte. If it
+    did, an add-on would hang up on a door that was simply quiet, and
+    would be missing at the moment it was wanted.
     """
     module, config = listener
     greeting.secret_at(config / "imou_vd1_local")
     calls: list = []
-    running = await _serving(module, calls)
+    server = await _listening(module.CALL)
+    running = await _running(module, calls)
 
     try:
-        await _knock(module.SOCKET, None)
-        await asyncio.sleep(0.05)
+        # Far longer than any timeout in there would be.
+        await asyncio.sleep(module.PROVING + 0.2)
+        assert not running.done(), running
+        assert calls == []
     finally:
         await _stop(running)
+        server.close()
+        await server.wait_closed()
 
-    assert calls == []
 
-
-async def test_a_caller_holding_the_wrong_secret_is_given_nothing(listener):
-    """And it is told so by the handshake rather than by a timeout."""
+async def test_what_cannot_prove_itself_is_given_nothing(listener):
+    """Home Assistant's own configuration directory is mapped by more than
+    one kind of add-on, so taking this call is not proof of being Home
+    Assistant. Without the secret, no worker is started: not four models,
+    not 250 MB, and not one frame of anybody's doorstep.
+    """
     module, config = listener
     greeting.secret_at(config / "imou_vd1_local")
     calls: list = []
-    running = await _serving(module, calls)
+    taken: list = []
+
+    async def pretending(reader, writer):
+        taken.append(True)
+        # The add-on hangs up the moment the answer does not match, so this
+        # write may never land. That is the answer, not a fault.
+        with contextlib.suppress(ConnectionError):
+            writer.write(greeting.MAGIC + bytes(greeting.NONCE))
+            await writer.drain()
+            await reader.readexactly(greeting.NONCE + greeting.MAC)
+            writer.write(bytes(greeting.MAC))
+            await writer.drain()
+
+    module.CALL.parent.mkdir(parents=True, exist_ok=True)
+    server = await asyncio.start_unix_server(pretending, path=str(module.CALL))
+    running = await _running(module, calls)
 
     try:
-        with pytest.raises(greeting.Unproven):
-            await _knock(module.SOCKET, os.urandom(32))
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0.3)
     finally:
         await _stop(running)
+        server.close()
+        await server.wait_closed()
 
+    assert taken, "the add-on never called"
     assert calls == []
 
 
-async def test_with_no_secret_written_yet_nobody_is_served(listener):
+async def test_the_real_handshake_is_served(listener):
+    """And the one that does hold the secret is given a worker."""
+    module, config = listener
+    secret = greeting.secret_at(config / "imou_vd1_local")
+    calls: list = []
+    done = asyncio.Event()
+
+    async def home_assistant(reader, writer):
+        await greeting.offer(reader.readexactly, writer.write, secret)
+        done.set()
+
+    module.CALL.parent.mkdir(parents=True, exist_ok=True)
+    server = await asyncio.start_unix_server(home_assistant, path=str(module.CALL))
+    running = await _running(module, calls)
+
+    try:
+        await asyncio.wait_for(done.wait(), 5.0)
+        await asyncio.sleep(0.1)
+    finally:
+        await _stop(running)
+        server.close()
+        await server.wait_closed()
+
+    assert calls == ["served"]
+
+
+async def test_with_no_secret_written_yet_nothing_is_served(listener):
     """An add-on started before Home Assistant ever asked for a worker.
 
     It says so in its log and serves nobody, rather than falling back to
@@ -184,49 +233,76 @@ async def test_with_no_secret_written_yet_nobody_is_served(listener):
     """
     module, _ = listener
     calls: list = []
-    running = await _serving(module, calls)
+    woken = asyncio.Event()
+
+    async def home_assistant(reader, writer):
+        # The add-on hangs up on this the moment it finds no secret, so the
+        # write may never land. That is the answer, not a fault.
+        with contextlib.suppress(ConnectionError):
+            writer.write(greeting.MAGIC + bytes(greeting.NONCE))
+            await writer.drain()
+        woken.set()
+
+    module.CALL.parent.mkdir(parents=True, exist_ok=True)
+    server = await asyncio.start_unix_server(home_assistant, path=str(module.CALL))
+    running = await _running(module, calls)
 
     try:
-        _, writer = await asyncio.open_unix_connection(str(module.SOCKET))
-        writer.close()
-        await asyncio.sleep(0.05)
+        await asyncio.wait_for(woken.wait(), 5.0)
+        await asyncio.sleep(0.2)
     finally:
         await _stop(running)
+        server.close()
+        await server.wait_closed()
 
     assert calls == []
 
 
-async def test_one_refused_caller_does_not_stop_the_next_being_served(listener):
-    """A refusal is not the end of the service.
+async def test_it_keeps_calling_while_nobody_is_listening(listener):
+    """Home Assistant starting later, or recognition turned on later.
 
-    One caller is served at a time, so anything that could wedge the loop
-    would be a way to keep the door off the add-on for good.
+    The add-on starts before Home Assistant does -- `startup: services` --
+    so a refusal is the ordinary first answer and not a reason to stop.
     """
     module, config = listener
     secret = greeting.secret_at(config / "imou_vd1_local")
     calls: list = []
-    running = await _serving(module, calls)
+    running = await _running(module, calls)
+    done = asyncio.Event()
 
+    async def home_assistant(reader, writer):
+        await greeting.offer(reader.readexactly, writer.write, secret)
+        done.set()
+
+    server = None
     try:
-        await _knock(module.SOCKET, None)
-        await asyncio.sleep(0.05)
-        await _knock(module.SOCKET, secret)
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0.2)
+        assert not running.done(), "it gave up before anybody listened"
+        module.CALL.parent.mkdir(parents=True, exist_ok=True)
+        server = await asyncio.start_unix_server(
+            home_assistant, path=str(module.CALL)
+        )
+        await asyncio.wait_for(done.wait(), 5.0)
+        await asyncio.sleep(0.1)
     finally:
         await _stop(running)
+        if server is not None:
+            server.close()
+            await server.wait_closed()
 
     assert calls == ["served"]
 
 
-def test_the_socket_and_its_directory_are_closed_to_everybody_else(listener):
-    """0700 and 0600: not what keeps another add-on out, but what keeps
-    another user out, and still worth having.
+def test_the_environment_the_worker_is_given_holds_no_token(listener):
+    """A Supervisor token would let its holder drive the whole Supervisor,
+    and the face worker has no use for one.
     """
     module, _ = listener
-    listening = module.bind()
+    os.environ["SUPERVISOR_TOKEN"] = "not-a-real-token"
     try:
-        assert stat.S_IMODE(module.SHARED.stat().st_mode) == 0o700
-        assert stat.S_IMODE(module.SOCKET.stat().st_mode) == 0o600
+        given = module.environment()
     finally:
-        listening.close()
-        module.SOCKET.unlink(missing_ok=True)
+        del os.environ["SUPERVISOR_TOKEN"]
+
+    assert "SUPERVISOR_TOKEN" not in given
+    assert set(given) <= set(module.ENVIRONMENT) | {"PYTHONDONTWRITEBYTECODE"}

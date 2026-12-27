@@ -1,5 +1,5 @@
 name: "Imou VD1 face engine"
-version: "0.2.0"
+version: "0.3.0"
 slug: "imou_vd1_face"
 description: >-
   Optional. Runs the Imou (local) integration's own face worker on Debian,
@@ -34,14 +34,21 @@ map:
   # copy, checked once, by the integration that recorded its digests.
   - type: homeassistant_config
     read_only: true
-  # Writable, and only because a socket has to be created somewhere both
-  # containers can see. The Supervisor mounts the share directory read-write
-  # into Home Assistant Core as well as into add-ons; the configuration
-  # directory it does not, and this add-on maps that one read-only on
-  # purpose. The socket lives at /share/imou_vd1_local/face.sock, in a
-  # directory this add-on creates 0700 with the socket 0600 inside it.
-  - type: share
-    read_only: false
+
+# **And nothing writable at all.** The rendezvous used to be a socket this
+# add-on created in `/share`, which was the only directory the Supervisor
+# mounts read-write into both containers -- and which is the same `/share`
+# for every add-on the owner installed, all of them running as root. One of
+# them could have unlinked that socket, bound its own, relayed the handshake
+# between the two real ends, and then read every frame of the doorstep and
+# rewritten every verdict.
+#
+# So Home Assistant listens instead, at
+# /config/imou_vd1_local/face-addon.sock, and this add-on calls. A read-only
+# mount is exactly the right shape for that: measured rather than assumed,
+# a process may connect to a unix socket through one, and may not unlink a
+# file, create one, or bind its own. Nothing can take Home Assistant's place
+# there, and this add-on needs no writable folder to reach it.
 
 # **No privilege beyond the two folders above.**
 #

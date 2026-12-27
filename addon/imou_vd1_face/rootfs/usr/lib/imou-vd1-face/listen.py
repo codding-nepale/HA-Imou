@@ -74,13 +74,13 @@ GREETING = COMPONENT / "face" / "greeting.py"
 #: whole of what it buys.
 SECRETS = HA_CONFIG / "imou_vd1_local"
 
-#: The one place both containers can see. The Supervisor mounts the share
-#: directory read-write into Home Assistant Core as well as into add-ons
-#: (`supervisor/docker/homeassistant.py`), which the configuration directory
-#: is not -- that one this add-on maps read-only on purpose, so the socket
-#: cannot live there.
-SHARED = Path(os.environ.get("VD1_SHARE", "/share")) / "imou_vd1_local"
-SOCKET = SHARED / "face.sock"
+#: Where Home Assistant listens, inside the configuration directory this
+#: container maps read-only. Through a read-only mount a process may connect
+#: to a unix socket and may not unlink one, create a file, or bind its own --
+#: so nothing can take Home Assistant's place here, which is the whole reason
+#: the rendezvous is not in `/share` any more. This add-on asks for no
+#: writable mapping at all.
+CALL = HA_CONFIG / "imou_vd1_local" / "face-addon.sock"
 
 #: The worker's own end, inside this container and nowhere else. It exists
 #: only while a worker is starting, exactly as the integration's does.
@@ -128,6 +128,11 @@ LAST_BREATH = 0.5
 #: sit in front of everybody else for as long as it liked.
 PROVING = 5.0
 
+#: How long between calls while Home Assistant is not listening. Short
+#: enough that an owner turning recognition on does not wait for a doorbell
+#: to notice, long enough to cost nothing on a door that never turns it on.
+BETWEEN_CALLS = 0.5
+
 
 def say(words: str) -> None:
     """One line in the add-on's log. The worker's own go there too."""
@@ -164,15 +169,25 @@ def _greeting():
 
 
 async def _proved(link: socket.socket) -> bool:
-    """Whether the caller holds the secret, before it is given anything.
+    """Whether what took this call holds the secret, before anything is said.
 
-    **Before**, and that is the point of where this is called from: an
-    impostor costs a closed connection, not four models, 250 MB and a look
-    at somebody's doorstep. The secret is read afresh for each caller, so
+    **Before**, and that is the point of where this is called from: a
+    stranger costs a closed connection, not four models, 250 MB and a look
+    at somebody's doorstep. The secret is read afresh for each exchange, so
     an integration that writes one after this add-on started is answered
     without restarting anything.
+
+    The first byte is waited for with no clock on it, because a call sits
+    in Home Assistant's queue until it has a visitor to judge and that may
+    be hours. Everything after it has one: a handshake that stops halfway
+    is a fault, and a call nobody has taken yet is not.
     """
     loop = asyncio.get_running_loop()
+    try:
+        first = await _woken(link)
+    except (OSError, ConnectionError) as error:
+        say(f"the call ended before anything was asked of it: {error}")
+        return False
     try:
         greeting = _greeting()
     except Exception as error:  # noqa: BLE001
@@ -184,18 +199,21 @@ async def _proved(link: socket.socket) -> bool:
         )
     except Exception as error:  # noqa: BLE001
         say(
-            f"no secret to prove a caller by yet ({error}). Home Assistant "
+            f"no secret to prove anybody by yet ({error}). Home Assistant "
             "writes it the first time it asks for a worker."
         )
         return False
 
+    waiting = bytearray(first)
+
     async def read_exactly(how_many: int) -> bytes:
-        held = b""
-        while len(held) < how_many:
-            more = await loop.sock_recv(link, how_many - len(held))
+        while len(waiting) < how_many:
+            more = await loop.sock_recv(link, how_many - len(waiting))
             if not more:
                 break
-            held += more
+            waiting.extend(more)
+        held = bytes(waiting[:how_many])
+        del waiting[:how_many]
         return held
 
     def write(data: bytes):
@@ -205,8 +223,13 @@ async def _proved(link: socket.socket) -> bool:
         async with asyncio.timeout(PROVING):
             await greeting.answer(read_exactly, write, secret)
     except (greeting.Unproven, TimeoutError) as error:
-        say(f"a caller could not prove it was Home Assistant: {error}")
+        say(f"what took this call could not prove it was Home Assistant: {error}")
         return False
+    # Nothing is left in `waiting` to hand on, and nothing can be: every
+    # read above asks the kernel for exactly the bytes it still needs, so
+    # the buffer is empty by construction. A mutation run is what said so
+    # -- the check that used to stand here could not fail, and a guard that
+    # cannot fail is not a guard.
     return True
 
 
@@ -221,36 +244,54 @@ def _credentials(link: socket.socket) -> tuple[int, int] | None:
     return pid, uid
 
 
-def bind() -> socket.socket:
-    """A socket only this user can reach, in a directory of its own.
+async def _called() -> socket.socket:
+    """A connection to Home Assistant, however long it takes to get one.
 
-    The same two numbers the integration sets on its own socket, and they
-    were proved by a mutation run rather than chosen: the directory 0700 and
-    the socket 0600. The share directory is mapped read-write by every add-on
-    that asks for it, so this pair is what keeps an add-on running as some
-    other user from speaking to the engine -- and what stops one that never
-    should have found the socket from finding it.
+    **This end calls and does not listen, and that is a security
+    decision.** The socket used to be here, in `/share` -- the only
+    directory the Supervisor mounts read-write into both containers. But
+    `/share` is the same `/share` for every add-on the owner installed and
+    they all run as root, so one of them could unlink that socket, bind its
+    own, pass the handshake through to the real engine, and then sit in the
+    middle reading every frame of the doorstep and rewriting every verdict.
 
-    Set rather than asked for at creation, because the umask has a say there,
-    and the directory is closed before the socket exists inside it.
+    Home Assistant's configuration directory is mapped here **read-only**,
+    and a read-only mount is exactly the right shape: a process may connect
+    to a unix socket through one, and may not unlink a file, create one, or
+    bind its own. Measured, not assumed. So Home Assistant listens where
+    nothing can take its place, and this end calls.
+
+    Retried quietly, because the ordinary reasons for a refusal are Home
+    Assistant still starting, or recognition not turned on yet.
     """
-    SHARED.mkdir(parents=True, exist_ok=True)
-    SHARED.chmod(0o700)
-    SOCKET.unlink(missing_ok=True)
-    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    try:
-        listener.bind(str(SOCKET))
-        SOCKET.chmod(0o600)
-        # One at a time. The worker answers one request at a time anyway, and
-        # a second asker queued behind an unbounded backlog would be a second
-        # take's frames held in memory with nothing watching the total.
-        listener.listen(1)
-        listener.setblocking(False)
-    except BaseException:
-        listener.close()
-        SOCKET.unlink(missing_ok=True)
-        raise
-    return listener
+    loop = asyncio.get_running_loop()
+    said = False
+    while True:
+        link = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        link.setblocking(False)
+        try:
+            await loop.sock_connect(link, str(CALL))
+            return link
+        except (OSError, ValueError) as error:
+            link.close()
+            if not said:
+                say(f"waiting for Home Assistant to listen at {CALL}: {error}")
+                said = True
+            await asyncio.sleep(BETWEEN_CALLS)
+
+
+async def _woken(link: socket.socket) -> bytes:
+    """The first byte Home Assistant sends, with no clock on it.
+
+    A call waits in the kernel's queue until Home Assistant has a visitor
+    to judge, which may be hours. Only once it speaks does anything here
+    get a deadline: a handshake that stops halfway is a fault, and a call
+    nobody has taken yet is not.
+    """
+    first = await asyncio.get_running_loop().sock_recv(link, 1)
+    if not first:
+        raise ConnectionError("Home Assistant hung up without asking anything")
+    return first
 
 
 def _private() -> socket.socket:
@@ -450,47 +491,43 @@ async def _one(link: socket.socket) -> None:
 
 
 async def serve() -> int:
-    """Listens, and gives each caller in turn a worker of its own."""
-    listener = bind()
-    say(f"listening on {SOCKET}")
+    """Calls Home Assistant, waits to be wanted, and serves one visitor.
+
+    One call, one session, one worker, and then round again -- so the
+    worker lives exactly as long as the exchange that needed it, and an
+    idle add-on is the 24.8 MB of this process and nothing else.
+    """
+    say(f"calling Home Assistant at {CALL}")
     if not WORKER.is_file():
         say(
             f"{WORKER} is not there yet. That is only a fault once somebody "
             "asks: the integration is what installs it."
         )
-    loop = asyncio.get_running_loop()
     try:
         while True:
-            link, _ = await loop.sock_accept(listener)
-            found = _credentials(link)
-            # The directory's 0700 already says this, and saying it twice
-            # costs a syscall: a caller running as somebody else is not Home
-            # Assistant Core, which the Supervisor runs as root.
-            if found is not None and found[1] != os.geteuid():
-                say(f"refused a caller running as uid {found[1]}")
-                link.close()
-                continue
+            link = await _called()
             try:
-                # The mode of the directory says a caller is not another
-                # user. Nothing but this says it is not another add-on:
-                # every one of them runs as root, and `/share` is the same
-                # `/share` for all of them.
+                found = _credentials(link)
+                # Costs a syscall, and says the obvious: whatever is
+                # listening inside Home Assistant's own configuration
+                # directory runs as the user the Supervisor runs Core as.
+                if found is not None and found[1] != os.geteuid():
+                    say(f"what answered runs as uid {found[1]}, and was left")
+                    continue
+                # Nothing says this is Home Assistant and not another add-on
+                # that maps the configuration directory. The handshake does.
                 if not await _proved(link):
-                    # `finally` below closes it, as it does for a caller
-                    # that was served.
                     continue
                 await _one(link)
-            # One caller may not take the service down with it. Cancellation
-            # is not an Exception and still stops this, which is the one
-            # thing that should.
+            # One exchange may not take the service down with it.
+            # Cancellation is not an Exception and still stops this, which
+            # is the one thing that should.
             except Exception as error:  # noqa: BLE001
-                say(f"that caller ended badly: {type(error).__name__}: {error}")
+                say(f"that exchange ended badly: {type(error).__name__}: {error}")
             finally:
                 link.close()
     finally:
-        listener.close()
-        SOCKET.unlink(missing_ok=True)
-        say("stopped, and the socket is gone")
+        say("stopped")
 
 
 def main() -> int:

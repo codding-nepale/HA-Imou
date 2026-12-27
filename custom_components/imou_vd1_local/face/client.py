@@ -35,7 +35,6 @@ import logging
 import os
 import signal
 import socket
-import stat
 import struct
 import sys
 from collections.abc import Sequence
@@ -84,18 +83,31 @@ _LAST_WORDS = 1.0
 
 #: Where the add-on's worker listens, if the add-on is installed.
 #:
-#: **``/share`` and not the config directory**, because it is the one place
-#: both containers are given: Home Assistant has it, and an add-on asking
-#: for ``share`` in its mapping has the same files. Nothing else about the
-#: add-on is asked anywhere -- not the Supervisor, not its API, not its
-#: token -- so there is nothing to answer wrongly. A socket that is there
-#: and answers is an add-on; everything else is not one, and the worker we
-#: start ourselves does not care which it was.
-ADDON_SOCKET = Path("/share", DOMAIN, FACE_SOCKET)
+#: **The configuration directory, and Home Assistant is the one listening.**
+#: It started the other way round, in ``/share``, because that is the only
+#: directory the Supervisor mounts read-write into both containers. But
+#: ``/share`` is the same ``/share`` for every add-on the owner installed,
+#: and they all run as root: one of them could unlink that socket, bind its
+#: own, and relay -- passing a handshake between the two real ends and then
+#: reading every frame of the doorstep and rewriting every verdict.
+#:
+#: Here the socket is in Home Assistant's own configuration directory, which
+#: the face add-on maps **read-only**. Measured on this machine rather than
+#: assumed: through a read-only mount a process may ``connect`` to a unix
+#: socket, and may not unlink one, create a file, or bind its own. So the
+#: add-on can reach this and nothing can take its place -- and the add-on
+#: needs no writable mapping at all any more.
+#:
+#: Neither container can spawn the other, so one of them has to call. It is
+#: the add-on, into a socket the kernel holds its connection on until Home
+#: Assistant wants a worker. An add-on that is not running has no connection
+#: waiting, which is the same answer as no add-on at all and costs one
+#: syscall to find out.
+ADDON_SOCKET = "face-addon.sock"
 
-#: How long the add-on's socket has to accept and say hello. It is a local
-#: socket and a greeting already written: what this really bounds is a
-#: container that is starting, shutting down or wedged.
+#: How long the add-on has to prove itself and say hello once its connection
+#: is taken. It is a local socket and a greeting already written: what this
+#: really bounds is a container that is starting, shutting down or wedged.
 #:
 #: **Five seconds and not two**, which is where this started, because the
 #: two sides of being wrong are not the same size. Too long costs one
@@ -111,11 +123,47 @@ ADDON_TIMEOUT = 5.0
 #: a quarter of an hour is far longer than a restart and far shorter than
 #: a person's patience with an add-on they have just repaired.
 #:
-#: It is deliberately **not** started where the kernel refused the socket
-#: at once -- no file, nobody listening -- since asking again then costs
-#: one syscall, and an add-on installed this afternoon should be judging
-#: by this evening without anything being restarted.
+#: It is deliberately **not** started where there was simply no connection
+#: waiting, nor where one had ended -- an add-on restarting -- since asking
+#: again then costs one syscall, and an add-on installed this afternoon
+#: should be judging by this evening without anything being restarted.
 ADDON_RETRY = 900.0
+
+#: How many of the add-on's calls the kernel holds, and how many are tried
+#: before giving up on this doorbell. More than one because an add-on that
+#: restarted while its call was queued leaves that call behind it and puts
+#: a new one in: both are waiting, and only the second can be served. Small
+#: because one caller is served at a time and a queue nobody drains is just
+#: a way to be slow later.
+QUEUED = 4
+
+#: How long the very first look waits for the add-on to call, and only the
+#: first: until this door listened there was no socket to call, so nothing
+#: is queued however well everything is working, and the first visitor
+#: after a restart should not be the one who pays for that.
+#:
+#: Longer than the add-on's own gap between calls (0.5 s), so that a
+#: running add-on is always found. A door without one pays it once per
+#: restart and never again.
+ADDON_CALL = 2.0
+
+
+def _answering(path: Path) -> bool:
+    """Whether something is listening at ``path`` right now.
+
+    Asked before a name left behind by a Home Assistant that is no longer
+    running is removed, so that a second entry in *this* Home Assistant is
+    never mistaken for one.
+    """
+    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        probe.settimeout(0.5)
+        probe.connect(str(path))
+    except OSError:
+        return False
+    finally:
+        probe.close()
+    return True
 
 
 class _Refusal(Exception):
@@ -196,8 +244,9 @@ class Worker:
         start_timeout: float = FACE_START_TIMEOUT,
         answer_base: float = FACE_ANSWER_BASE,
         per_frame: float = FACE_ANSWER_PER_FRAME,
-        addon: Path | str = ADDON_SOCKET,
+        addon: Path | str | None = None,
         attach: float = ADDON_TIMEOUT,
+        call: float = ADDON_CALL,
         retry: float = ADDON_RETRY,
     ) -> None:
         self._hass = hass
@@ -213,8 +262,16 @@ class Worker:
         self._start_timeout = start_timeout
         self._answer_base = answer_base
         self._per_frame = per_frame
-        self._addon = Path(addon)
+        #: Where the add-on calls, and this is the end that listens. In the
+        #: configuration directory, which the add-on maps read-only: it can
+        #: connect to a socket there, and the kernel will let nothing
+        #: replace one.
+        self._listener_path = Path(
+            addon if addon is not None else hass.config.path(DOMAIN, ADDON_SOCKET)
+        )
+        self._listener: socket.socket | None = None
         self._attach_timeout = attach
+        self._first_call = call
         self._retry = retry
         #: Whether the worker in hand is the add-on's rather than ours.
         #: Ours has a process to kill; the add-on's has only a socket to
@@ -480,6 +537,10 @@ class Worker:
         """Kills the worker, whatever it is doing, and starts no other."""
         self._closed = True
         self._disarm()
+        # Before the worker goes, so that an add-on calling in the meantime
+        # is refused by the kernel rather than left holding a queued call
+        # nobody will ever take.
+        self._hang_up()
         # Before the turn, which the request in hand would hold until it had
         # its answer: killed, it gives the turn up at once.
         self._kill()
@@ -632,27 +693,83 @@ class Worker:
             raise
 
     async def _attach(self) -> bool:
-        """Takes the add-on's worker, if one is listening and is trusted.
+        """Takes the add-on's worker, if one is waiting and proves itself.
 
         **Nothing is asked of the Supervisor**, here or anywhere: not
         whether it exists, not whether the add-on is installed, not
-        whether it is running. Three questions with three answers that
-        can each be wrong, standing in for the one question that cannot
-        be -- is there a worker on the other end of this socket, and does
-        it say hello? An instance with no Supervisor at all simply has no
-        file there, which is the same answer as an add-on nobody
-        installed, and needs no code of its own.
+        whether it is running. Three questions with three answers that can
+        each be wrong, standing in for the one question that cannot be --
+        is there a worker on the other end of this connection, and does it
+        say hello? An instance with no Supervisor at all has nothing
+        waiting, which is the same answer as an add-on nobody installed,
+        and needs no code of its own.
 
-        **What does have code of its own is who answers.** The socket is in
-        ``/share``, which every add-on the owner installed may ask for, and
-        all of them run as root; so its mode keeps out another user and not
-        another add-on, and the kernel cannot tell them apart across two
-        containers. Before a single picture crosses, both ends prove they
-        hold a secret kept where only the configuration directory reaches
-        -- see ``greeting``.
+        **Home Assistant listens and the add-on calls**, and the kernel
+        holds its call until this moment. So there is no connecting out and
+        no waiting for a container that is not there: a door without the
+        add-on finds an empty queue and goes on to start its own worker,
+        for the cost of one syscall.
+
+        The handshake is still run -- see ``greeting`` -- because what
+        answers is handed the frames of somebody's doorstep and its reply
+        becomes a verdict about who is standing at the door, and because
+        the configuration directory is mapped by more than one kind of
+        add-on.
         """
-        if self._waved_off() or not self._offered():
+        if self._waved_off():
             return False
+        listening = self._listening()
+        if listening is None:
+            return False
+        listener, fresh = listening
+        # Whatever is queued, in turn: the first may be an add-on that has
+        # since restarted, and its replacement may be queued behind it.
+        for which in range(QUEUED):
+            link = await self._queued(listener, waiting=fresh and which == 0)
+            if link is None:
+                return False
+            if await self._take(link):
+                return True
+            if self._waved_off():
+                # That one did not simply turn out to be an ended call: it
+                # cost the wait, and the next queued one would cost it
+                # again. A wedged add-on with four calls waiting must not
+                # be four times as expensive as one.
+                return False
+        return False
+
+    async def _queued(
+        self, listener: socket.socket, *, waiting: bool
+    ) -> socket.socket | None:
+        """A call the add-on has already made, or None.
+
+        **Waited for exactly once**, the first time this door listens at
+        all. Until then there was no socket for the add-on to call, so
+        there is nothing queued however well everything is working, and
+        answering "no add-on" would make the first visitor after a restart
+        the one who pays for that. Afterwards a call is always already
+        waiting, and the question costs a syscall.
+
+        A door with no add-on pays that one wait once per restart, and
+        nothing after it.
+        """
+        try:
+            if waiting:
+                async with asyncio.timeout(self._first_call):
+                    link, _unused = await asyncio.get_running_loop().sock_accept(
+                        listener
+                    )
+                    return link
+            return listener.accept()[0]
+        except (BlockingIOError, TimeoutError):
+            # Nobody is waiting. The ordinary answer on most doors.
+            return None
+        except OSError as error:
+            _LOGGER.debug("the add-on's call could not be taken: %s", error)
+            return None
+
+    async def _take(self, link: socket.socket) -> bool:
+        """One queued caller: proved, greeted, and kept -- or let go of."""
         try:
             async with asyncio.timeout(self._attach_timeout):
                 # Read, or written the first time, off the loop: it is a
@@ -660,33 +777,25 @@ class Worker:
                 secret = await self._hass.async_add_executor_job(
                     greeting.secret_at, self._secrets
                 )
-                reader, writer = await asyncio.open_unix_connection(
-                    str(self._addon)
-                )
+                reader, writer = await asyncio.open_unix_connection(sock=link)
                 self._streams = (reader, writer)
                 await greeting.offer(reader.readexactly, writer.write, secret)
                 await self._hello(reader, writer)
-        except (FileNotFoundError, ConnectionRefusedError) as error:
-            # Nobody is listening and the kernel said so at once: the
-            # add-on is stopped, or was never there. It cost a syscall,
-            # so it is asked again at the next question rather than put
-            # off -- an add-on started a minute from now answers a minute
-            # from now.
-            await self._stop()
-            _LOGGER.debug("no face add-on at %s: %s", self._addon, error)
-            return False
         except greeting.Unproven as error:
-            # Loud, and on its own, because this one is not a container
-            # having a bad day. Something is listening where the add-on
-            # listens and cannot prove it is the add-on, and what it would
-            # have been handed is the frames of somebody's doorstep.
+            # An exchange that ended early is an add-on that restarted
+            # while its call was queued: ordinary, and the next one in the
+            # queue may be its replacement. Anything else is something that
+            # held a connection here and could not prove whose it was.
             await self._stop()
+            if error.ended_early:
+                _LOGGER.debug("a queued call to the add-on had ended: %s", error)
+                return False
             self._wave_off()
             _LOGGER.error(
-                "something is listening at %s and it is not the face "
-                "add-on (%s). No picture was sent to it. A worker started "
-                "here will be used for the next %g s",
-                self._addon,
+                "something called the face engine at %s and could not prove "
+                "it was the add-on (%s). No picture was sent to it. A worker "
+                "started here will be used for the next %g s",
+                self._listener_path,
                 error,
                 self._retry,
             )
@@ -703,66 +812,66 @@ class Worker:
             await self._stop()
             self._wave_off()
             _LOGGER.warning(
-                "the face add-on answered %s and then did not work (%s); "
+                "the face add-on called %s and then did not work (%s); "
                 "a worker started here will be used for the next %g s",
-                self._addon,
+                self._listener_path,
                 error,
                 self._retry,
             )
             return False
         self._attached = True
-        _LOGGER.debug("the face add-on's worker answered at %s", self._addon)
+        _LOGGER.debug("the face add-on's worker answered at %s", self._listener_path)
         return True
 
-    def _offered(self) -> bool:
-        """Whether what sits at the add-on's path is worth connecting to.
+    def _listening(self) -> tuple[socket.socket, bool] | None:
+        """The socket the add-on calls, and whether it was just made.
 
-        **The kernel has nothing useful to say about who is on the other
-        end.** ``SO_PEERCRED`` across two containers gives a pid from
-        another namespace and a uid that is root on both sides, so the
-        check that guards the socket we create ourselves does not carry
-        over. What is left is the one property an impostor would have to
-        obtain and the add-on has by construction: the socket and the
-        directory holding it are this user's, and nobody else may write
-        into that directory.
+        Bound late rather than at set-up, so that a door whose owner never
+        turns recognition on never makes one. Kept afterwards: the kernel
+        queues the add-on's call on it, and rebinding would throw that
+        call away.
 
-        It matters because whatever answers here is handed the frames of
-        somebody's doorstep and its reply becomes a verdict about who is
-        standing at the door. A socket anyone on the machine could have
-        put there is not that, and a warning says so rather than the
-        feature quietly running on something else.
+        **Another Home Assistant entry may already own it.** One path, one
+        listener, and the add-on serves one caller at a time anyway. A
+        second door finds the name taken, says so once, and uses a worker
+        of its own -- which is what it would have had before any of this.
         """
+        if self._listener is not None:
+            return self._listener, False
+        path = self._listener_path
         try:
-            there = self._addon.stat()
-            folder = self._addon.parent.stat()
-        except OSError:
-            # The ordinary case on most doors: no add-on, nothing there.
-            return False
-        us = os.geteuid()
-        if not stat.S_ISSOCK(there.st_mode):
-            _LOGGER.warning(
-                "%s is not a socket and was not trusted", self._addon
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if path.exists() and not _answering(path):
+                # Ours, from a Home Assistant that is no longer running.
+                path.unlink()
+            listening = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            listening.bind(str(path))
+            # Set rather than asked for at creation: the umask has a say
+            # there. It keeps out another user; the handshake is what keeps
+            # out another add-on.
+            path.chmod(0o600)
+            listening.listen(QUEUED)
+            listening.setblocking(False)
+        except OSError as error:
+            _LOGGER.info(
+                "the face add-on cannot be waited for at %s (%s); a worker "
+                "started here will be used",
+                path,
+                error,
             )
-            return False
-        if there.st_uid != us or folder.st_uid != us:
-            _LOGGER.warning(
-                "the face add-on's socket at %s is not trusted: it belongs "
-                "to %d in a directory of %d, and we are %d",
-                self._addon,
-                there.st_uid,
-                folder.st_uid,
-                us,
-            )
-            return False
-        if stat.S_IMODE(folder.st_mode) & 0o077:
-            _LOGGER.warning(
-                "the face add-on's socket at %s is not trusted: anybody may "
-                "write into its directory (%o)",
-                self._addon,
-                stat.S_IMODE(folder.st_mode),
-            )
-            return False
-        return True
+            return None
+        self._listener = listening
+        _LOGGER.debug("waiting for the face add-on to call at %s", path)
+        return listening, True
+
+    def _hang_up(self) -> None:
+        """Stops waiting for the add-on, and leaves no name behind."""
+        if self._listener is None:
+            return
+        self._listener.close()
+        self._listener = None
+        with contextlib.suppress(OSError):
+            self._listener_path.unlink()
 
     def _wave_off(self) -> None:
         self._waved = asyncio.get_running_loop().time()
