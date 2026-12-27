@@ -472,3 +472,41 @@ async def test_an_add_on_that_is_there_but_stopped_is_started_not_installed(hass
         assert await supervisor.async_install(hass) is None
     manager.async_install_addon.assert_not_awaited()
     manager.async_start_addon.assert_awaited_once()
+
+
+def test_the_add_on_wears_the_same_badge_as_the_integration():
+    """One thing in the two places Home Assistant shows it.
+
+    The Supervisor reads `icon.png` and `logo.png` from the add-on's own
+    folder in the repository it cloned -- `path_icon` and `path_logo` in
+    `supervisor/apps/model.py` -- so these are the names, and nothing
+    else will do.
+
+    The badge is the one the integration already ships, not a second
+    drawing of it: a logo that drifted would be two products as far as
+    anybody looking at the page is concerned.
+    """
+    from pathlib import Path
+
+    from PIL import Image
+
+    root = Path(__file__).resolve().parents[1]
+    addon = root / "addon" / "imou_vd1_face"
+    brand = root / "custom_components" / "imou_vd1_local" / "brand"
+
+    assert (addon / "icon.png").is_file()
+    assert (addon / "logo.png").is_file()
+    # The logo is the integration's own file, byte for byte.
+    assert (addon / "logo.png").read_bytes() == (brand / "icon.png").read_bytes()
+    # The icon is what Home Assistant's add-on documentation asks for.
+    assert Image.open(addon / "icon.png").size == (128, 128)
+
+
+def test_the_badge_is_not_built_into_the_image():
+    """It is read off the repository, so carrying it is dead weight."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    ignored = (root / "addon" / "imou_vd1_face" / ".dockerignore").read_text()
+
+    assert "*.png" in ignored.splitlines()

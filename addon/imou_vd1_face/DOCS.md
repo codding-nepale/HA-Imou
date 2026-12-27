@@ -184,8 +184,29 @@ simply sits there unused.
 
 **Refusing it is a supported answer.** Do not install it, or stop it, or
 uninstall it: the integration falls back to its own numpy worker and keeps
-working. There is nothing to undo and no setting to put back. If you remove
-it, the socket goes with it — the add-on deletes it on the way out.
+working. There is nothing to undo and no setting to put back. The socket is
+Home Assistant's, not this add-on's, so removing the add-on leaves nothing
+behind.
+
+## Making it look for an update now
+
+The Supervisor keeps its own copy of this repository and re-reads it on its
+own schedule, so a version published a minute ago is not offered a minute
+later. To make it look now:
+
+**Settings → Add-ons → Add-on store → ⋮ → Check for updates.**
+
+That is `POST /store/reload` on the Supervisor: it re-reads every
+repository it has, this one included, and the add-on's new version appears
+in the store. From a terminal the same thing is `ha store reload`.
+
+The badge and this page come from the repository too, so they change with
+that reload — no rebuild, and no new version needed for them.
+
+A **restart of Home Assistant does not do it**, and neither does updating
+the integration through HACS: HACS and the Supervisor read the same
+repository through two entirely separate copies of it, and neither tells
+the other anything.
 
 ## When something is wrong
 

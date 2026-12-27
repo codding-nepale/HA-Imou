@@ -18,3 +18,10 @@
 # Documentation is read on GitHub and in the Supervisor's own page, not from
 # inside the container.
 *.md
+
+# And so is the badge. The Supervisor reads `icon.png` and `logo.png` off
+# the repository it cloned -- for an installed add-on as well as for one in
+# the store, since an installed one resolves its source location from the
+# store entry rather than keeping a copy. Nothing inside the container ever
+# opens them.
+*.png
