@@ -284,6 +284,8 @@
     "try_resembles": "Closest enrolled face: {score}.",
     "try_face_small": "The face measured {px} px across, where the recogniser aligns to 112. Every score here comes from an enlarged crop. Measured at this door, that costs about 0.02 of resemblance — small, but it is not nothing.",
     "try_detail": "{frames} pictures weighed. {spread}.",
+    "try_watching": "The clip, with a box on every face the detector finds as it plays. The verdict below takes a few seconds longer.",
+    "try_no_video": "The clip could not be replayed here. The verdict below is still coming.",
     "try_failed": "This clip could not be tried: {why}",
     "faces_models_ready": "The models are installed, so a photograph offered here is measured before it is kept.",
     "faces_models_missing": "The recognition models are not installed on this machine yet, so a photograph cannot be checked — and an unchecked photograph is not kept.",
@@ -597,6 +599,30 @@
     let problem = null;
     // The names, so a face can be given one without leaving the dialog.
     panel.refreshPeople(false).catch(() => {});
+
+    // The clip, playing, with a box drawn on every face as the engine
+    // finds them -- before the verdict, which takes seconds. Waiting in
+    // front of a line of text was the complaint this answers.
+    try {
+      const where = await panel._hass.callWS({
+        type: `${DOMAIN}/face/watch`,
+        entry_id: panel.entry.entry_id,
+        name: clip.name,
+      });
+      if (!dialog.parentNode) return;
+      body.textContent = "";
+      body.append(
+        h("img", { className: "try-live", alt: "", src: where.url }),
+        h("div", { className: "cal-note", textContent: t("try_watching") }),
+      );
+    } catch (err) {
+      // No replay is a reason to say so, not a reason to stop: the
+      // verdict below is the answer and it is still coming.
+      body.append(
+        h("div", { className: "cal-note", textContent: t("try_no_video") }),
+      );
+    }
+
     try {
       found = await panel._hass.callWS({
         type: `${DOMAIN}/face/try`,
@@ -607,7 +633,11 @@
       problem = (err && err.message) || String(err);
     }
     if (!dialog.parentNode) return; // closed while it ran
-    body.textContent = "";
+    // The video stays: it is what was asked for, and the verdict joins
+    // it underneath rather than replacing it.
+    for (const node of [...body.children]) {
+      if (node.className !== "try-live") node.remove();
+    }
     if (problem) {
       body.append(
         h("ha-alert", { alertType: "error", textContent: t("try_failed", { why: problem }) }),
@@ -2058,6 +2088,9 @@
     .try-outcome { font-size: 1.1em; line-height: 1.4; }
     /* A picture of somebody known is the attack this whole layer is for.
        It never shares a colour with that person walking up. */
+    .try-live { inline-size: 100%; block-size: auto; display: block;
+      border-radius: var(--ha-card-border-radius, 12px);
+      background: #000; }
     .try-outcome.alarming { color: var(--error-color, #db4437); font-weight: 500; }
     .cal-body { display: grid; gap: 10px; }
     .cal-line { line-height: 1.5; }

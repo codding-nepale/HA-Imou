@@ -60,10 +60,15 @@ PANEL_URL_PATH = "imou_vd1_recordings"
 PANEL_MODULE_PATH = "/imou_vd1_local/panel.js"
 # Bumped by hand whenever panel.js changes, like prepare.js's version, so a
 # browser that cached the previous page fetches the new one.
-PANEL_VERSION = "14"
+PANEL_VERSION = "15"
 PANEL_REGISTERED = f"{DOMAIN}_panel"
 MOTION_DATA = f"{DOMAIN}_last_motion"
 SWEEP_EVERY = timedelta(hours=1)
+
+#: How long a signed replay URL is good for. Long enough to open
+#: a clip and watch it twice, short enough that one copied out of
+#: a browser's history is no use by the time anybody finds it.
+WATCH_MINUTES = 10
 
 # <day>/<time>.mp4, exactly what the recorder writes. Anything else is not
 # one of our clips, whatever else it may be.
@@ -132,6 +137,7 @@ async def async_register_panel(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_calibrate_distance)
     websocket_api.async_register_command(hass, ws_calibrate_distance_forget)
     websocket_api.async_register_command(hass, ws_face_try)
+    websocket_api.async_register_command(hass, ws_face_watch)
     websocket_api.async_register_command(
         hass, ws_people_photo_from_sighting
     )
@@ -1058,6 +1064,98 @@ async def ws_calibrate_distance_forget(
     wizard = await _wizard(hass)
     connection.send_result(
         msg["id"], await wizard.forget_distance(hass, entry, recorder)
+    )
+
+
+async def clip_to_watch(hass: HomeAssistant, entry_id: str, name: str):
+    """The replay of one clip, boxed, or ``LookupError``.
+
+    **The same two guards every other clip command makes, in the same
+    order**: the shape of the name first, then that the file it leads to
+    is really under this recorder's own folder. A name off a wire that
+    reaches a path is the oldest hole there is, and this one arrives in a
+    URL rather than in a websocket message, which changes nothing about
+    that.
+    """
+    entry = hass.config_entries.async_get_entry(entry_id)
+    if entry is None:
+        raise LookupError(entry_id)
+    if not _well_formed(name):
+        raise LookupError(name)
+    runtime = (hass.data.get(DOMAIN) or {}).get(entry_id)
+    if runtime is None:
+        raise LookupError(entry_id)
+    recorder = await async_recorder_for(hass, runtime, entry_id)
+    root = recorder.root()
+    if not await hass.async_add_executor_job(_clip_exists, root, name):
+        raise LookupError(name)
+    asking, watching, client = [
+        await hass.async_add_import_executor_job(
+            importlib.import_module, where, __package__
+        )
+        for where in (".face.asking", ".face.watching", ".face.client")
+    ]
+    faces = asking.shared(hass)
+    if faces.worker is None:
+        faces.worker = client.Worker(hass)
+    return watching.over(
+        hass,
+        faces.worker,
+        root / name,
+        await asking._measured_at(hass, runtime, entry),
+        said=_said_of(),
+    )
+
+
+def _said_of():
+    """What is written beside each box: the detector's own confidence.
+
+    A name would be better and costs 89 ms a face on the machine this
+    runs on, which at two faces is more than a frame's worth -- so names
+    belong to the verdict underneath, not to the drawing. What the
+    drawing can say for nothing is how sure the detector was, which is
+    exactly what somebody debugging a door wants to read.
+    """
+
+    def said(row):
+        from .face import overlay
+        from .vision.verdict import LIVE, UNDETERMINED
+
+        score = row[4]
+        shade = overlay.COLOURS[LIVE if score >= 0.7 else UNDETERMINED]
+        return [(f"{score:.2f}", shade)]
+
+    return said
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/face/watch",
+        vol.Required("entry_id"): str,
+        vol.Required("name"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_face_watch(hass: HomeAssistant, connection, msg) -> None:
+    """Where to watch a clip being looked at, as a signed URL.
+
+    Signed and short-lived: an ``<img>`` cannot carry a bearer token, and
+    a secret of our own would be a second thing to get right where Home
+    Assistant already has one.
+    """
+    from homeassistant.components.http.auth import async_sign_path
+
+    entry = hass.config_entries.async_get_entry(msg["entry_id"])
+    if entry is None or not _well_formed(msg["name"]):
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_FOUND, "no such clip"
+        )
+        return
+    path = f"/api/imou_vd1_local/watch/{entry.entry_id}/{msg['name']}"
+    connection.send_result(
+        msg["id"],
+        {"url": async_sign_path(hass, path, timedelta(minutes=WATCH_MINUTES))},
     )
 
 

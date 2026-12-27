@@ -1,0 +1,271 @@
+"""A clip replayed with every face boxed, as fast as it can be drawn.
+
+**Why this exists.** The page used to answer a clip with one still
+picture after fifteen seconds of silence, and on a landing with two
+people on it the picture was empty -- because the run that produces it
+keeps only frames carrying *exactly one* face. That rule belongs to the
+verdict: a verdict is about one face, and "whose pulse is this?" has no
+answer with three people in shot. It does not belong to a view whose
+whole job is to show what the detector saw.
+
+**How it keeps up.** Detection is the expensive thing -- 0.255 s a frame
+at 640, 0.059 at 320, measured on the numpy Home Assistant actually
+runs -- and a clip arrives at about twelve frames a second. So the two
+are not done in step: a task detects, over and over, on **the most
+recent frame there is**, while the playback loop draws the last boxes it
+produced onto every frame. Nothing is queued and nothing waits: on a
+fast machine the boxes are a frame old, on a slow one a third of a
+second, and the video plays at its own speed either way.
+
+That is also what the owner's own earlier project did, and what the
+advice he quoted says: detect every so often, and carry what was found
+between. Here "every so often" is not a number somebody chose; it is
+however often the machine manages.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from pathlib import Path
+from typing import Any, Sequence
+
+from ..const import FACE_TAP_WIDTH
+
+_LOGGER = logging.getLogger(__name__)
+
+#: How long the whole replay may take before it is stopped, however much
+#: is left. A bound on a fault -- an ffmpeg that will not end, a worker
+#: that stopped answering -- and not on the work: a clip is half a minute.
+LONGEST = 300.0
+
+#: The tallest frame this will decode to. A clip is a landing seen
+#: through a peephole; anything this shape is not one, and the frame it
+#: would make is measured in gigabytes.
+TALLEST = 4320
+
+#: What a frame is encoded at for the page. Below about 60 the letters on
+#: the labels start to smear, and above about 85 the bytes double for
+#: nothing a person can see on a doorstep picture.
+QUALITY = 72
+
+
+class WatchError(Exception):
+    """Why a clip could not be replayed, in words to show somebody."""
+
+
+def command(path: Path, width: int = FACE_TAP_WIDTH) -> tuple[str, ...]:
+    """ffmpeg, told to hand the clip over frame by frame as it is.
+
+    ``-fps_mode passthrough`` for the same reason the window read has it:
+    a rawvideo output runs at a constant rate and **duplicates frames** to
+    reach it where the file's own rate is lower, which this camera's
+    clips are. A duplicate is the same picture with a later clock, and
+    drawing it twice would show a face that did not move.
+    """
+    return (
+        "ffmpeg", "-hide_banner", "-nostats", "-loglevel", "error",
+        "-i", str(path), "-an",
+        "-fps_mode", "passthrough",
+        "-vf", f"scale={int(width)}:-2",
+        "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1",
+    )
+
+
+async def shape_of(path: Path, width: int = FACE_TAP_WIDTH) -> tuple[int, int]:
+    """What size the frames will be, asked of ffprobe rather than guessed.
+
+    Worked out from the byte count it would not be: five pictures of one
+    height are also one picture of five times it, and the wrong answer is
+    not an error but a picture of nothing that then gets studied.
+    """
+    process = await asyncio.create_subprocess_exec(
+        "ffprobe", "-v", "error", "-select_streams", "v:0",
+        "-show_entries", "stream=width,height",
+        "-of", "csv=p=0:s=x", str(path),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        async with asyncio.timeout(20.0):
+            said, _ = await process.communicate()
+    except TimeoutError as error:
+        process.kill()
+        await process.wait()
+        raise WatchError("the clip took too long to read") from error
+    try:
+        wide, tall = (int(one) for one in said.decode().strip().split("x"))
+    except (ValueError, UnicodeDecodeError) as error:
+        raise WatchError("the clip did not say what size it is") from error
+    if not (0 < wide <= 8192 and 0 < tall <= 8192):
+        raise WatchError(f"the clip says it is {wide}x{tall}")
+    # The scale filter keeps the aspect and rounds the height to an even
+    # number, which is what `-2` means.
+    out = int(width)
+    high = max(2, round(tall * out / wide / 2) * 2)
+    # The source is bounded above; **the frame this would decode is what
+    # costs memory**, and a clip one pixel wide and eight thousand tall
+    # would make one of gigabytes out of a width of 640.
+    if high > TALLEST:
+        raise WatchError(f"the clip would decode to {out}x{high}")
+    return out, high
+
+
+async def frames_of(path: Path, width: int = FACE_TAP_WIDTH):
+    """Every frame of the clip, in order, as the engine reads them.
+
+    An async generator rather than a list: half a minute of this camera
+    is hundreds of megabytes, and the page is shown the first frame long
+    before the last one is decoded.
+    """
+    import numpy as np
+
+    wide, tall = await shape_of(path, width)
+    block = wide * tall * 3
+    process = await asyncio.create_subprocess_exec(
+        *command(path, width),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+        limit=block * 2,
+    )
+    try:
+        while True:
+            raw = await process.stdout.readexactly(block)
+            frame = np.frombuffer(raw, np.uint8).reshape(tall, wide, 3)
+            frame.flags.writeable = False
+            yield frame
+    except asyncio.IncompleteReadError:
+        return
+    finally:
+        if process.returncode is None:
+            process.kill()
+        await process.wait()
+
+
+class Latest:
+    """The most recent frame, and the last boxes found in one.
+
+    Deliberately not a queue. A queue would make the detector work
+    through a backlog it can never catch up with, and every box it drew
+    would be older than the one before. What is wanted is the opposite:
+    the freshest answer available, however few of them there are.
+    """
+
+    def __init__(self) -> None:
+        self.frame: Any = None
+        self.boxes: list = []
+        self.done = False
+        self.looks = 0
+        self.woken = asyncio.Event()
+
+    def saw(self, frame: Any) -> None:
+        self.frame = frame
+        self.woken.set()
+
+    def over(self) -> None:
+        self.done = True
+        self.woken.set()
+
+
+async def looking(worker: Any, state: Latest, detect: dict | None) -> None:
+    """Detect on the newest frame there is, over and over, until told to stop."""
+    while not state.done:
+        await state.woken.wait()
+        state.woken.clear()
+        frame = state.frame
+        if frame is None or state.done:
+            continue
+        try:
+            found = await worker.watch([frame], detect)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            # A worker that cannot look leaves the last boxes standing and
+            # the clip playing. The page shows what the engine managed; it
+            # does not stop being a video because a model fell over.
+            _LOGGER.debug("VD1: a frame could not be looked at", exc_info=True)
+            await asyncio.sleep(0.5)
+            continue
+        state.boxes = list(found[0]) if found else []
+        state.looks += 1
+
+
+def drawn(frame: Any, boxes: Sequence, said: Any = None, scale: float = 1.0):
+    """``frame`` with each box drawn and labelled, ready to encode.
+
+    ``said`` turns one box into the lines written beside it, so that the
+    same drawing serves a view that knows nobody's name and one that
+    knows everybody's.
+    """
+    import numpy as np
+
+    from ..vision.detect import Face
+    from . import overlay
+
+    if not boxes:
+        return frame
+    marked = []
+    for row in boxes:
+        x, y, wide, tall, score = row
+        face = Face(
+            box=(int(x), int(y), int(wide), int(tall)),
+            score=float(score),
+            landmarks=np.zeros((5, 2), dtype="float32"),
+        )
+        marked.append((face, [] if said is None else list(said(row))))
+    return overlay.draw_each(frame, marked, scale)
+
+
+def encode(frame: Any) -> bytes:
+    """One frame as JPEG. Blue first in, as the whole of ``vision`` counts."""
+    import io
+
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.fromarray(frame[:, :, ::-1]).save(out, "JPEG", quality=QUALITY)
+    return out.getvalue()
+
+
+async def over(
+    hass: Any,
+    worker: Any,
+    path: Path,
+    detect: dict | None = None,
+    said: Any = None,
+    width: int = FACE_TAP_WIDTH,
+):
+    """The clip, frame by frame as JPEG, with what was found drawn on it.
+
+    The detector runs in its own task on whatever frame is newest, and
+    this loop never waits for it: a frame goes out drawn with the last
+    boxes there are. That is what makes a replay play rather than
+    stutter, and it is the one honest way to show a machine that cannot
+    look at every frame in time.
+
+    Drawing and encoding go to a worker thread. They are numpy and
+    libjpeg over a few hundred kilobytes, which is milliseconds -- but
+    milliseconds on the event loop, every frame, is a stuttering Home
+    Assistant.
+    """
+    state = Latest()
+    looker = hass.async_create_background_task(
+        looking(worker, state, detect), "imou_vd1_local_face_watch"
+    )
+    try:
+        async with asyncio.timeout(LONGEST):
+            async for frame in frames_of(path, width):
+                state.saw(frame)
+                yield await hass.async_add_executor_job(
+                    _one, frame, list(state.boxes), said
+                )
+    except TimeoutError as error:
+        raise WatchError("the clip took too long to replay") from error
+    finally:
+        state.over()
+        looker.cancel()
+
+
+def _one(frame: Any, boxes: list, said: Any) -> bytes:
+    """Draw and encode, off the event loop."""
+    return encode(drawn(frame, boxes, said))

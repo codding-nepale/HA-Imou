@@ -687,6 +687,10 @@ def main() -> int:
 SIGHTINGS = "custom_components/imou_vd1_local/face/sightings.py"
 PORTRAIT = "custom_components/imou_vd1_local/portrait.py"
 REPLAY_PY = "custom_components/imou_vd1_local/face/replay.py"
+WATCHING = "custom_components/imou_vd1_local/face/watching.py"
+HTTP_VIEW = "custom_components/imou_vd1_local/http_view.py"
+T_WATCH_VIEW = "tests/face/test_watch_view.py"
+T_WATCHING = "tests/face/test_watching.py"
 T_SIGHTINGS = "tests/face/test_sightings.py"
 T_PORTRAIT = "tests/test_portrait.py"
 T_PANEL_PY = "tests/test_panel.py"
@@ -719,6 +723,41 @@ MUTATIONS += [
      "    _unrecorded_attributes = FACE_PRIVATE",
      "    _unrecorded_attributes = frozenset()",
      "tests/test_face_sensor.py", "audit"),
+    ("watch: only so many replays run at once", HTTP_VIEW,
+     "        if self.at_once.locked():", "        if False:",
+     T_WATCH_VIEW, "audit"),
+    ("watch: a signature is not an admin", HTTP_VIEW,
+     "        if user is None or not user.is_admin:",
+     "        if user is None:", T_WATCH_VIEW, "audit"),
+    ("watch: a giant frame is refused before it is decoded", WATCHING,
+     "    if high > TALLEST:", "    if False:", T_WATCHING, "audit"),
+    ("reply: a box has corners on a screen", PROTOCOL,
+     "            if any(abs(one) > MAX_FACE for one in row[:4]):",
+     "            if False:", T_FACE, "audit"),
+    ("watch: the name is one of ours before it is a url", PANEL,
+     '    if entry is None or not _well_formed(msg["name"]):',
+     "    if entry is None:", T_PANEL_PY, "new"),
+    ("watch: the file is under our own folder", PANEL,
+     "    root = recorder.root()\n"
+     "    if not await hass.async_add_executor_job(_clip_exists, root, name):\n"
+     "        raise LookupError(name)",
+     "    root = recorder.root()", T_PANEL_PY, "audit"),
+    ("watch: watching is admin work", PANEL,
+     "@websocket_api.require_admin\n@websocket_api.websocket_command(\n"
+     '    {\n        vol.Required("type"): f"{DOMAIN}/face/watch",',
+     "@websocket_api.websocket_command(\n"
+     '    {\n        vol.Required("type"): f"{DOMAIN}/face/watch",',
+     T_PANEL_PY, "new"),
+    ("watch: the newest frame, never a backlog", WATCHING,
+     "        state.woken.clear()", "        pass", T_WATCHING, "new"),
+    ("watch: a worker that cannot look leaves a video", WATCHING,
+     "        except Exception:  # noqa: BLE001\n"
+     '            # A worker that cannot look leaves the last boxes standing and',
+     "        except ZeroDivisionError:\n"
+     '            # A worker that cannot look leaves the last boxes standing and',
+     T_WATCHING, "new"),
+    ("watch: ffmpeg is told to invent no frames", WATCHING,
+     '        "-fps_mode", "passthrough",\n', "", T_WATCHING, "new"),
     ("clip: ffmpeg is told to invent no frames", REPLAY_PY,
      '        "-fps_mode", "passthrough",\n', "", T_REPLAY_PY, "new"),
     ("clip: a window at the clip's own rate", REPLAY_PY,

@@ -341,6 +341,8 @@
     "cal_how_far_refused": "Aus diesen beiden Standorten ließ sich keine Entfernung bestimmen: {why}",
     "cal_how_far_forget": "Entfernung verwerfen",
     "cal_distance_measured": "Entfernung an Ihrer Tür bestimmt am {at}.",
-    "try_face_small": "Das Gesicht maß {px} px, wo die Erkennung auf 112 ausrichtet. Jeder Wert hier stammt aus einem vergrößerten Ausschnitt. An dieser Tür gemessen kostet das rund 0,02 an Ähnlichkeit — wenig, aber nicht nichts."
+    "try_face_small": "Das Gesicht maß {px} px, wo die Erkennung auf 112 ausrichtet. Jeder Wert hier stammt aus einem vergrößerten Ausschnitt. An dieser Tür gemessen kostet das rund 0,02 an Ähnlichkeit — wenig, aber nicht nichts.",
+    "try_watching": "Der Clip, mit einem Rahmen um jedes Gesicht, das die Erkennung beim Abspielen findet. Das Urteil darunter dauert ein paar Sekunden länger.",
+    "try_no_video": "Der Clip konnte hier nicht abgespielt werden. Das Urteil darunter kommt trotzdem."
   }
 }

@@ -1557,3 +1557,63 @@ def test_only_frames_the_detector_read_are_described():
 
     assert len(seen["spacings"]) == 2
     assert seen["at"] == stretch.times[2]
+
+
+# -- every face of every frame, for a drawing rather than a verdict ---------
+
+
+def test_a_look_describes_every_face_and_refuses_none():
+    """The one-face rule belongs to the verdict, not to a drawing.
+
+    A verdict is about one face -- whose pulse, whose name? -- and a run
+    with two people on the landing is refused for it. A debug view's
+    whole job is to show what the detector saw, and at this door two or
+    three people is what it usually sees.
+    """
+    module = _load_worker()
+
+    class Crowd:
+        def faces(self, frame):
+            return [
+                SimpleNamespace(box=(10, 20, 30, 40), score=0.91),
+                SimpleNamespace(box=(80, 25, 28, 36), score=0.77),
+            ]
+
+    engine = SimpleNamespace(Detector=lambda found, size: Crowd())
+    frames = [np.zeros((60, 60, 3), np.uint8) for _ in range(3)]
+
+    got = module.watch(engine, (Crowd(), None, object()), {}, frames)
+
+    assert len(got) == 3
+    assert got[0] == [[10.0, 20.0, 30.0, 40.0, 0.91],
+                      [80.0, 25.0, 28.0, 36.0, 0.77]]
+
+
+def test_a_look_never_describes_more_faces_than_the_reply_may_carry():
+    module = _load_worker()
+
+    class Many:
+        def faces(self, frame):
+            return [
+                SimpleNamespace(box=(at, at, 10, 10), score=0.8)
+                for at in range(module.MOST_FACES + 4)
+            ]
+
+    engine = SimpleNamespace(Detector=lambda found, size: Many())
+    got = module.watch(engine, (Many(), None, object()), {}, [np.zeros((8, 8, 3), np.uint8)])
+
+    assert len(got[0]) == module.MOST_FACES
+
+
+def test_a_score_outside_what_a_score_can_be_is_clamped():
+    """The drawing colours by it, and the page shows it as a number."""
+    module = _load_worker()
+
+    class Odd:
+        def faces(self, frame):
+            return [SimpleNamespace(box=(1, 1, 2, 2), score=1.4)]
+
+    engine = SimpleNamespace(Detector=lambda found, size: Odd())
+    got = module.watch(engine, (Odd(), None, object()), {}, [np.zeros((8, 8, 3), np.uint8)])
+
+    assert got[0][0][4] == 1.0

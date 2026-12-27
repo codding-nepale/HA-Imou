@@ -113,6 +113,52 @@ def draw(
     return drawn
 
 
+def draw_each(
+    picture: np.ndarray,
+    marked: Sequence[tuple[Face, Sequence[tuple[str, tuple[int, int, int]]]]],
+    scale: float,
+) -> np.ndarray:
+    """A copy of ``picture`` with **every** face boxed and labelled.
+
+    ``draw`` beside this writes a name only where exactly one face was
+    found, because a verdict is about one face and a verdict written over
+    a landing with three people on it would be a verdict about which of
+    them? That rule belongs to the verdict. It does not belong to a debug
+    view, whose whole job is to show what the engine saw -- and at this
+    door the ordinary case is two or three people, which was the one case
+    the page said nothing about at all.
+
+    Each face comes with its own lines and their colours, so one may be
+    green and named while the next is red and unnamed. A face with no
+    lines is boxed in white and left alone.
+    """
+    if not (math.isfinite(scale) and scale > 0):
+        raise ValueError(f"the scale must be a positive number, not {scale!r}")
+    drawn = picture.copy()
+    if not marked:
+        return drawn
+    height, width = drawn.shape[:2]
+    line = max(2, width // 480)
+    for face, lines in marked:
+        colour = lines[0][1] if lines else _NAME
+        x, y, wide, tall = (round(one * scale) for one in face.box)
+        _fill(drawn, x, y, x + wide, y + line, colour)
+        _fill(drawn, x, y + tall - line, x + wide, y + tall, colour)
+        _fill(drawn, x, y, x + line, y + tall, colour)
+        _fill(drawn, x + wide - line, y, x + wide, y + tall, colour)
+        if not lines:
+            continue
+        if x + wide <= 0 or y + tall <= 0 or x >= width or y >= height:
+            continue  # no box to be seen, so nothing to write beside it
+        _label(
+            drawn,
+            [(_plain(text)[:_LONGEST_NAME], shade) for text, shade in lines],
+            x,
+            y,
+        )
+    return drawn
+
+
 def _label(
     drawn: np.ndarray,
     lines: list[tuple[str, tuple[int, int, int]]],

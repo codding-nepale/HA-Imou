@@ -41,6 +41,12 @@ MAX_PAYLOAD = 1 << 28
 # a request nobody wrote must not fall through to the one that judges.
 VERDICT = "verdict"
 SCORES = "scores"
+#: Detection alone, over a run of frames, with every face's box sent back
+#: for drawing. Not a judgement: nothing is named, nothing is called
+#: living, and nothing is refused for having two people in it. A debug
+#: view's whole job is to show what the detector saw, and at this door
+#: what it usually sees is more than one person.
+BOXES = "boxes"
 
 # The largest face a reading may claim, in the pixels of the frame it was
 # found in. Far above any picture this camera makes, and finite, which is
@@ -225,6 +231,22 @@ def request(light: str, bars: Any, detect: dict | None = None) -> dict:
     }
 
 
+def boxes_request(detect: dict | None = None) -> dict:
+    """The header of a look: every face of every frame, and no verdict.
+
+    The same ``detect`` shape a verdict carries, for the same reason --
+    a drawing that used another threshold than the door does would be a
+    picture of a different machine.
+    """
+    return {
+        "kind": BOXES,
+        "detect": {
+            "threshold": None if detect is None else detect.get("threshold"),
+            "size": None if detect is None else detect.get("size"),
+        },
+    }
+
+
 def scores_request(sizes: Sequence[int]) -> dict:
     """The header of a calibration: detection only, and nothing judged.
 
@@ -243,6 +265,35 @@ LONGEST_VECTOR = 1024
 #: How many faces one frame may be described with. A doorstep holds one
 #: or two people.
 MOST_FACES = 6
+
+
+def boxes_from_header(data: Any) -> list[list[tuple[float, float, float, float, float]]]:
+    """A box for every face of every frame, or ``ProtocolError``.
+
+    One list a frame, oldest first; each row is ``x, y, width, height``
+    in the pixels of the frame that was sent, and the detector's own
+    score. Every number is checked: this becomes a rectangle drawn over a
+    picture of somebody's doorstep, and the worker is the less trusted of
+    the two sides.
+    """
+    if not isinstance(data, dict):
+        raise ProtocolError(f"not what was seen: {data!r:.200}")
+    frames = data.get("boxes")
+    if not isinstance(frames, list) or len(frames) > MOST_SPACINGS:
+        raise ProtocolError(f"not boxes for a run: {frames!r:.80}")
+    out = []
+    for one in frames:
+        rows = _rows(one or [], 5, "a box")
+        for row in rows:
+            if not 0.0 <= row[4] <= 1.0:
+                raise ProtocolError(f"not a score: {row[4]!r:.40}")
+            # The same bound the other reply puts on a box, for the same
+            # reason: these become rectangles drawn over a picture, and a
+            # corner a thousand screens away is not one.
+            if any(abs(one) > MAX_FACE for one in row[:4]):
+                raise ProtocolError(f"not a box: {row!r:.80}")
+        out.append([tuple(row) for row in rows])
+    return out
 
 
 def seen_from_header(data: Any) -> dict:

@@ -575,3 +575,52 @@ def test_a_vouch_that_is_not_a_yes_or_a_no_is_refused(vouched):
 def test_a_reply_that_says_nothing_vouches_for_nothing():
     """Absent is not a pass. The two sides ship together."""
     assert protocol.seen_from_header(_seen())["vouched"] is False
+
+
+def test_a_box_for_every_face_of_every_frame_comes_back():
+    got = protocol.boxes_from_header(
+        {"boxes": [[[1, 2, 3, 4, 0.9], [5, 6, 7, 8, 0.5]], []]}
+    )
+
+    assert got == [[(1.0, 2.0, 3.0, 4.0, 0.9), (5.0, 6.0, 7.0, 8.0, 0.5)], []]
+
+
+@pytest.mark.parametrize(
+    "boxes",
+    [
+        "a box",
+        [[[1, 2, 3, 4]]],
+        [[[1, 2, 3, 4, "nine"]]],
+        [[[1, 2, 3, 4, 1.5]]],
+        [[[1, 2, 3, 4, -0.1]]],
+        [[[1, 2, 3, 4, float("nan")]]],
+        [[]] * (protocol.MOST_SPACINGS + 1),
+    ],
+)
+def test_boxes_that_are_not_boxes_are_refused(boxes):
+    with pytest.raises(protocol.ProtocolError):
+        protocol.boxes_from_header({"boxes": boxes})
+
+
+def test_a_look_asks_at_the_doors_own_threshold_and_size():
+    """A drawing made with other bars than the door uses is a picture of
+    a different machine."""
+    asked = protocol.boxes_request({"threshold": 0.7, "size": 640})
+
+    assert asked == {"kind": protocol.BOXES,
+                     "detect": {"threshold": 0.7, "size": 640}}
+    assert protocol.boxes_request()["detect"] == {"threshold": None, "size": None}
+
+
+@pytest.mark.parametrize(
+    "box",
+    [
+        [protocol.MAX_FACE + 1, 2, 3, 4, 0.9],
+        [1, -(protocol.MAX_FACE + 1), 3, 4, 0.9],
+        [1, 2, protocol.MAX_FACE * 2, 4, 0.9],
+    ],
+)
+def test_a_box_with_a_corner_off_every_screen_is_refused(box):
+    """These become rectangles drawn over a picture of a doorstep."""
+    with pytest.raises(protocol.ProtocolError, match="not a box"):
+        protocol.boxes_from_header({"boxes": [[box]]})

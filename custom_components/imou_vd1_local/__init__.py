@@ -21,6 +21,7 @@ from .const import (
     cloud_region,
     CONF_APP_ID,
     FACE_MODELS,
+    WATCH_VIEW,
     CONF_APP_SECRET,
     CONF_COOLDOWN,
     CONF_MAX_WAKES_PER_HOUR,
@@ -149,10 +150,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # HTTP view that serves the MPEG-TS stream; go2rtc / HA's stream read it.
     import secrets
 
-    from .http_view import VD1AssistantStreamView, VD1StreamView
+    from .http_view import VD1AssistantStreamView, VD1StreamView, VD1WatchView
 
     token = secrets.token_urlsafe(24)
     hass.http.register_view(VD1StreamView(token, stream))
+    # One replay view for the whole integration, not one a door: its URL
+    # carries the entry, and Home Assistant refuses a second view under a
+    # name it already knows.
+    if not hass.data.get(WATCH_VIEW):
+        hass.data[WATCH_VIEW] = True
+        hass.http.register_view(VD1WatchView())
     # Second endpoint, re-encoded to what voice assistants expect. Same
     # token, same pipeline; it only runs when something actually reads it.
     hass.http.register_view(VD1AssistantStreamView(token, stream))

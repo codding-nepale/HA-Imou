@@ -740,6 +740,11 @@ FACE_EVENT = f"{DOMAIN}_face"
 #: long as the owner keeps their history.
 FACE_SIGNAL = f"{DOMAIN}_face_seen"
 
+#: Set once the one replay view is registered. Its URL carries
+#: the entry, so a second door needs no second view -- and Home
+#: Assistant refuses a view under a name it already knows.
+WATCH_VIEW = f"{DOMAIN}_watch_view"
+
 #: What the bus never carries. The event says **what happened**: a living
 #: person, a photograph, nothing decided. It does not say **who**, because
 #: a timestamped row per sighting naming a person is a record of a

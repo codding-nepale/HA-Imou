@@ -254,6 +254,81 @@ class Worker:
             why = f"{type(error).__name__}: {error}"
         raise ScoringFailed(_cut(f"the frames could not be scored: {why}"))
 
+    async def watch(
+        self, frames: Sequence[np.ndarray], detect: dict | None = None
+    ) -> list[list[tuple[float, float, float, float, float]]]:
+        """Every face of every frame, boxed, and nothing judged.
+
+        For a debug view: no liveness, no identity, and **no one-face
+        rule**. A verdict is about one face and refuses a landing with
+        three people on it; a drawing is about what the detector saw, and
+        two or three people is what it usually sees at this door.
+
+        Raises, like ``score`` and unlike ``ask``: somebody is watching a
+        picture and a reason beats a frozen image.
+        """
+        try:
+            self._check(frames, [0.0] * len(frames))
+            self._pending += 1
+            self._disarm()
+            try:
+                async with self._turn:
+                    return await self._exchange_boxes(frames, detect)
+            finally:
+                self._pending -= 1
+                self._arm()
+        except _Refusal as refusal:
+            why = str(refusal)
+        # Cancellation is not an Exception and goes through untouched.
+        except Exception as error:
+            _LOGGER.debug("the face worker's exchange failed", exc_info=True)
+            why = f"{type(error).__name__}: {error}"
+        raise ScoringFailed(_cut(f"the frames could not be looked at: {why}"))
+
+    async def _exchange_boxes(
+        self, frames: Sequence[np.ndarray], detect: dict | None
+    ) -> list[list[tuple[float, float, float, float, float]]]:
+        """One look and its answer. The caller holds the turn."""
+        if self._closed:
+            raise _Refusal("the worker has been closed")
+        try:
+            if self.pid is None or self._streams[0].at_eof():
+                await self._stop()
+                await self._start()
+            self._number += 1
+            timeout = self._answer_base + FACE_SCORE_PER_FRAME * len(frames)
+            header = {
+                **protocol.boxes_request(detect),
+                "id": self._number,
+                "budget": int(timeout) + 10,
+            }
+            try:
+                reply, _ = await self._connection.ask(
+                    header,
+                    frames,
+                    timeout=timeout,
+                    max_header=FACE_MAX_REPLY_HEADER,
+                )
+            except protocol.ProtocolError as error:
+                raise _Refusal(await self._what_happened(error, timeout)) from error
+            if reply.get("id") != self._number:
+                raise _Refusal(
+                    "the worker answered another question, and its answer "
+                    "was discarded"
+                )
+            if "refused" not in reply:
+                boxes = protocol.boxes_from_header(reply)
+                if len(boxes) != len(frames):
+                    raise _Refusal(
+                        f"asked about {len(frames)} frames and was told "
+                        f"about {len(boxes)}"
+                    )
+                return boxes
+        except BaseException:
+            await self._stop()
+            raise
+        raise _Refusal(str(reply["refused"]))
+
     async def _exchange_scores(
         self, frames: Sequence[np.ndarray], sizes: Sequence[int]
     ) -> dict[int, list[Reading]]:

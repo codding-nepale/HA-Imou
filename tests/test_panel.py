@@ -937,6 +937,9 @@ async def test_every_face_command_is_an_administrators(
             {"entry_id": "any", "near_metres": 0.4, "far_metres": 6.0},
         ),
         ("face/calibrate/distance/forget", {"entry_id": "any"}),
+        # Watching the engine work on a recording of the landing is the
+        # same kind of looking as everything else behind this door.
+        ("face/watch", {"entry_id": "any", "name": "2026-12-27/10-31-06.mp4"}),
         # A face off the peephole is a photograph like any other, and is
         # kept behind the same door.
         (
@@ -1362,8 +1365,8 @@ def test_the_page_and_the_version_the_browser_caches_it_by_move_together():
     """
     digest = hashlib.sha256(PAGE.read_bytes()).hexdigest()
     assert (panel_module.PANEL_VERSION, digest) == (
-        "14",
-        "5d9949d5e701757ef461ac9d0799a6aaf1bbee4c55419ad655aaf1cb8d299d76",
+        "15",
+        "525157e63054ba4587f1d7a41035cf9e1af8f1c633c4295f22eceb3780fd7512",
     ), "panel.js changed: bump PANEL_VERSION and pin the new digest here"
 
 
@@ -2395,3 +2398,90 @@ async def test_a_sighting_at_one_door_is_not_a_sighting_at_another(
     )
 
     assert reply["error"]["message"] == "sighting_gone"
+
+
+# -- watching a clip being looked at ------------------------------------------
+
+
+async def test_where_to_watch_a_clip_is_a_signed_short_lived_url(
+    hass, hass_ws_client, entry, media
+):
+    """An `<img>` cannot carry a bearer token.
+
+    Home Assistant mints signed URLs tied to the asking user for exactly
+    this, so there is no second secret of ours to get right.
+    """
+    client = await hass_ws_client(hass)
+
+    reply = await call(
+        client, "face/watch", entry_id=entry.entry_id,
+        name="2026-12-27/10-31-06.mp4",
+    )
+
+    assert reply["success"], reply
+    url = reply["result"]["url"]
+    assert url.startswith(
+        f"/api/imou_vd1_local/watch/{entry.entry_id}/2026-12-27/10-31-06.mp4"
+    )
+    assert "authSig=" in url
+
+
+@pytest.mark.parametrize(
+    "name", ["", "..", "../../etc/passwd", "2026-12-27/../../x.mp4", "x.txt"]
+)
+async def test_a_name_that_is_not_a_clip_never_reaches_a_url(
+    hass, hass_ws_client, entry, media, name
+):
+    """A name off a wire that reaches a path is the oldest hole there is.
+
+    It arrives in a URL here rather than in a websocket message, which
+    changes nothing about that.
+    """
+    client = await hass_ws_client(hass)
+
+    reply = await call(client, "face/watch", entry_id=entry.entry_id, name=name)
+
+    assert not reply["success"]
+    assert reply["error"]["code"] == "not_found"
+
+
+async def test_watching_a_clip_of_another_door_says_nothing(
+    hass, hass_ws_client, entry, media
+):
+    client = await hass_ws_client(hass)
+
+    reply = await call(
+        client, "face/watch", entry_id="nobody", name="2026-12-27/10-31-06.mp4"
+    )
+
+    assert reply["error"]["code"] == "not_found"
+
+
+async def test_a_clip_that_is_not_there_is_not_replayed(hass, entry, media):
+    """The second of the two guards, which only the URL path reaches.
+
+    The command that mints the URL checks the shape of the name; whether
+    the file it leads to is really under this recorder's own folder is
+    checked where the file is opened, because between the two a name can
+    become a symlink.
+    """
+    with pytest.raises(LookupError) as refused:
+        await panel_module.clip_to_watch(
+            hass, entry.entry_id, "2026-12-27/23-59-59.mp4"
+        )
+
+    # The *file* is what was refused, not the door: a test that only
+    # asserts an absence passes just as well when the thing could never
+    # have appeared.
+    assert str(refused.value) == "2026-12-27/23-59-59.mp4"
+
+
+async def test_a_clip_of_a_door_that_is_not_set_up_is_not_replayed(
+    hass, entry, media
+):
+    with pytest.raises(LookupError) as refused:
+        await panel_module.clip_to_watch(
+            hass, "nobody", "2026-12-27/10-31-06.mp4"
+        )
+
+    assert str(refused.value) == "nobody"

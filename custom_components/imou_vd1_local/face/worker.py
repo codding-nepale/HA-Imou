@@ -222,11 +222,16 @@ async def _serve(protocol, path, confinement, engine, open_models) -> int:
                 # exist. Both ends of this socket ship together, so there
                 # is no older asker to be kind to.
                 kind = header.get("kind")
-                if kind not in (protocol.VERDICT, protocol.SCORES):
+                if kind not in (protocol.VERDICT, protocol.SCORES,
+                                protocol.BOXES):
                     raise ValueError(f"no such request as {kind!r:.40}")
                 if models is None:
                     models = open_models()
-                if kind == protocol.SCORES:
+                if kind == protocol.BOXES:
+                    await send(
+                        {"id": number, "boxes": watch(engine, models, header, frames)}
+                    )
+                elif kind == protocol.SCORES:
                     await send(
                         {"id": number, "scores": score(engine, models, header, frames)}
                     )
@@ -337,6 +342,34 @@ class _At:
 
     def faces(self, frame):
         return self._detector.faces(frame, threshold=self._threshold)
+
+
+def watch(engine, models, header: dict, frames: list) -> list:
+    """Every face of every frame, boxed, and nothing judged.
+
+    **The one-face rule does not apply here and must not.** A verdict is
+    about one face: whose pulse, whose stirring, whose name? A *drawing*
+    is about what the detector saw, and at this door what it usually sees
+    is two or three people on a landing. Refusing to describe them was
+    how a page meant to show the engine's work came to show nothing at
+    all.
+
+    At the door's own threshold and size, because a drawing made with
+    other bars than the door uses is a picture of a different machine.
+    """
+    detector = _measured(engine, models, header)
+    out = []
+    for frame in frames:
+        seen = detector.faces(frame)
+        out.append([
+            [
+                float(one.box[0]), float(one.box[1]),
+                float(one.box[2]), float(one.box[3]),
+                float(min(max(one.score, 0.0), 1.0)),
+            ]
+            for one in seen[:MOST_FACES]
+        ])
+    return out
 
 
 def _measured(engine, models, header: dict):

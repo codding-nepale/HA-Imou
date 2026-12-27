@@ -435,3 +435,79 @@ async def test_the_debug_camera_puts_itself_where_a_run_can_find_it(
     # Gone with the entity: the option is off, the camera does not exist,
     # and nothing has anywhere to draw.
     assert device not in hass.data[FACE_DEBUG_DATA]
+
+
+# -- a label on every face, not only on a lone one ---------------------------
+
+
+def _face_at(x, y, side=40):
+    from custom_components.imou_vd1_local.vision.detect import Face
+
+    return Face(
+        box=(x, y, side, side),
+        score=0.9,
+        landmarks=np.zeros((5, 2), dtype=np.float32),
+    )
+
+
+def test_every_face_is_boxed_and_every_one_is_named():
+    """The debug view's whole job, and the old one could not do it.
+
+    `draw` writes a name only where exactly one face was found, because a
+    verdict is about one face. A landing with three people on it is the
+    ordinary case at this door, and it was the one case where the page
+    said nothing at all.
+    """
+    picture = np.zeros((200, 400, 3), np.uint8)
+
+    drawn = overlay.draw_each(
+        picture,
+        [
+            (_face_at(20, 60), [("Adam", overlay.COLOURS["live"])]),
+            (_face_at(220, 60), [("Rebecca", overlay.COLOURS["spoof"])]),
+        ],
+        scale=1.0,
+    )
+
+    assert drawn is not picture and drawn.shape == picture.shape
+    # Both boxes drawn, each in its own colour.
+    assert tuple(drawn[60, 25]) == overlay.COLOURS["live"]
+    assert tuple(drawn[60, 225]) == overlay.COLOURS["spoof"]
+    # And something written above each of them.
+    assert drawn[:60, :200].any() and drawn[:60, 200:].any()
+
+
+def test_a_face_with_nothing_to_say_is_still_boxed():
+    picture = np.zeros((200, 400, 3), np.uint8)
+
+    drawn = overlay.draw_each(picture, [(_face_at(20, 60), [])], scale=1.0)
+
+    assert tuple(drawn[60, 25]) == overlay._NAME
+    # Nothing written above it.
+    assert not drawn[:55, :].any()
+
+
+def test_nothing_seen_is_the_picture_itself():
+    picture = np.full((40, 40, 3), 7, np.uint8)
+
+    drawn = overlay.draw_each(picture, [], scale=1.0)
+
+    assert drawn is not picture and (drawn == 7).all()
+
+
+def test_the_boxes_are_scaled_to_the_picture_they_are_drawn_on():
+    """The engine reads a narrow copy; the page shows a wide one."""
+    picture = np.zeros((400, 800, 3), np.uint8)
+
+    drawn = overlay.draw_each(
+        picture, [(_face_at(20, 60), [("x", overlay._NAME)])], scale=2.0
+    )
+
+    assert tuple(drawn[120, 50]) == overlay._NAME
+    assert not drawn[120, 20].any()
+
+
+@pytest.mark.parametrize("scale", [0.0, -1.0, float("nan"), float("inf")])
+def test_a_scale_that_is_not_one_is_refused(scale):
+    with pytest.raises(ValueError, match="positive number"):
+        overlay.draw_each(np.zeros((8, 8, 3), np.uint8), [], scale=scale)

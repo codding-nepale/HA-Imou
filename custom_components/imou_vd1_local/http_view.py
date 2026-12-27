@@ -169,6 +169,90 @@ async def async_feed(stream: VD1Stream, proc: asyncio.subprocess.Process) -> Non
             proc.stdin.close()
 
 
+class VD1WatchView(HomeAssistantView):
+    """Replays one clip as a stream of pictures, each with its faces boxed.
+
+    **Why a stream of pictures and not a video file.** Encoding a video
+    means finishing before anything is shown, and the thing to show is
+    precisely that the engine is working: boxes appearing on people as
+    the clip plays. ``multipart/x-mixed-replace`` is what a browser
+    renders in an ``<img>`` without a player, a codec or a script, and
+    it begins the moment the first frame is drawn.
+
+    Behind a **signed path** rather than a secret of our own. An ``<img>``
+    cannot carry a bearer token, and Home Assistant already mints
+    short-lived signed URLs tied to the asking user for exactly this.
+    """
+
+    url = "/api/imou_vd1_local/watch/{entry_id}/{name:.+}"
+    name = "api:imou_vd1_local:watch"
+    requires_auth = True
+
+    #: **How many replays may run at once, for the whole instance.** A
+    #: signed URL is a bearer capability for ten minutes: whoever holds
+    #: one -- out of a proxy log, a screenshot, a shared screen -- can
+    #: open it again. Each replay forks an ffmpeg, holds tens of
+    #: megabytes of raw frames and queues a draw on **Home Assistant's
+    #: own executor**, the one every other integration uses. Two is one
+    #: more than anybody watches at a time, and a hundred is a denial of
+    #: service against the whole house.
+    at_once = asyncio.Semaphore(2)
+
+    async def get(
+        self, request: web.Request, entry_id: str, name: str
+    ) -> web.StreamResponse:
+        hass = request.app["hass"]
+        user = request.get("hass_user")
+        # Admin, like every other door onto the recogniser's innards. The
+        # signature proves who asked; this decides whether they may.
+        if user is None or not user.is_admin:
+            raise web.HTTPNotFound
+        if self.at_once.locked():
+            # Before any work at all: refusing after forking an ffmpeg
+            # would be the cost without the video. And said rather than
+            # queued -- a page waiting behind two other replays looks
+            # exactly like the fault this change was written to fix.
+            raise web.HTTPServiceUnavailable(
+                text="too many replays are already running"
+            )
+        from .panel import clip_to_watch
+
+        try:
+            ready = await clip_to_watch(hass, entry_id, name)
+        except LookupError:
+            raise web.HTTPNotFound from None
+
+        response = web.StreamResponse(
+            headers={
+                "Content-Type": "multipart/x-mixed-replace; boundary=frame",
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            }
+        )
+        async with self.at_once:
+            await response.prepare(request)
+            try:
+                # Closed here rather than whenever the garbage collector
+                # gets to it: the `finally` inside it is what kills the
+                # ffmpeg and stops the looking, and a reader that walks
+                # away must not leave either running.
+                async with contextlib.aclosing(ready) as pictures:
+                    async for picture in pictures:
+                        await response.write(
+                            b"--frame\r\nContent-Type: image/jpeg\r\n"
+                            b"Content-Length: " + str(len(picture)).encode()
+                            + b"\r\n\r\n" + picture + b"\r\n"
+                        )
+            except (ConnectionResetError, asyncio.CancelledError):
+                raise
+            except Exception:  # noqa: BLE001
+                # The page is watching a video. A fault here ends it; it
+                # does not deserve a traceback in a log nobody reads, and
+                # there is nothing to say to a response already half sent.
+                _LOGGER.debug("VD1: a clip replay ended early", exc_info=True)
+        return response
+
+
 class VD1StreamView(HomeAssistantView):
     """Streams MPEG-TS from one VD1 pipeline."""
 
