@@ -1114,6 +1114,7 @@ async def clip_to_watch(hass: HomeAssistant, entry_id: str, name: str):
         root / name,
         await asking._measured_at(hass, runtime, entry),
         said=_said_of(),
+        naming=_naming_for(hass, entry),
     )
 
 
@@ -1164,6 +1165,7 @@ async def live_to_watch(hass: HomeAssistant, entry_id: str):
         since,
         await asking._measured_at(hass, runtime, entry),
         said=_said_of(),
+        naming=_naming_for(hass, entry),
         # Asked every frame, not once: always-on video can be turned off
         # while somebody is watching, and asked once this would hold a
         # battery peephole awake for five minutes after the switch.
@@ -1172,24 +1174,76 @@ async def live_to_watch(hass: HomeAssistant, entry_id: str):
 
 
 def _said_of():
-    """What is written beside each box: the detector's own confidence.
+    """What is written beside each box: who it is, and whether it is real.
 
-    A name would be better and costs 89 ms a face on the machine this
-    runs on, which at two faces is more than a frame's worth -- so names
-    belong to the verdict underneath, not to the drawing. What the
-    drawing can say for nothing is how sure the detector was, which is
-    exactly what somebody debugging a door wants to read.
+    *"il mette unkonwn ou le nom de la personne si connue en db et si
+    elle est fake passe en rouge et met fake"*.
+
+    So three things, in this order of importance:
+
+    **Red and FAKE** where the spoof model looked at that face and
+    refused it. The name is written underneath in the same red, because a
+    photograph of somebody who lives here is exactly the case worth
+    reading, and "FAKE" alone would leave you wondering whose photograph.
+
+    **The name** where the face is certainly somebody enrolled.
+    Certainly, and not merely resembling: a face that *looks like* a
+    resident is a sentence a box on a video cannot carry.
+
+    **UNKNOWN** otherwise, which includes a face nobody could be compared
+    against. Amber where the spoof model could say nothing at all, so
+    that a face it never managed to weigh is not drawn as a living one.
+
+    The detector's own confidence stays, under the rest: it is what
+    somebody debugging a door reads when the boxes are in odd places, and
+    losing it to gain a name would be a trade rather than a gain.
     """
 
     def said(row):
+        from .const import FACE_LIVE_ENOUGH
         from .face import overlay
-        from .vision.verdict import LIVE, UNDETERMINED
+        from .vision.verdict import LIVE, SPOOF, UNDETERMINED
 
-        score = row[4]
-        shade = overlay.COLOURS[LIVE if score >= 0.7 else UNDETERMINED]
-        return [(f"{score:.2f}", shade)]
+        score, live = row[4], row[5]
+        name = row[6] if len(row) > 6 else None
+        if live < 0.0:
+            shade = overlay.COLOURS[UNDETERMINED]
+            lines = [(name or "UNKNOWN", shade)]
+        elif live < FACE_LIVE_ENOUGH:
+            shade = overlay.COLOURS[SPOOF]
+            lines = [("FAKE", shade), (name or "UNKNOWN", shade)]
+        else:
+            shade = overlay.COLOURS[LIVE]
+            lines = [(name or "UNKNOWN", shade)]
+        return [*lines, (f"{score:.2f}", shade)]
 
     return said
+
+
+def _naming_for(hass: HomeAssistant, entry):
+    """Who each face is, asked once a look and never of the worker.
+
+    The worker sends a vector a face and is never told who lives here.
+    This is where the comparison happens, against the people enrolled on
+    this machine, with the same two bars a run at the door uses --
+    ``asking.naming_each`` is that one answer, so a drawing cannot
+    disagree with the verdict underneath it.
+    """
+
+    async def naming(rows, vectors):
+        from .face import asking
+
+        if not rows:
+            return rows
+        names = await asking.naming_each(
+            hass, entry, asking.runtime_of(hass, entry), vectors
+        )
+        return [
+            (*row, names[at] if at < len(names) else None)
+            for at, row in enumerate(rows)
+        ]
+
+    return naming
 
 
 @websocket_api.require_admin

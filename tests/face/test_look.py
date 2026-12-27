@@ -868,3 +868,71 @@ async def test_a_name_really_is_drawn_when_they_really_were_there(
 
     [(_faces, _verdict, name, _width, _captured)] = debug_camera.sightings
     assert name == "Maman"
+
+
+# -- the names written on the debug drawing ---------------------------------
+
+
+async def test_a_resemblance_is_never_drawn_as_a_name(
+    hass, entry, source, worker, decoder, fetched, monkeypatch
+):
+    """The live view names faces now, and under the same rule as the rest.
+
+    "Probably maman" is a sentence a box on a video cannot carry: all
+    anybody reads is the name. So the drawing shows nobody, exactly as
+    the verdict publishes nobody.
+    """
+    from custom_components.imou_vd1_local.face import asking, naming
+
+    person_id = await _enrolled(hass, "Rebecca")
+
+    def unsure(vector, enrolled, certain, doubt):
+        return naming.Named(person_id, 0.60, certain=False), 0.60
+
+    monkeypatch.setattr(naming, "closest", unsure)
+
+    assert await asking.naming_each(hass, entry, None, [[1.0, 0.0]]) == [None]
+
+
+async def test_a_sure_match_is_drawn_with_their_name(
+    hass, entry, source, worker, decoder, fetched, monkeypatch
+):
+    from custom_components.imou_vd1_local.face import asking, naming
+
+    person_id = await _enrolled(hass, "Rebecca")
+
+    def sure(vector, enrolled, certain, doubt):
+        return naming.Named(person_id, 0.95, certain=True), 0.95
+
+    monkeypatch.setattr(naming, "closest", sure)
+
+    assert await asking.naming_each(hass, entry, None, [[1.0, 0.0]]) == ["Rebecca"]
+
+
+async def test_a_face_with_no_vector_is_nobody_rather_than_compared(
+    hass, entry, source, worker, decoder, fetched, monkeypatch
+):
+    """An empty vector is a face SFace could not read, not a stranger.
+
+    Noted rather than raised: the comparison is wrapped in a broad
+    ``except`` so that one unreadable face cannot stop a drawing, and an
+    assertion raised in there would be swallowed with the rest. A
+    mutation run is what showed this test passing either way.
+    """
+    from custom_components.imou_vd1_local.face import asking, naming
+
+    compared = []
+
+    def note(vector, enrolled, certain, doubt):
+        compared.append(vector)
+        return None, 0.0
+
+    monkeypatch.setattr(naming, "closest", note)
+
+    # One face read, one not: all of them unread and the whole frame is
+    # given up on before this, which is a different guard and the one a
+    # mutation run caught this test standing in for.
+    assert await asking.naming_each(hass, entry, None, [[1.0, 0.0], []]) == [
+        None, None
+    ]
+    assert len(compared) == 1, "a face with no vector was compared against people"

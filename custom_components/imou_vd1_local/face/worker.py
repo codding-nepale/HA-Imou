@@ -233,8 +233,9 @@ async def _serve(protocol, path, confinement, engine, open_models) -> int:
                 if models is None:
                     models = open_models()
                 if kind == protocol.BOXES:
+                    boxes, vectors = watch(engine, models, header, frames)
                     await send(
-                        {"id": number, "boxes": watch(engine, models, header, frames)}
+                        {"id": number, "boxes": boxes, "vectors": vectors}
                     )
                 elif kind == protocol.SCORES:
                     await send(
@@ -476,8 +477,8 @@ def _over(one, other) -> float:
     return both / whole if whole > 0 else 0.0
 
 
-def watch(engine, models, header: dict, frames: list) -> list:
-    """Every face of every frame, boxed, and nothing judged.
+def watch(engine, models, header: dict, frames: list) -> tuple[list, list]:
+    """Every face of every frame: boxed, weighed for life, and vectored.
 
     **The one-face rule does not apply here and must not.** A verdict is
     about one face: whose pulse, whose stirring, whose name? A *drawing*
@@ -488,9 +489,31 @@ def watch(engine, models, header: dict, frames: list) -> list:
 
     At the door's own threshold and size, because a drawing made with
     other bars than the door uses is a picture of a different machine.
+
+    **What each face costs, and why it is paid now.** A box alone is the
+    detector. A name needs SFace and a "fake" needs the spoof model, and
+    on numpy those are 89 ms and 31 ms a face -- which is why this used to
+    send boxes and nothing else, and the drawing wrote the detector's own
+    confidence beside each. Under the add-on they are about 4 ms and 2 ms,
+    so at two faces a look goes from 40 ms to 60 ms and the page can say
+    who somebody is instead of how sure the detector was. A door without
+    the add-on pays the old price and refreshes its boxes about half as
+    often; it still draws every face, and the loop already rests as long
+    as its last look took.
+
+    **Nobody is named here.** The vector comes back and the integration
+    compares it, because who lives in this house is not the worker's
+    business and the worker has never been told. A face whose vector or
+    whose liveness could not be had comes back with ``-1`` for life and
+    no vector at all: *unknown* is an answer, and it is not the same
+    answer as *fake*.
     """
     detector = _measured(engine, models, header)
-    out = []
+    _detector, liveness, _found = models
+    # Opened the first time there is a face to name, and not before: a
+    # live view on an empty doorstep must not be what loads SFace.
+    namer = None
+    out, vectors = [], []
     for frame in frames:
         wide = frame.shape[1]
         found = []
@@ -500,9 +523,45 @@ def watch(engine, models, header: dict, frames: list) -> list:
                     float(one.box[0]) + left, float(one.box[1]),
                     float(one.box[2]), float(one.box[3]),
                     float(min(max(one.score, 0.0), 1.0)),
+                    part,
+                    one,
                 ])
-        out.append(_merged(found, MOST_FACES))
-    return out
+        boxes, mine = [], []
+        kept = _merged(found, MOST_FACES)
+        if kept and namer is None:
+            namer = engine.open_namer()
+        for row in kept:
+            part, face = row[5], row[6]
+            boxes.append([*row[:5], _alive(liveness, part, face)])
+            mine.append(_vector_of(namer, part, face))
+        out.append(boxes)
+        vectors.append(mine)
+    return out, vectors
+
+
+def _alive(liveness, part, face) -> float:
+    """How live one face looks by itself, or ``-1`` if it could not be said.
+
+    The single-frame model only: the temporal layer needs a run of frames
+    of one person, and this is a drawing over whatever is on screen now.
+    So this is the weaker of the two judgements this engine makes, and the
+    page has to say so rather than let somebody read a live-looking box as
+    a verdict.
+    """
+    try:
+        return float(min(max(liveness.score(part, face), 0.0), 1.0))
+    except Exception as error:  # noqa: BLE001
+        print(f"face worker: a face was not weighed: {error}", file=sys.stderr)
+        return -1.0
+
+
+def _vector_of(namer, part, face) -> list:
+    """One face as a vector, or an empty list if it could not be had."""
+    try:
+        return [float(one) for one in namer.vector(part, face)]
+    except Exception as error:  # noqa: BLE001
+        print(f"face worker: a face gave no vector: {error}", file=sys.stderr)
+        return []
 
 
 def _measured(engine, models, header: dict):

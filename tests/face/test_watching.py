@@ -52,12 +52,12 @@ class _Slow:
     def __init__(self, delay: float = 0.05, boxes=None) -> None:
         self.delay = delay
         self.asked = 0
-        self.boxes = [[10.0, 20.0, 30.0, 40.0, 0.9]] if boxes is None else boxes
+        self.boxes = [[10.0, 20.0, 30.0, 40.0, 0.9, 0.9]] if boxes is None else boxes
 
     async def watch(self, frames, detect=None):
         self.asked += 1
         await asyncio.sleep(self.delay)
-        return [list(self.boxes)]
+        return [list(self.boxes)], [[[] for _ in self.boxes]]
 
 
 def test_the_command_tells_ffmpeg_to_invent_no_frames():
@@ -269,7 +269,7 @@ async def test_a_look_that_failed_does_not_end_the_looking():
             self.asked += 1
             if self.asked == 1:
                 raise RuntimeError("not this time")
-            return [[[1.0, 2.0, 3.0, 4.0, 0.9]]]
+            return [[[1.0, 2.0, 3.0, 4.0, 0.9, 0.9]]], [[[]]]
 
     worker, state = Once(), watching.Latest()
     looker = asyncio.get_running_loop().create_task(
@@ -357,7 +357,7 @@ async def test_the_door_is_not_made_to_wait_behind_a_debug_view():
 
         async def watch(self, frames, detect=None):
             Busy.asked += 1
-            return [[]]
+            return [[]], [[]]
 
     state = watching.Latest()
     looker = asyncio.get_running_loop().create_task(
@@ -443,7 +443,7 @@ async def test_the_engine_rests_as_long_as_it_looked():
         async def watch(self, frames, detect=None):
             self.at.append(time.monotonic())
             await asyncio.sleep(0.1)
-            return [[]]
+            return [[]], [[]]
 
     worker, state = Timed(), watching.Latest()
     looker = asyncio.get_running_loop().create_task(

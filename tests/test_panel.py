@@ -2701,3 +2701,128 @@ async def test_where_to_watch_the_door_itself_needs_no_clip_name(
         f"/api/imou_vd1_local/live/{entry.entry_id}"
     )
     assert "authSig=" in reply["result"]["url"]
+
+
+# -- what is written beside each box on the debug view ----------------------
+#
+# *"il mette unkonwn ou le nom de la personne si connue en db et si elle est
+# fake passe en rouge et met fake"*. These are that sentence, one clause at
+# a time, read off the lines the drawing is actually given.
+
+
+def _lines(live: float, name=None, score: float = 0.91):
+    said = panel_module._said_of()
+    return said((10.0, 20.0, 30.0, 40.0, score, live, name))
+
+
+def _shade(which):
+    from custom_components.imou_vd1_local.face import overlay
+
+    return overlay.COLOURS[which]
+
+
+def test_a_face_nobody_knows_is_drawn_as_unknown():
+    from custom_components.imou_vd1_local.vision.verdict import LIVE
+
+    lines = _lines(0.95)
+
+    assert lines[0] == ("UNKNOWN", _shade(LIVE))
+
+
+def test_a_face_that_is_known_is_drawn_with_the_name():
+    from custom_components.imou_vd1_local.vision.verdict import LIVE
+
+    lines = _lines(0.95, "Rebecca")
+
+    assert lines[0] == ("Rebecca", _shade(LIVE))
+
+
+def test_a_face_the_spoof_model_refuses_is_red_and_says_fake():
+    """And says whose photograph it is, where that is known.
+
+    "FAKE" on its own would leave somebody reading the page wondering
+    whose face was being held up, which is the one thing they would want
+    to know.
+    """
+    from custom_components.imou_vd1_local.vision.verdict import SPOOF
+
+    red = _shade(SPOOF)
+    known = _lines(0.1, "Rebecca")
+    unknown = _lines(0.1)
+
+    assert known[:2] == [("FAKE", red), ("Rebecca", red)]
+    assert unknown[:2] == [("FAKE", red), ("UNKNOWN", red)]
+    assert all(shade == red for _text, shade in known)
+
+
+def test_a_face_that_could_not_be_weighed_is_not_drawn_as_a_living_one():
+    """``-1`` is "nothing could be said", which is not "it is real"."""
+    from custom_components.imou_vd1_local.vision.verdict import LIVE, UNDETERMINED
+
+    known = _lines(-1.0, "Rebecca")
+    unknown = _lines(-1.0)
+
+    assert known[0] == ("Rebecca", _shade(UNDETERMINED))
+    assert known[0][1] != _shade(LIVE)
+    # And a face nobody knows still says so, rather than being a box with
+    # nothing beside it at all.
+    assert unknown[0] == ("UNKNOWN", _shade(UNDETERMINED))
+
+
+def test_the_bar_is_the_one_the_worker_judges_by():
+    """Two numbers in two files, because the worker cannot import ours.
+
+    It runs as a script outside the package. If these ever part, a face
+    the engine vouched for would be drawn as a fake, or worse.
+    """
+    from custom_components.imou_vd1_local.const import FACE_LIVE_ENOUGH
+    from custom_components.imou_vd1_local.vision.verdict import LIVE, SPOOF
+
+    assert _lines(FACE_LIVE_ENOUGH)[0][1] == _shade(LIVE)
+    assert _lines(FACE_LIVE_ENOUGH - 0.001)[0][1] == _shade(SPOOF)
+
+
+def test_the_detectors_own_confidence_is_still_there():
+    """What somebody debugging a door reads when the boxes are odd."""
+    lines = _lines(0.95, "Rebecca", score=0.42)
+
+    assert lines[-1][0] == "0.42"
+
+
+async def test_the_names_come_from_the_people_of_this_house(hass):
+    """And are asked for once a look, not once a face.
+
+    A landing with three people on it would otherwise open the people
+    file three times for every frame drawn.
+    """
+    from custom_components.imou_vd1_local.face import asking
+
+    asked = []
+
+    async def naming_each(hass_, entry, runtime, vectors):
+        asked.append(list(vectors))
+        return ["Rebecca", None]
+
+    entry = SimpleNamespace(entry_id="E")
+    with patch.object(asking, "naming_each", naming_each):
+        naming = panel_module._naming_for(hass, entry)
+        rows = await naming(
+            [(1.0, 2.0, 3.0, 4.0, 0.9, 0.9), (5.0, 6.0, 7.0, 8.0, 0.8, 0.2)],
+            [[0.1], [0.2]],
+        )
+
+    assert len(asked) == 1
+    assert rows[0][6] == "Rebecca"
+    assert rows[1][6] is None
+
+
+async def test_no_face_asks_nobody(hass):
+    from custom_components.imou_vd1_local.face import asking
+
+    async def never(*args):
+        raise AssertionError("the people file was opened for no face at all")
+
+    with patch.object(asking, "naming_each", never):
+        naming = panel_module._naming_for(hass, SimpleNamespace(entry_id="E"))
+
+        assert await naming([], []) == []

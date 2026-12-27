@@ -672,6 +672,29 @@ FACE_SOCKET = "face.sock"
 #: engine loaded, and `face/client.py` when a worker is first wanted.
 FACE_ADDON_SOCKET = "face-addon.sock"
 
+#: How live a face has to look, by itself, to be drawn as a living one.
+#:
+#: **The same number as ``face/worker.py``'s ``LIVE_ENOUGH``, and said
+#: twice because the worker cannot say it once.** It runs as a script
+#: outside this package -- ``-P``, no parent on the import path -- so it
+#: cannot import this file, and this file cannot import it without
+#: pulling numpy into Home Assistant. A test holds the two together.
+FACE_LIVE_ENOUGH = 0.70
+
+#: How many frames one look may ask about.
+#:
+#: **An arithmetic, not a taste.** Since a look carries a vector a face,
+#: its answer is no longer a handful of numbers: six faces at 128 floats
+#: is about 14.8 KiB of header, and the reply header is capped at
+#: ``FACE_MAX_REPLY_HEADER`` so that an add-on cannot hand Home Assistant
+#: an unbounded one. Four frames of that is as much as fits, and asking
+#: for five would be an exchange that failed for a reason nobody reading
+#: the log could work out. A test holds the two numbers together.
+#:
+#: The drawing asks about one frame -- the newest there is -- so this is
+#: a bound on a mistake rather than on the work.
+FACE_MOST_WATCHED = 4
+
 # From spawn to the worker's first word. The record's "import + open" is
 # 0.08 s, but it leaves out the interpreter's start and had a warm page cache.
 FACE_START_TIMEOUT = 30.0

@@ -267,32 +267,66 @@ LONGEST_VECTOR = 1024
 MOST_FACES = 6
 
 
-def boxes_from_header(data: Any) -> list[list[tuple[float, float, float, float, float]]]:
-    """A box for every face of every frame, or ``ProtocolError``.
+def boxes_from_header(data: Any) -> tuple[list, list]:
+    """Every face of every frame, and a vector each, or ``ProtocolError``.
 
     One list a frame, oldest first; each row is ``x, y, width, height``
-    in the pixels of the frame that was sent, and the detector's own
-    score. Every number is checked: this becomes a rectangle drawn over a
-    picture of somebody's doorstep, and the worker is the less trusted of
-    the two sides.
+    in the pixels of the frame that was sent, the detector's own score,
+    and how live that face looked by itself -- ``-1`` where that could
+    not be said, which is not the same as looking fake.
+
+    The vectors come back beside the boxes, one a face and in the same
+    order, so that the integration can say who somebody is. An empty one
+    is a face no vector could be taken from. They are compared and go no
+    further: not onto the bus, not into a log, not drawn.
+
+    Every number is checked. This becomes a rectangle drawn over a
+    picture of somebody's doorstep with a name written beside it, and the
+    worker is the less trusted of the two sides.
     """
     if not isinstance(data, dict):
         raise ProtocolError(f"not what was seen: {data!r:.200}")
     frames = data.get("boxes")
     if not isinstance(frames, list) or len(frames) > MOST_SPACINGS:
         raise ProtocolError(f"not boxes for a run: {frames!r:.80}")
-    out = []
-    for one in frames:
-        rows = _rows(one or [], 5, "a box")
+    said = data.get("vectors")
+    if said is None:
+        said = [[] for _ in frames]
+    if not isinstance(said, list) or len(said) != len(frames):
+        raise ProtocolError(f"not a vector for every frame: {said!r:.80}")
+    out, vectors = [], []
+    for one, mine in zip(frames, said, strict=True):
+        rows = _rows(one or [], 6, "a box")
         for row in rows:
             if not 0.0 <= row[4] <= 1.0:
                 raise ProtocolError(f"not a score: {row[4]!r:.40}")
+            # ``-1`` exactly, and nothing else below zero: an answer that
+            # could not be given, told apart from one that was.
+            if not (0.0 <= row[5] <= 1.0 or row[5] == -1.0):
+                raise ProtocolError(f"not a liveness: {row[5]!r:.40}")
             # The same bound the other reply puts on a box, for the same
             # reason: these become rectangles drawn over a picture, and a
             # corner a thousand screens away is not one.
             if any(abs(one) > MAX_FACE for one in row[:4]):
                 raise ProtocolError(f"not a box: {row!r:.80}")
         out.append([tuple(row) for row in rows])
+        vectors.append(_vectors(mine, len(rows)))
+    return out, vectors
+
+
+def _vectors(data: Any, faces: int) -> list[list[float]]:
+    """One vector a face, each empty or a row of finite numbers."""
+    if not isinstance(data, list) or len(data) > MOST_FACES:
+        raise ProtocolError(f"not vectors for the faces: {data!r:.80}")
+    if data and len(data) != faces:
+        raise ProtocolError(f"{faces} vectors are needed: {data!r:.80}")
+    out = []
+    for vector in data:
+        if not isinstance(vector, list) or len(vector) > LONGEST_VECTOR:
+            raise ProtocolError(f"not a vector: {vector!r:.80}")
+        if not all(_number(one) for one in vector):
+            raise ProtocolError(f"not a vector: {vector!r:.80}")
+        out.append([float(one) for one in vector])
     return out
 
 

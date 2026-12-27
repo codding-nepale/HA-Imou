@@ -247,7 +247,9 @@ class Latest:
         self.woken.set()
 
 
-async def looking(worker: Any, state: Latest, detect: dict | None) -> None:
+async def looking(
+    worker: Any, state: Latest, detect: dict | None, naming: Any = None
+) -> None:
     """Detect on the newest frame there is, over and over, until told to stop.
 
     **The door comes first.** This shares the one worker a visitor's own
@@ -278,7 +280,19 @@ async def looking(worker: Any, state: Latest, detect: dict | None) -> None:
             _LOGGER.debug("VD1: a frame could not be looked at", exc_info=True)
             await asyncio.sleep(0.5)
             continue
-        state.boxes = list(found[0]) if found else []
+        boxes, vectors = found
+        rows = [tuple(row) for row in (boxes[0] if boxes else [])]
+        mine = list(vectors[0]) if vectors else []
+        if naming is not None:
+            try:
+                rows = await naming(rows, mine)
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001
+                # Nobody named is a drawing of unnamed boxes, which is
+                # what this was before anybody could be named at all.
+                _LOGGER.debug("VD1: the faces could not be named", exc_info=True)
+        state.boxes = rows
         clock = asyncio.get_running_loop()
         state.at = clock.time()
         state.looks += 1
@@ -307,7 +321,10 @@ def drawn(frame: Any, boxes: Sequence, said: Any = None, scale: float = 1.0):
         return frame
     marked = []
     for row in boxes:
-        x, y, wide, tall, score = row
+        # The first five are the drawing; what follows them -- how live
+        # the face looked, and whose it is -- belongs to ``said``, which
+        # is handed the whole row.
+        x, y, wide, tall, score = row[:5]
         face = Face(
             box=(int(x), int(y), int(wide), int(tall)),
             score=float(score),
@@ -334,6 +351,7 @@ async def over(
     path: Path,
     detect: dict | None = None,
     said: Any = None,
+    naming: Any = None,
     width: int = FACE_TAP_WIDTH,
 ):
     """The clip, frame by frame as JPEG, with what was found drawn on it.
@@ -352,7 +370,7 @@ async def over(
     _wide, _tall, rate = await shape_of(path, width)
     state = Latest()
     looker = hass.async_create_background_task(
-        looking(worker, state, detect), "imou_vd1_local_face_watch"
+        looking(worker, state, detect, naming), "imou_vd1_local_face_watch"
     )
     clock = asyncio.get_running_loop()
     try:
@@ -440,6 +458,7 @@ async def at_the_door(
     last_motion: Any,
     detect: dict | None = None,
     said: Any = None,
+    naming: Any = None,
     still_awake: Any = None,
 ):
     """The live stream, frame by frame as JPEG, with every face boxed.
@@ -459,7 +478,7 @@ async def at_the_door(
     """
     state = Latest()
     looker = hass.async_create_background_task(
-        looking(worker, state, detect), "imou_vd1_local_face_live"
+        looking(worker, state, detect, naming), "imou_vd1_local_face_live"
     )
     clock = asyncio.get_running_loop()
     began = clock.time()

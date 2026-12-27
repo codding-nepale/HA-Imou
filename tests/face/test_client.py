@@ -1777,6 +1777,22 @@ def test_only_frames_the_detector_read_are_described():
 # -- every face of every frame, for a drawing rather than a verdict ---------
 
 
+class _Weighs:
+    """The two models a look now asks of besides the detector.
+
+    A spoof model that calls everything live, and a namer that answers
+    the same short vector for every face: these tests are about the boxes
+    and the columns, and a face that could not be weighed or vectored has
+    tests of its own below.
+    """
+
+    def score(self, part, face):
+        return 0.9
+
+    def vector(self, part, face):
+        return [0.1, 0.2]
+
+
 def test_a_look_describes_every_face_and_refuses_none():
     """The one-face rule belongs to the verdict, not to a drawing.
 
@@ -1815,7 +1831,7 @@ def test_a_look_describes_every_face_and_refuses_none():
                 at = end
             return seen
 
-    engine = SimpleNamespace(Detector=lambda found, size: Painted())
+    engine = SimpleNamespace(Detector=lambda found, size: Painted(), open_namer=_Weighs)
     frames = []
     for _ in range(3):
         frame = np.zeros((100, 400, 3), np.uint8)
@@ -1823,13 +1839,14 @@ def test_a_look_describes_every_face_and_refuses_none():
         frame[25:61, 120:148] = 255  # another, 28 wide
         frames.append(frame)
 
-    got = module.watch(engine, (Painted(), None, object()), {}, frames)
+    got, vectors = module.watch(engine, (Painted(), _Weighs(), object()), {}, frames)
 
     assert len(got) == 3
     # One box a face, in spite of the whole frame and both columns each
-    # having seen them.
-    assert got[0] == [[10.0, 20.0, 30.0, 40.0, 0.91],
-                      [120.0, 25.0, 28.0, 36.0, 0.77]]
+    # having seen them -- and a life and a vector each.
+    assert got[0] == [[10.0, 20.0, 30.0, 40.0, 0.91, 0.9],
+                      [120.0, 25.0, 28.0, 36.0, 0.77, 0.9]]
+    assert vectors[0] == [[0.1, 0.2], [0.1, 0.2]]
 
 
 def test_a_look_never_describes_more_faces_than_the_reply_may_carry():
@@ -1843,12 +1860,15 @@ def test_a_look_never_describes_more_faces_than_the_reply_may_carry():
                 for at in range(module.MOST_FACES + 4)
             ]
 
-    engine = SimpleNamespace(Detector=lambda found, size: Many())
-    got = module.watch(
-        engine, (Many(), None, object()), {}, [np.zeros((40, 400, 3), np.uint8)]
+    engine = SimpleNamespace(Detector=lambda found, size: Many(), open_namer=_Weighs)
+    got, vectors = module.watch(
+        engine, (Many(), _Weighs(), object()), {}, [np.zeros((40, 400, 3), np.uint8)]
     )
 
     assert len(got[0]) == module.MOST_FACES
+    # And one vector a kept face, not one a face the detector offered:
+    # the protocol refuses a reply where the two disagree.
+    assert len(vectors[0]) == module.MOST_FACES
 
 
 def test_a_score_outside_what_a_score_can_be_is_clamped():
@@ -1859,8 +1879,10 @@ def test_a_score_outside_what_a_score_can_be_is_clamped():
         def faces(self, part, threshold=None):
             return [SimpleNamespace(box=(1, 1, 2, 2), score=1.4)]
 
-    engine = SimpleNamespace(Detector=lambda found, size: Odd())
-    got = module.watch(engine, (Odd(), None, object()), {}, [np.zeros((8, 8, 3), np.uint8)])
+    engine = SimpleNamespace(Detector=lambda found, size: Odd(), open_namer=_Weighs)
+    got, _vectors = module.watch(
+        engine, (Odd(), _Weighs(), object()), {}, [np.zeros((8, 8, 3), np.uint8)]
+    )
 
     assert got[0][0][4] == 1.0
 
@@ -1930,11 +1952,11 @@ def test_a_face_too_small_for_the_whole_frame_is_found_in_a_column():
                 )
             ]
 
-    engine = SimpleNamespace(Detector=lambda found, size: Choosy())
+    engine = SimpleNamespace(Detector=lambda found, size: Choosy(), open_namer=_Weighs)
     frame = np.zeros((100, 400, 3), np.uint8)
     frame[20:60, 30:75] = 255  # 45 across: an eighth of 400, a fifth of 222
 
-    got = module.watch(engine, (Choosy(), None, object()), {}, [frame])
+    got, _vectors = module.watch(engine, (Choosy(), _Weighs(), object()), {}, [frame])
 
     assert got[0], "the columns found nothing the whole frame missed"
     assert got[0][0][:2] == [30.0, 20.0], "the box came back in the wrong place"
@@ -2421,3 +2443,63 @@ async def test_an_engine_nobody_runs_refuses_the_whole_verdict(make):
     # judged on something nobody here runs is a worker whose account of
     # the evidence cannot be taken.
     _refused(await _seen(make("odd-engine")), "not an engine")
+
+
+def test_the_liveness_bar_is_one_number_said_twice():
+    """`worker.LIVE_ENOUGH` and `const.FACE_LIVE_ENOUGH` are the same bar.
+
+    The worker runs as a script outside the package -- ``-P``, no parent
+    on its import path -- so it cannot import the constant, and the
+    integration cannot import the worker without pulling numpy into Home
+    Assistant. So the number is written twice, and this is what holds the
+    two together: parted, a face the engine vouched for would be drawn on
+    the page as a fake.
+    """
+    from custom_components.imou_vd1_local.const import FACE_LIVE_ENOUGH
+
+    assert _load_worker().LIVE_ENOUGH == FACE_LIVE_ENOUGH
+
+
+async def test_a_look_at_more_frames_than_can_be_answered_is_refused(make):
+    """Said plainly, rather than discovered as a reply too big to read.
+
+    A look carries a vector a face now, so its answer has a size: past
+    `FACE_MOST_WATCHED` frames the worker's reply would pass the cap on
+    what Home Assistant will read from it, and the exchange would fail
+    for a reason nobody could work out from the log.
+    """
+    from custom_components.imou_vd1_local.const import FACE_MOST_WATCHED
+
+    worker = make("fine")
+
+    with pytest.raises(client.ScoringFailed, match="frames to look at"):
+        await worker.watch([FRAME] * (FACE_MOST_WATCHED + 1))
+
+    assert worker.pid is None, "a worker was started for a look it refused"
+
+
+def test_a_look_at_an_empty_doorstep_loads_no_namer():
+    """SFace is 104 MB open, and a live view left on an empty landing
+    must not be the thing that loads it.
+    """
+    module = _load_worker()
+    opened = []
+
+    class Nothing:
+        def faces(self, part, threshold=None):
+            return []
+
+    def open_namer():
+        opened.append(True)
+        return _Weighs()
+
+    engine = SimpleNamespace(
+        Detector=lambda found, size: Nothing(), open_namer=open_namer
+    )
+    got, vectors = module.watch(
+        engine, (Nothing(), _Weighs(), object()), {},
+        [np.zeros((40, 400, 3), np.uint8)],
+    )
+
+    assert got == [[]] and vectors == [[]]
+    assert opened == [], "SFace was opened for a doorstep with nobody on it"

@@ -19,6 +19,7 @@ import importlib
 import logging
 import time
 from pathlib import Path
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -344,6 +345,57 @@ async def who(
     except Exception:  # noqa: BLE001
         _LOGGER.debug("VD1: nobody could be compared against", exc_info=True)
         return None, 0.0
+
+
+async def naming_each(
+    hass: HomeAssistant, entry: ConfigEntry, runtime: Any, vectors: Sequence[Any]
+) -> list[str | None]:
+    """A name for each of ``vectors``, or ``None`` where nobody is known.
+
+    The same comparison and the same two bars a run at the door uses --
+    ``naming.closest`` and the people enrolled on this machine -- so that
+    a drawing never disagrees with the verdict underneath it.
+
+    **Read once for the whole frame, not once a face.** A landing with
+    three people on it would otherwise open the people file three times
+    for every look, several times a second.
+
+    Only a *certain* match is named. A resemblance below the upper bar is
+    "this looks like them, and somebody should be asked", which is a
+    sentence a box on a video cannot carry; it is drawn as nobody.
+
+    Failing to compare is nobody, never a refusal: the drawing goes on
+    with unnamed boxes, which is what it had before anybody could be
+    named at all.
+    """
+    naming, people_ = [
+        await _import(hass, name) for name in (".naming", "..people")
+    ]
+    out: list[str | None] = [None] * len(vectors)
+    if not any(len(one) for one in vectors):
+        return out
+    try:
+        store = await people_.async_store(hass)
+        certain, doubt = await _bars_for_people(hass, runtime, entry)
+        people = list(store.people())
+        enrolled = {one["id"]: store.vectors(one["id"]) for one in people}
+        called_ = {one["id"]: one.get("name") for one in people}
+    except Exception:  # noqa: BLE001
+        _LOGGER.debug("VD1: nobody could be compared against", exc_info=True)
+        return out
+    for at, vector in enumerate(vectors):
+        if not len(vector):
+            continue
+        try:
+            found, _score = naming.closest(
+                _np().asarray(vector, dtype="float32"), enrolled, certain, doubt
+            )
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("VD1: a face could not be compared", exc_info=True)
+            continue
+        if found is not None and found.certain:
+            out[at] = called_.get(found.person_id)
+    return out
 
 
 async def called(hass: HomeAssistant, person_id: str) -> str | None:

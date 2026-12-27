@@ -607,22 +607,75 @@ def test_a_reply_that_says_nothing_vouches_for_nothing():
 
 
 def test_a_box_for_every_face_of_every_frame_comes_back():
-    got = protocol.boxes_from_header(
-        {"boxes": [[[1, 2, 3, 4, 0.9], [5, 6, 7, 8, 0.5]], []]}
+    boxes, vectors = protocol.boxes_from_header(
+        {
+            "boxes": [[[1, 2, 3, 4, 0.9, 0.8], [5, 6, 7, 8, 0.5, -1]], []],
+            "vectors": [[[0.1, 0.2], []], []],
+        }
     )
 
-    assert got == [[(1.0, 2.0, 3.0, 4.0, 0.9), (5.0, 6.0, 7.0, 8.0, 0.5)], []]
+    assert boxes == [
+        [(1.0, 2.0, 3.0, 4.0, 0.9, 0.8), (5.0, 6.0, 7.0, 8.0, 0.5, -1.0)], []
+    ]
+    assert vectors == [[[0.1, 0.2], []], []]
+
+
+def test_a_reply_from_before_vectors_still_reads():
+    """An add-on left behind by an update answers without them.
+
+    Nobody is named then, which is what the drawing did before any of
+    this -- and far better than a door that refuses every box because
+    one field is missing.
+    """
+    boxes, vectors = protocol.boxes_from_header(
+        {"boxes": [[[1, 2, 3, 4, 0.9, 0.8]]]}
+    )
+
+    assert boxes == [[(1.0, 2.0, 3.0, 4.0, 0.9, 0.8)]]
+    assert vectors == [[]]
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "a vector",
+        [],
+        [[[0.1]], [[0.2]]],
+        [[[0.1], [0.2]]],
+        [[["near"]]],
+        [[[float("inf")]]],
+        [[[0.0] * (protocol.LONGEST_VECTOR + 1)]],
+        [[[0.1]] * (protocol.MOST_FACES + 1)],
+    ],
+)
+def test_vectors_that_are_not_vectors_are_refused(said):
+    """What comes back here is compared against the people of this house,
+    so it is checked as closely as the boxes drawn over their doorstep.
+    """
+    with pytest.raises(protocol.ProtocolError):
+        protocol.boxes_from_header(
+            {"boxes": [[[1, 2, 3, 4, 0.9, 0.8]]], "vectors": said}
+        )
+
+
+def test_a_liveness_that_is_not_one_is_refused():
+    """Below zero is only ever exactly -1: could not be said. Anything
+    else there is a number from somewhere this does not know.
+    """
+    for live in (1.5, -0.5, -2.0, float("nan")):
+        with pytest.raises(protocol.ProtocolError):
+            protocol.boxes_from_header({"boxes": [[[1, 2, 3, 4, 0.9, live]]]})
 
 
 @pytest.mark.parametrize(
     "boxes",
     [
         "a box",
-        [[[1, 2, 3, 4]]],
-        [[[1, 2, 3, 4, "nine"]]],
-        [[[1, 2, 3, 4, 1.5]]],
-        [[[1, 2, 3, 4, -0.1]]],
-        [[[1, 2, 3, 4, float("nan")]]],
+        [[[1, 2, 3, 4, 0.9]]],
+        [[[1, 2, 3, 4, "nine", 0.8]]],
+        [[[1, 2, 3, 4, 1.5, 0.8]]],
+        [[[1, 2, 3, 4, -0.1, 0.8]]],
+        [[[1, 2, 3, 4, float("nan"), 0.8]]],
         [[]] * (protocol.MOST_SPACINGS + 1),
     ],
 )
@@ -653,3 +706,35 @@ def test_a_box_with_a_corner_off_every_screen_is_refused(box):
     """These become rectangles drawn over a picture of a doorstep."""
     with pytest.raises(protocol.ProtocolError, match="not a box"):
         protocol.boxes_from_header({"boxes": [[box]]})
+
+
+def test_a_look_can_never_answer_with_more_than_may_be_read():
+    """The two numbers that have to agree, and the arithmetic between them.
+
+    A look now carries a vector a face, so its answer is no longer a
+    handful of numbers. ``FACE_MAX_REPLY_HEADER`` caps what the worker
+    may hand back, and ``FACE_MOST_WATCHED`` caps what may be asked for;
+    raise either without the other and a perfectly good look fails as a
+    reply too big to read.
+    """
+    import json
+
+    from custom_components.imou_vd1_local.const import (
+        FACE_MAX_REPLY_HEADER,
+        FACE_MOST_WATCHED,
+    )
+
+    # 128 is what SFace gives; the longest float this can spell, and the
+    # widest box, so that no real reply is bigger than this one.
+    worst = {
+        "id": 4294967295,
+        "boxes": [
+            [[65535.0, 65535.0, 65535.0, 65535.0, 0.999999, 0.999999]]
+            * protocol.MOST_FACES
+        ] * FACE_MOST_WATCHED,
+        "vectors": [
+            [[0.123456789012345] * 128] * protocol.MOST_FACES
+        ] * FACE_MOST_WATCHED,
+    }
+
+    assert len(json.dumps(worst)) <= FACE_MAX_REPLY_HEADER

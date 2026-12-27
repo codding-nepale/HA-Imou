@@ -52,6 +52,7 @@ from ..const import (
     FACE_MAX_BYTES,
     FACE_MAX_FRAMES,
     FACE_MAX_REPLY_HEADER,
+    FACE_MOST_WATCHED,
     FACE_MAX_TEXT,
     FACE_MAX_WAITING,
     FACE_RUN_DIR,
@@ -397,19 +398,36 @@ class Worker:
 
     async def watch(
         self, frames: Sequence[np.ndarray], detect: dict | None = None
-    ) -> list[list[tuple[float, float, float, float, float]]]:
-        """Every face of every frame, boxed, and nothing judged.
+    ) -> tuple[list, list]:
+        """Every face of every frame, with a vector and a life each.
 
-        For a debug view: no liveness, no identity, and **no one-face
-        rule**. A verdict is about one face and refuses a landing with
-        three people on it; a drawing is about what the detector saw, and
-        two or three people is what it usually sees at this door.
+        For a debug view, and **with no one-face rule**: a verdict is
+        about one face and refuses a landing with three people on it; a
+        drawing is about what the detector saw, and two or three people
+        is what it usually sees at this door.
+
+        Each row is ``x, y, width, height``, the detector's score, and
+        how live that face looked by itself -- ``-1`` where that could
+        not be said. The vectors come back beside them, one a face, for
+        the integration to put names to; an empty one is a face no vector
+        could be taken from.
+
+        **It is not a verdict and the page must not draw it as one.**
+        The single-frame spoof model is the weaker of the two judgements
+        this engine makes; the temporal layer needs a run of frames of
+        one person, which a drawing over whatever is on screen is not.
 
         Raises, like ``score`` and unlike ``ask``: somebody is watching a
         picture and a reason beats a frozen image.
         """
         try:
             self._check(frames, [0.0] * len(frames))
+            if len(frames) > FACE_MOST_WATCHED:
+                # Said here rather than discovered as a reply too big to
+                # read: see `FACE_MOST_WATCHED` for the arithmetic.
+                raise _Refusal(
+                    f"more than {FACE_MOST_WATCHED} frames to look at"
+                )
             self._watching += 1
             self._disarm()
             try:
@@ -430,7 +448,7 @@ class Worker:
 
     async def _exchange_boxes(
         self, frames: Sequence[np.ndarray], detect: dict | None
-    ) -> list[list[tuple[float, float, float, float, float]]]:
+    ) -> tuple[list, list]:
         """One look and its answer. The caller holds the turn and the worker."""
         try:
             self._number += 1
@@ -455,13 +473,13 @@ class Worker:
                     "was discarded"
                 )
             if "refused" not in reply:
-                boxes = protocol.boxes_from_header(reply)
+                boxes, vectors = protocol.boxes_from_header(reply)
                 if len(boxes) != len(frames):
                     raise _Broken(
                         f"asked about {len(frames)} frames and was told "
                         f"about {len(boxes)}"
                     )
-                return boxes
+                return boxes, vectors
         except BaseException:
             await self._stop()
             raise
