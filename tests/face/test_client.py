@@ -151,7 +151,16 @@ spec = importlib.util.spec_from_file_location(
 protocol = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(protocol)
 
+# The real handshake, loaded by path the way the add-on's own listener
+# loads it. A stand-in with a handshake of its own would prove nothing.
+spec = importlib.util.spec_from_file_location(
+    "greeting", {str(WORKER.with_name("greeting.py"))!r}
+)
+greeting = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(greeting)
+
 mode, heard, engine, role, path = sys.argv[1:6]
+secrets = sys.argv[6] if len(sys.argv) > 6 else ""
 
 VERDICT = dict(
     name="undetermined", score=0.0, why="fine", signals={{}}, words={{}},
@@ -164,6 +173,12 @@ async def talk(reader, writer):
         await writer.drain()
     if mode == "silent":
         await asyncio.sleep(600)
+    if role == "listen" and mode != "impostor":
+        await greeting.answer(
+            reader.readexactly,
+            writer.write,
+            greeting.read_secret(os.path.join(secrets, greeting.SECRET_NAME)),
+        )
     if mode == "dozy":
         await asyncio.sleep(3)
     await send({{"hello": {{"affinity": "0", "core_dumps": "off"}}}})
@@ -226,7 +241,12 @@ async def make(home):
         **options,
     ) -> client.Worker:
         hass = SimpleNamespace(
-            config=SimpleNamespace(path=lambda *parts: str(home.joinpath(*parts)))
+            config=SimpleNamespace(path=lambda *parts: str(home.joinpath(*parts))),
+            # The worker reads the add-on's secret off the loop, the way
+            # Home Assistant reads any file. The double has to offer that
+            # too, or the one thing it stands in for is the thing it hides.
+            async_add_executor_job=lambda work, *given: asyncio.get_running_loop(
+            ).run_in_executor(None, work, *given),
         )
         # **Never the real one.** Every test but the ones about the choice
         # itself is about a worker of our own, and a developer's machine
@@ -287,7 +307,7 @@ async def addon(home, unix_sockets):
         started.append(
             await asyncio.create_subprocess_exec(
                 sys.executable, str(script), mode, str(home / "heard"),
-                engine, "listen", str(where),
+                engine, "listen", str(where), str(home / DOMAIN),
             )
         )
         await _until(lambda: where.is_socket(), 20.0)
@@ -2121,6 +2141,52 @@ async def test_both_backends_are_asked_the_very_same_questions(
     assert [dict(one, role="") for one in listened] == [
         dict(one, role="") for one in connected
     ]
+
+
+async def test_something_that_cannot_prove_itself_is_shown_no_picture(
+    make, addon, home, caplog
+):
+    """The reason the handshake exists, from this side of the socket.
+
+    `/share` is mounted read-write into every add-on that asks for it, and
+    all of them run as root, so another add-on can take this socket's name
+    and answer where the face add-on would. What answers is handed the
+    frames of somebody's doorstep and its reply becomes a verdict about
+    who is standing at the door.
+
+    So: nothing of the run reaches it -- `heard` is what the stand-in
+    writes when it is given a request, and it stays empty -- a worker of
+    our own answers instead, and the log says plainly what happened rather
+    than calling it a container having a bad day.
+    """
+    where = await addon("impostor")
+    worker = make("fine", addon=where)
+
+    seen = await _ask(worker)
+
+    assert not (home / "heard").exists(), (home / "heard").read_text()
+    assert worker.pid is not None
+    assert seen.name, "the visitor was still judged, by our own worker"
+    assert "is not the face add-on" in caplog.text
+
+
+async def test_an_impostor_is_not_asked_again_at_every_doorbell(
+    make, addon, home
+):
+    """And it costs its wait once, like any add-on that did not work.
+
+    Otherwise taking the socket's name would be a way to slow every
+    arrival down for as long as somebody cared to hold it.
+    """
+    where = await addon("impostor")
+    worker = make("fine", addon=where, idle=0.05, retry=300.0)
+    await _ask(worker)
+    await _until(lambda: worker.pid is None)
+
+    again = await _timed(_ask(worker))
+
+    assert again < 0.5, f"it tried the impostor again: {again:.2f} s"
+    assert not (home / "heard").exists()
 
 
 # -- which engine judged it --------------------------------------------------

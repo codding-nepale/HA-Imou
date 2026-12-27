@@ -108,6 +108,31 @@ On top of that, a caller running as a different user is refused by the
 add-on even if it somehow gets to the socket, and the add-on takes the
 worker's connection only from the process it started itself.
 
+**And those two numbers are not enough, which is why there is a
+handshake.** Every add-on runs as root inside its own container, and they
+share the host's user namespace — so 0700 keeps out another *user* and not
+another *add-on*, and one with `share:rw` could remove this socket and bind
+its own. What answered would be handed the frames of somebody's doorstep,
+and its reply would become a verdict about who is standing at the door. The
+kernel cannot tell the two apart: across containers it reports a process id
+from another namespace and a user that is root on both sides.
+
+So before a single picture crosses, each end proves to the other that it
+holds a secret Home Assistant wrote in its own configuration directory —
+32 random bytes, mode 0600, which this add-on reads and never writes. The
+secret itself never crosses the socket; what crosses is an HMAC over two
+nonces, one chosen by each side, so a recording of one exchange cannot be
+played back as another. An impostor is hung up on before a worker is
+started, so it costs a closed connection rather than four models and
+250 MB, and Home Assistant says so in its log and falls back to its own
+engine.
+
+An add-on that maps the configuration directory can read that secret. That
+one is not kept out, and cannot be: the same mapping gives it `secrets.yaml`
+and `.storage`, so it already holds Home Assistant's credentials. What this
+keeps out is every add-on that asked for `share` and not for your
+configuration — which is most of them.
+
 ## What it is allowed to do
 
 As little as it can be:

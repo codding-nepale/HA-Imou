@@ -1,5 +1,5 @@
 name: "Imou VD1 face engine"
-version: "0.1.0"
+version: "0.2.0"
 slug: "imou_vd1_face"
 description: >-
   Optional. Runs the Imou (local) integration's own face worker on Debian,

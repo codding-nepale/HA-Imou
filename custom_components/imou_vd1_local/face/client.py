@@ -61,7 +61,7 @@ from ..const import (
     FACE_START_TIMEOUT,
 )
 from ..vision.verdict import UNDETERMINED, Thresholds, Verdict
-from . import protocol
+from . import greeting, protocol
 from .calibrate import Reading
 
 _LOGGER = logging.getLogger(__name__)
@@ -200,8 +200,13 @@ class Worker:
         attach: float = ADDON_TIMEOUT,
         retry: float = ADDON_RETRY,
     ) -> None:
+        self._hass = hass
         self._models = models or Path(hass.config.path(DOMAIN, "models"))
         self._path = Path(hass.config.path(DOMAIN, FACE_RUN_DIR, FACE_SOCKET))
+        #: Where the secret the add-on is proved by lives. Under the domain's
+        #: own folder, which the add-on maps read-only and which an add-on
+        #: that asked only for ``share`` cannot see at all.
+        self._secrets = Path(hass.config.path(DOMAIN))
         # -P keeps the script's own directory off the worker's import path.
         self._command = list(command or (sys.executable, "-P", str(SCRIPT)))
         self._idle = idle
@@ -637,15 +642,29 @@ class Worker:
         it say hello? An instance with no Supervisor at all simply has no
         file there, which is the same answer as an add-on nobody
         installed, and needs no code of its own.
+
+        **What does have code of its own is who answers.** The socket is in
+        ``/share``, which every add-on the owner installed may ask for, and
+        all of them run as root; so its mode keeps out another user and not
+        another add-on, and the kernel cannot tell them apart across two
+        containers. Before a single picture crosses, both ends prove they
+        hold a secret kept where only the configuration directory reaches
+        -- see ``greeting``.
         """
         if self._waved_off() or not self._offered():
             return False
         try:
             async with asyncio.timeout(self._attach_timeout):
+                # Read, or written the first time, off the loop: it is a
+                # file, and the loop does not touch files.
+                secret = await self._hass.async_add_executor_job(
+                    greeting.secret_at, self._secrets
+                )
                 reader, writer = await asyncio.open_unix_connection(
                     str(self._addon)
                 )
                 self._streams = (reader, writer)
+                await greeting.offer(reader.readexactly, writer.write, secret)
                 await self._hello(reader, writer)
         except (FileNotFoundError, ConnectionRefusedError) as error:
             # Nobody is listening and the kernel said so at once: the
@@ -655,6 +674,22 @@ class Worker:
             # from now.
             await self._stop()
             _LOGGER.debug("no face add-on at %s: %s", self._addon, error)
+            return False
+        except greeting.Unproven as error:
+            # Loud, and on its own, because this one is not a container
+            # having a bad day. Something is listening where the add-on
+            # listens and cannot prove it is the add-on, and what it would
+            # have been handed is the frames of somebody's doorstep.
+            await self._stop()
+            self._wave_off()
+            _LOGGER.error(
+                "something is listening at %s and it is not the face "
+                "add-on (%s). No picture was sent to it. A worker started "
+                "here will be used for the next %g s",
+                self._addon,
+                error,
+                self._retry,
+            )
             return False
         # Anything at all, and deliberately so: this is the one place
         # where the cost of being thorough is a door that goes blind. An

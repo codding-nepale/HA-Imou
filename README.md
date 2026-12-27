@@ -520,6 +520,15 @@ add-on asks for no Supervisor token, opens no port and takes no
 configuration. Declining it is an ordinary answer: the integration falls back
 to its own numpy worker, and the verdict says which engine answered.
 
+The two containers meet on a socket in `/share`, which is the only place
+they both can reach — and which every add-on may ask for. They all run as
+root, so the socket's mode keeps out another user and not another add-on, and
+the kernel cannot tell them apart across containers. So before a picture
+crosses, each end proves it holds a secret kept in Home Assistant's own
+configuration directory, over nonces fresh in both directions. An add-on that
+could not prove it is sent away before a worker is started, nothing of the
+doorstep reaches it, and the log says so.
+
 **The models**, all permissively licensed, which was a hard filter: YuNet
 (MIT) to find a face, SFace (Apache 2.0) to turn it into a vector, and
 MiniFASNet (Apache 2.0) to say whether it was alive. Each is converted ahead

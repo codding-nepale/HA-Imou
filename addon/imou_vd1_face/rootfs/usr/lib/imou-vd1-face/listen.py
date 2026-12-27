@@ -63,6 +63,16 @@ WORKER = COMPONENT / "face" / "worker.py"
 #: this image -- they are 80.9 MiB, they are checked against a recorded
 #: SHA-256 by the integration, and two copies could disagree.
 MODELS = HA_CONFIG / "imou_vd1_local" / "models"
+#: The handshake both ends of the shared socket use, loaded from the
+#: integration by path the way the worker is run from it. Not copied here:
+#: two implementations of a handshake drift, and the day they drift this
+#: add-on stops being used and nothing says why.
+GREETING = COMPONENT / "face" / "greeting.py"
+#: The secret that handshake is made of, which Home Assistant writes and
+#: this container only ever reads. An add-on that asked for `share` and not
+#: for the configuration directory cannot see it at all, and that is the
+#: whole of what it buys.
+SECRETS = HA_CONFIG / "imou_vd1_local"
 
 #: The one place both containers can see. The Supervisor mounts the share
 #: directory read-write into Home Assistant Core as well as into add-ons
@@ -112,6 +122,12 @@ START_TIMEOUT = 20.0
 #: right thing rather than the impatient one.
 LAST_BREATH = 0.5
 
+#: How long a caller has to prove itself. Three messages of fixed size over
+#: a local socket, so this bounds a caller that connects and then says
+#: nothing -- which, since one caller is served at a time, would otherwise
+#: sit in front of everybody else for as long as it liked.
+PROVING = 5.0
+
 
 def say(words: str) -> None:
     """One line in the add-on's log. The worker's own go there too."""
@@ -127,6 +143,71 @@ def environment() -> dict[str, str]:
     # says in one place why there is no __pycache__ in there.
     kept["PYTHONDONTWRITEBYTECODE"] = "1"
     return kept
+
+
+def _greeting():
+    """The integration's own handshake module, loaded by path.
+
+    By path and not by import, because this container has only the standard
+    library and the integration is a folder it maps rather than a package it
+    installed. The module is written to need nothing else, and a test in the
+    integration proves it loads this way.
+    """
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("vd1_greeting", GREETING)
+    if spec is None or spec.loader is None:
+        raise FileNotFoundError(f"{GREETING} is not there")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+async def _proved(link: socket.socket) -> bool:
+    """Whether the caller holds the secret, before it is given anything.
+
+    **Before**, and that is the point of where this is called from: an
+    impostor costs a closed connection, not four models, 250 MB and a look
+    at somebody's doorstep. The secret is read afresh for each caller, so
+    an integration that writes one after this add-on started is answered
+    without restarting anything.
+    """
+    loop = asyncio.get_running_loop()
+    try:
+        greeting = _greeting()
+    except Exception as error:  # noqa: BLE001
+        say(f"the handshake could not be read from the integration: {error}")
+        return False
+    try:
+        secret = await loop.run_in_executor(
+            None, greeting.read_secret, SECRETS / greeting.SECRET_NAME
+        )
+    except Exception as error:  # noqa: BLE001
+        say(
+            f"no secret to prove a caller by yet ({error}). Home Assistant "
+            "writes it the first time it asks for a worker."
+        )
+        return False
+
+    async def read_exactly(how_many: int) -> bytes:
+        held = b""
+        while len(held) < how_many:
+            more = await loop.sock_recv(link, how_many - len(held))
+            if not more:
+                break
+            held += more
+        return held
+
+    def write(data: bytes):
+        return loop.sock_sendall(link, data)
+
+    try:
+        async with asyncio.timeout(PROVING):
+            await greeting.answer(read_exactly, write, secret)
+    except (greeting.Unproven, TimeoutError) as error:
+        say(f"a caller could not prove it was Home Assistant: {error}")
+        return False
+    return True
 
 
 def _credentials(link: socket.socket) -> tuple[int, int] | None:
@@ -390,6 +471,14 @@ async def serve() -> int:
                 link.close()
                 continue
             try:
+                # The mode of the directory says a caller is not another
+                # user. Nothing but this says it is not another add-on:
+                # every one of them runs as root, and `/share` is the same
+                # `/share` for all of them.
+                if not await _proved(link):
+                    # `finally` below closes it, as it does for a caller
+                    # that was served.
+                    continue
                 await _one(link)
             # One caller may not take the service down with it. Cancellation
             # is not an Exception and still stops this, which is the one

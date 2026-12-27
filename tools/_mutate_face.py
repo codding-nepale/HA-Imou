@@ -320,6 +320,10 @@ T_NAMING = "tests/face/test_naming.py"
 FETCH = "custom_components/imou_vd1_local/vision/fetch.py"
 T_FETCH = "tests/vision/test_fetch.py"
 
+GREETING = "custom_components/imou_vd1_local/face/greeting.py"
+LISTEN = "addon/imou_vd1_face/rootfs/usr/lib/imou-vd1-face/listen.py"
+T_GREETING = "tests/face/test_greeting.py tests/test_listen.py tests/face/test_client.py"
+T_LISTEN = "tests/test_listen.py"
 SUPERVISOR = "custom_components/imou_vd1_local/supervisor.py"
 STORE = "custom_components/imou_vd1_local/store.py"
 FLOW = "custom_components/imou_vd1_local/config_flow.py"
@@ -1046,6 +1050,30 @@ MUTATIONS += [
      "                return await self.async_step_face_addon()",
      "                return await self.async_step_install_addon()",
      T_ADDON, "new"),
+    ("greet: Home Assistant checks what answered the socket", GREETING,
+     '    if not hmac.compare_digest(theirs, _mac(secret, b"addon", asked, answered)):',
+     "    if False:", T_GREETING, "new"),
+    ("greet: the add-on checks who is asking", GREETING,
+     '    if not hmac.compare_digest(theirs, _mac(secret, b"core", asked, answered)):',
+     "    if False:", T_GREETING, "new"),
+    ("greet: an answer is not the other answer", GREETING,
+     "    return hmac.new(secret, who + b\":\" + asked + answered, sha256).digest()",
+     "    return hmac.new(secret, asked + answered, sha256).digest()",
+     T_GREETING, "new"),
+    ("greet: a short read is not an answer", GREETING,
+     "    if len(said) != how_many:", "    if False:", T_GREETING, "new"),
+    ("greet: a secret too short to be one is refused", GREETING,
+     "    if len(held) < SHORTEST:", "    if False:", T_GREETING, "new"),
+    ("greet: the secret is readable by nobody else", GREETING,
+     "os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600",
+     "os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644", T_GREETING, "new"),
+    ("greet: the caller is proved before a worker is started", LISTEN,
+     "                if not await _proved(link):", "                if False:",
+     T_LISTEN, "new"),
+    ("greet: no secret yet means nobody is served", LISTEN,
+     "        say(\n            f\"no secret to prove a caller by yet ({error}). Home Assistant \"\n"
+     "            \"writes it the first time it asks for a worker.\"\n        )\n        return False",
+     "        say(f\"no secret ({error})\")\n        return True", T_LISTEN, "new"),
     ("addon: the name is not the proof, the repository is", SUPERVISOR,
      '        if (getattr(addon, "repository", "") or "") != ours:',
      "        if False:", T_ADDON, "new"),
