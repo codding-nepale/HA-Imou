@@ -263,3 +263,61 @@ async def test_a_clip_that_would_decode_to_a_giant_frame_is_refused(monkeypatch)
 
     with pytest.raises(watching.WatchError, match="would decode to"):
         await watching.shape_of(Path("/clips/one.mp4"), 640)
+
+
+async def test_the_replay_never_kills_the_worker_the_door_uses(tmp_path):
+    """The fault this guards against is not a slow video; it is a dead door.
+
+    The client answers **any** exception out of an exchange by stopping
+    the worker process, cancellation included -- and the worker is the
+    one a visitor's own run uses. A replay that ended by cancelling a
+    look in flight made the next doorbell wait for four models to load.
+    """
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg is not here")
+
+    class Watcher:
+        """A worker that notices if it is cancelled mid-look."""
+
+        def __init__(self) -> None:
+            self.cancelled = False
+            self.finished = 0
+
+        async def watch(self, frames, detect=None):
+            try:
+                await asyncio.sleep(0.15)
+            except asyncio.CancelledError:
+                self.cancelled = True
+                raise
+            self.finished += 1
+            return [[[1.0, 2.0, 3.0, 4.0, 0.9]]]
+
+    worker = Watcher()
+    async for _ in watching.over(_Hass(), worker, _clip(tmp_path), width=320):
+        pass
+
+    assert worker.finished, "it never managed a look at all"
+    assert not worker.cancelled, "a look was cancelled, which kills the worker"
+
+
+async def test_the_door_is_not_made_to_wait_behind_a_debug_view():
+    """A view must never be the reason a visitor's own run queues."""
+
+    class Busy:
+        waiting = 1
+        asked = 0
+
+        async def watch(self, frames, detect=None):
+            Busy.asked += 1
+            return [[]]
+
+    state = watching.Latest()
+    looker = asyncio.get_running_loop().create_task(
+        watching.looking(Busy(), state, None)
+    )
+    state.saw(np.zeros((8, 8, 3), np.uint8))
+    await asyncio.sleep(0.05)
+    state.over()
+    looker.cancel()
+
+    assert Busy.asked == 0, "it asked while somebody else was queued"

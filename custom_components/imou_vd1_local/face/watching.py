@@ -26,6 +26,7 @@ however often the machine manages.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from pathlib import Path
 from typing import Any, Sequence
@@ -38,6 +39,13 @@ _LOGGER = logging.getLogger(__name__)
 #: is left. A bound on a fault -- an ffmpeg that will not end, a worker
 #: that stopped answering -- and not on the work: a clip is half a minute.
 LONGEST = 300.0
+
+#: How long an in-flight look is given to come back when the replay
+#: ends. **Cancelling one kills the worker the door uses**: the client
+#: stops the process on any exception out of an exchange, cancellation
+#: included, and the next visitor then waits for four models to load.
+#: A look is a quarter of a second; this is several.
+LET_GO = 2.0
 
 #: The tallest frame this will decode to. A clip is a landing seen
 #: through a peephole; anything this shape is not one, and the frame it
@@ -168,12 +176,22 @@ class Latest:
 
 
 async def looking(worker: Any, state: Latest, detect: dict | None) -> None:
-    """Detect on the newest frame there is, over and over, until told to stop."""
+    """Detect on the newest frame there is, over and over, until told to stop.
+
+    **The door comes first.** This shares the one worker a visitor's own
+    run uses, and a debug view must never be the reason a doorbell waits:
+    where somebody else is already queued for it, this stands aside and
+    the drawing simply keeps the boxes it has.
+    """
     while not state.done:
         await state.woken.wait()
         state.woken.clear()
         frame = state.frame
         if frame is None or state.done:
+            continue
+        if getattr(worker, "waiting", 0):
+            await asyncio.sleep(0.2)
+            state.woken.set()
             continue
         try:
             found = await worker.watch([frame], detect)
@@ -262,7 +280,16 @@ async def over(
     except TimeoutError as error:
         raise WatchError("the clip took too long to replay") from error
     finally:
+        # Told to stop, then **given time to stop by itself**. Cancelling
+        # a look in flight raises inside the client's exchange, and the
+        # client answers any exception out of an exchange by killing the
+        # worker -- the same worker the door uses. A replay that ended by
+        # making the next visitor wait for four models to load would be a
+        # debug tool breaking the thing it exists to debug.
         state.over()
+        with contextlib.suppress(Exception, asyncio.CancelledError):
+            async with asyncio.timeout(LET_GO):
+                await asyncio.shield(looker)
         looker.cancel()
 
 

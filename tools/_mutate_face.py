@@ -723,6 +723,13 @@ MUTATIONS += [
      "    _unrecorded_attributes = FACE_PRIVATE",
      "    _unrecorded_attributes = frozenset()",
      "tests/test_face_sensor.py", "audit"),
+    ("watch: a look in flight is let go of, not cancelled", WATCHING,
+     "            async with asyncio.timeout(LET_GO):\n"
+     "                await asyncio.shield(looker)",
+     "            pass", T_WATCHING, "audit"),
+    ("watch: the door is not made to wait behind a view", WATCHING,
+     '        if getattr(worker, "waiting", 0):', "        if False:",
+     T_WATCHING, "audit"),
     ("watch: only so many replays run at once", HTTP_VIEW,
      "        if self.at_once.locked():", "        if False:",
      T_WATCH_VIEW, "audit"),

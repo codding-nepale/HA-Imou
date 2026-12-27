@@ -162,6 +162,16 @@ class Worker:
         self._reaper: asyncio.Task | None = None
 
     @property
+    def waiting(self) -> int:
+        """How many questions are queued for this worker right now.
+
+        Read by the debug replay, which stands aside for them: it shares
+        the worker with the door, and a view must never be the reason a
+        visitor's own run waits.
+        """
+        return self._pending
+
+    @property
     def pid(self) -> int | None:
         """The running worker's process, or ``None``."""
         if self._process is None or self._process.returncode is not None:
