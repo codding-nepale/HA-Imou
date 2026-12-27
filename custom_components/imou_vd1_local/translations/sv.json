@@ -349,6 +349,7 @@
     "try_title_live": "Dörren, direkt",
     "live_go": "Se dörren direkt",
     "live_what": "Vad igenkänningen ser vid dörren just nu, med en ram runt varje ansikte. Går i minst 30 sekunder och fortsätter så länge något rör sig. Endast vid ständig video.",
-    "try_watching_live": "Dörren, direkt, med en ram runt varje ansikte som hittas. Stannar när inget har rört sig på ett tag."
+    "try_watching_live": "Dörren, direkt, med en ram runt varje ansikte som hittas. Stannar när inget har rört sig på ett tag.",
+    "try_judging_elsewhere": "Ett annat klipp bedöms just nu. Bedömningen upptar den enda motorn som dörren själv använder, så det sker ett i taget; öppna det här klippet igen om en stund."
   }
 }

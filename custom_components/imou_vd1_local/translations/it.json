@@ -349,6 +349,7 @@
     "try_title_live": "La porta, in diretta",
     "live_go": "Guarda la porta in diretta",
     "live_what": "Ciò che il riconoscimento vede alla porta in questo momento, con un riquadro su ogni volto. Dura almeno 30 secondi e prosegue finché qualcosa si muove. Solo con video permanente.",
-    "try_watching_live": "La porta, in diretta, con un riquadro su ogni volto trovato. Si ferma quando nulla si muove da un po'."
+    "try_watching_live": "La porta, in diretta, con un riquadro su ogni volto trovato. Si ferma quando nulla si muove da un po'.",
+    "try_judging_elsewhere": "Un altro filmato è in valutazione in questo momento. La valutazione occupa l'unico motore che usa la porta stessa, quindi si fa uno alla volta; riapri questo filmato tra poco."
   }
 }

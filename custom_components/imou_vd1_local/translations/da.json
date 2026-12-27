@@ -349,6 +349,7 @@
     "try_title_live": "Døren, live",
     "live_go": "Se døren live",
     "live_what": "Hvad genkendelsen ser ved døren lige nu, med en ramme om hvert ansigt. Kører mindst 30 sekunder og fortsætter, så længe noget bevæger sig. Kun ved konstant video.",
-    "try_watching_live": "Døren, live, med en ramme om hvert fundet ansigt. Stopper, når intet har bevæget sig et stykke tid."
+    "try_watching_live": "Døren, live, med en ramme om hvert fundet ansigt. Stopper, når intet har bevæget sig et stykke tid.",
+    "try_judging_elsewhere": "Et andet klip bedømmes lige nu. Bedømmelsen optager den eneste motor, døren selv bruger, så det sker ét ad gangen; åbn dette klip igen om lidt."
   }
 }

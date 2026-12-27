@@ -288,6 +288,7 @@
     "live_go": "Watch the door live",
     "live_what": "What the recogniser sees at the door right now, with a box on every face. It runs for at least 30 seconds, and goes on while anything is moving. Only in always-on video.",
     "try_watching_live": "The door, live, with a box on every face the detector finds. It stops when nothing has moved for a while.",
+    "try_judging_elsewhere": "Another clip is being judged right now. Judging holds the one engine the door itself uses, so it is done one at a time; open this clip again in a moment.",
     "try_judge": "Judge this clip",
     "try_judging": "Judging. This holds the engine the door uses, for about half a minute.",
     "try_watching": "The clip, with a box on every face the detector finds as it plays. The verdict below takes a few seconds longer.",
@@ -606,13 +607,20 @@
     // open, and the far end goes on decoding, detecting and drawing for
     // a page nobody is looking at -- which was how watching a clip and
     // leaving left the engine busy for the next person at the door.
+    //
+    // **And "closing" is not only the cross.** A tab put in the
+    // background, a page navigated away from, the panel left for another
+    // one: none of them press anything, and all of them mean nobody is
+    // watching. So the same stop is registered for each.
     const stop = () => {
       for (const node of body.querySelectorAll("img.try-live")) {
         node.removeAttribute("src");
         node.remove();
       }
+      panel.streams.delete(stop);
       if (dialog.parentNode) dialog.remove();
     };
+    panel.streams.add(stop);
     close.addEventListener("click", stop);
     dialog.addEventListener("closed", stop);
     document.body.append(dialog);
@@ -647,43 +655,45 @@
       );
     }
 
-    // **The verdict is asked for, not started.** It holds the one
-    // engine the door itself uses for the better part of half a minute,
-    // and it used to begin on its own beside the video -- so opening a
-    // clip and leaving kept the engine busy for whoever arrived next.
-    // Watching costs nothing to interrupt; judging is a deliberate act.
-    if (!clip) return; // the door itself: a verdict is a clip's question
-    const judge = h("ha-button", {}, t("try_judge"));
+    // **The verdict comes on its own, and only ever one at a time.**
+    // Judging holds the one engine the door uses for the better part of
+    // half a minute, and closing a window does not stop it: Home
+    // Assistant drops a command only when the connection itself goes. So
+    // two windows and two openings was all it took to be told the worker
+    // was busy -- and for a visitor at the door behind them to be turned
+    // away. A page-wide latch is the whole fix: the second window waits
+    // its turn instead of queueing behind the first.
     const said = h("div", { className: "cal-note" });
-    judge.addEventListener("click", async () => {
-      judge.disabled = true;
-      said.textContent = t("try_judging");
-      let found = null;
-      let problem = null;
-      try {
-        found = await panel._hass.callWS({
-          type: `${DOMAIN}/face/try`,
-          entry_id: panel.entry.entry_id,
-          name: clip.name,
-        });
-      } catch (err) {
-        problem = (err && err.message) || String(err);
-      }
-      if (!dialog.parentNode) return; // closed while it ran
-      said.textContent = "";
-      judge.disabled = false;
-      if (problem) {
-        body.append(
-          h("ha-alert", {
+    body.append(said);
+    if (panel.judging) {
+      said.textContent = t("try_judging_elsewhere");
+      return;
+    }
+    panel.judging = true;
+    said.textContent = t("try_judging");
+    let found = null;
+    let problem = null;
+    try {
+      found = await panel._hass.callWS({
+        type: `${DOMAIN}/face/try`,
+        entry_id: panel.entry.entry_id,
+        name: clip.name,
+      });
+    } catch (err) {
+      problem = (err && err.message) || String(err);
+    } finally {
+      panel.judging = false;
+    }
+    if (!dialog.parentNode) return; // closed while it ran
+    said.remove();
+    body.append(
+      problem
+        ? h("ha-alert", {
             alertType: "error",
             textContent: t("try_failed", { why: problem }),
-          }),
-        );
-        return;
-      }
-      body.append(...tryResult(panel, found));
-    });
-    body.append(h("div", { className: "actions" }, judge), said);
+          })
+        : h("div", {}, ...tryResult(panel, found)),
+    );
   }
 
   // What the answer looks like, laid out. The outcome first and in its own
@@ -798,6 +808,19 @@
       said,
     );
     return box;
+  }
+
+  /** Listen, where the host has somewhere to listen. */
+  function _on(where, what, call) {
+    if (where && typeof where.addEventListener === "function") {
+      where.addEventListener(what, call);
+    }
+  }
+
+  function _off(where, what, call) {
+    if (where && typeof where.removeEventListener === "function") {
+      where.removeEventListener(what, call);
+    }
   }
 
   function clipRow(panel, clip, watch, slot) {
@@ -2210,6 +2233,16 @@
       // photograph are installed, and the bounds the integration keeps.
       // People belong to the instance and not to a camera, so none of this
       // is thrown away when another peephole is chosen.
+      // Every live picture the page has open, and how to stop each one.
+      // **Closing is not only the cross**: a tab put in the background, a
+      // page navigated away from, the panel left for another one -- none
+      // of them press anything, and all of them mean nobody is watching.
+      // A stream nobody watches goes on decoding, detecting and drawing,
+      // and holds a battery peephole awake while it does.
+      this.streams = new Set();
+      // Whether a clip is being judged somewhere on this page. One at a
+      // time, for the whole page: see `tryFace`.
+      this.judging = false;
       this.people = null;
       this.peopleProblem = null;
       this.models = null;
@@ -2322,8 +2355,24 @@
       this._draw();
     }
 
+    /** Stops every live picture this page has open. */
+    stopWatching() {
+      for (const stop of [...this.streams]) stop();
+    }
+
     connectedCallback() {
       this._gone = false;
+      // Registered here and dropped on the way out, so a page that comes
+      // back does not end up with two of each.
+      // Only where the host really offers them. The page is also run
+      // headless, against a `window` that is barely one, and a feature
+      // that is not there is not a reason to fail to draw anything.
+      this._leaving = () => this.stopWatching();
+      this._hiding = () => {
+        if (document.hidden) this.stopWatching();
+      };
+      _on(window, "pagehide", this._leaving);
+      _on(document, "visibilitychange", this._hiding);
       this._timer = window.setInterval(() => {
         if (!document.hidden) this._refresh();
       }, POLL_MS);
@@ -2347,6 +2396,15 @@
     // still holding a file is a fetch nobody will read.
     disconnectedCallback() {
       this._gone = true;
+      this.stopWatching();
+      if (this._leaving) {
+        _off(window, "pagehide", this._leaving);
+        this._leaving = null;
+      }
+      if (this._hiding) {
+        _off(document, "visibilitychange", this._hiding);
+        this._hiding = null;
+      }
       window.clearInterval(this._timer);
       this._timer = null;
       window.clearTimeout(this._wake);

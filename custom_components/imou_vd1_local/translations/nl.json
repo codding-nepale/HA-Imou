@@ -349,6 +349,7 @@
     "try_title_live": "De deur, live",
     "live_go": "Deur live bekijken",
     "live_what": "Wat de herkenning nu bij de deur ziet, met een kader om elk gezicht. Draait minstens 30 seconden en gaat door zolang er iets beweegt. Alleen bij doorlopende video.",
-    "try_watching_live": "De deur, live, met een kader om elk gevonden gezicht. Stopt als er een tijdje niets heeft bewogen."
+    "try_watching_live": "De deur, live, met een kader om elk gevonden gezicht. Stopt als er een tijdje niets heeft bewogen.",
+    "try_judging_elsewhere": "Er wordt nu een andere clip beoordeeld. Beoordelen bezet de enige herkenning die ook de deur zelf gebruikt, dus het gebeurt één voor één; open deze clip zo meteen opnieuw."
   }
 }

@@ -349,6 +349,7 @@
     "try_title_live": "The door, live",
     "live_go": "Watch the door live",
     "live_what": "What the recogniser sees at the door right now, with a box on every face. It runs for at least 30 seconds, and goes on while anything is moving. Only in always-on video.",
-    "try_watching_live": "The door, live, with a box on every face the detector finds. It stops when nothing has moved for a while."
+    "try_watching_live": "The door, live, with a box on every face the detector finds. It stops when nothing has moved for a while.",
+    "try_judging_elsewhere": "Another clip is being judged right now. Judging holds the one engine the door itself uses, so it is done one at a time; open this clip again in a moment."
   }
 }

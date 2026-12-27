@@ -349,6 +349,7 @@
     "try_title_live": "Dveře živě",
     "live_go": "Sledovat dveře živě",
     "live_what": "Co rozpoznávání vidí u dveří právě teď, s rámečkem na každé tváři. Běží nejméně 30 sekund a pokračuje, dokud se něco hýbe. Jen při trvalém videu.",
-    "try_watching_live": "Dveře živě, s rámečkem na každé nalezené tváři. Skončí, když se chvíli nic nehne."
+    "try_watching_live": "Dveře živě, s rámečkem na každé nalezené tváři. Skončí, když se chvíli nic nehne.",
+    "try_judging_elsewhere": "Právě se posuzuje jiný klip. Posuzování zabírá jediný engine, který používají samotné dveře, takže probíhá po jednom; otevřete tento klip za chvíli znovu."
   }
 }

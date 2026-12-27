@@ -349,6 +349,7 @@
     "try_title_live": "A porta, em direto",
     "live_go": "Ver a porta em direto",
     "live_what": "O que o reconhecimento vê na porta neste momento, com um retângulo em cada rosto. Dura pelo menos 30 segundos e continua enquanto algo se mexer. Só com vídeo permanente.",
-    "try_watching_live": "A porta, em direto, com um retângulo em cada rosto encontrado. Para quando nada se mexe há algum tempo."
+    "try_watching_live": "A porta, em direto, com um retângulo em cada rosto encontrado. Para quando nada se mexe há algum tempo.",
+    "try_judging_elsewhere": "Está a ser avaliado outro clipe neste momento. A avaliação ocupa o único motor que a própria porta usa, por isso faz-se um de cada vez; volte a abrir este clipe daqui a pouco."
   }
 }

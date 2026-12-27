@@ -349,6 +349,7 @@
     "try_title_live": "La puerta, en directo",
     "live_go": "Ver la puerta en directo",
     "live_what": "Lo que el reconocimiento ve en la puerta ahora mismo, con un recuadro en cada cara. Funciona al menos 30 segundos y sigue mientras algo se mueva. Solo con vídeo permanente.",
-    "try_watching_live": "La puerta, en directo, con un recuadro en cada cara encontrada. Se detiene cuando nada se ha movido durante un rato."
+    "try_watching_live": "La puerta, en directo, con un recuadro en cada cara encontrada. Se detiene cuando nada se ha movido durante un rato.",
+    "try_judging_elsewhere": "Se está evaluando otro clip ahora mismo. La evaluación ocupa el único motor que usa la propia puerta, así que se hace de uno en uno; vuelva a abrir este clip en un momento."
   }
 }

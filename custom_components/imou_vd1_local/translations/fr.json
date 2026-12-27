@@ -349,6 +349,7 @@
     "try_title_live": "La porte, en direct",
     "live_go": "Voir la porte en direct",
     "live_what": "Ce que la reconnaissance voit à la porte en ce moment, avec un carré sur chaque visage. Elle tourne au moins 30 secondes, et continue tant que quelque chose bouge. Seulement en vidéo permanente.",
-    "try_watching_live": "La porte, en direct, avec un carré sur chaque visage trouvé. S'arrête quand plus rien ne bouge."
+    "try_watching_live": "La porte, en direct, avec un carré sur chaque visage trouvé. S'arrête quand plus rien ne bouge.",
+    "try_judging_elsewhere": "Un autre clip est en cours de jugement. Le jugement occupe le seul moteur que la porte elle-même utilise, donc il se fait un à la fois ; rouvrez ce clip dans un instant."
   }
 }

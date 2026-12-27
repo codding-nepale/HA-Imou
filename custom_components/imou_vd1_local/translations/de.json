@@ -349,6 +349,7 @@
     "try_title_live": "Die Tür, live",
     "live_go": "Tür live ansehen",
     "live_what": "Was die Erkennung gerade an der Tür sieht, mit einem Rahmen um jedes Gesicht. Läuft mindestens 30 Sekunden und weiter, solange sich etwas bewegt. Nur bei Dauervideo.",
-    "try_watching_live": "Die Tür, live, mit einem Rahmen um jedes gefundene Gesicht. Endet, wenn sich eine Weile nichts bewegt hat."
+    "try_watching_live": "Die Tür, live, mit einem Rahmen um jedes gefundene Gesicht. Endet, wenn sich eine Weile nichts bewegt hat.",
+    "try_judging_elsewhere": "Ein anderer Clip wird gerade beurteilt. Das Beurteilen belegt die einzige Erkennung, die auch die Tür nutzt, also geschieht es nacheinander; öffnen Sie diesen Clip gleich noch einmal."
   }
 }

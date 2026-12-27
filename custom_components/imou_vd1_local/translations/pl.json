@@ -349,6 +349,7 @@
     "try_title_live": "Drzwi na żywo",
     "live_go": "Zobacz drzwi na żywo",
     "live_what": "Co rozpoznawanie widzi teraz przy drzwiach, z ramką na każdej twarzy. Działa co najmniej 30 sekund i trwa, dopóki coś się porusza. Tylko przy wideo ciągłym.",
-    "try_watching_live": "Drzwi na żywo, z ramką na każdej znalezionej twarzy. Kończy się, gdy przez chwilę nic się nie poruszy."
+    "try_watching_live": "Drzwi na żywo, z ramką na każdej znalezionej twarzy. Kończy się, gdy przez chwilę nic się nie poruszy.",
+    "try_judging_elsewhere": "Właśnie oceniany jest inny klip. Ocena zajmuje jedyny silnik, z którego korzystają same drzwi, więc odbywa się pojedynczo; otwórz ten klip ponownie za chwilę."
   }
 }
