@@ -159,12 +159,27 @@ MAX_SPELLED_SPAN = 256
 MAX_LABEL = 80
 # How sure the recogniser must be, as a percentage, before it says a name
 # outright, and how sure before it is worth asking a human. Between the two
-# lies the band where a face is plausible and not certain. Both are
-# provisional: the design says so, and the configuration page repeats it,
-# because no calibration has run at this door yet and a number nobody
-# measured has no business looking settled.
-DEFAULT_FACE_CERTAIN = 75
-DEFAULT_FACE_DOUBT = 55
+# lies the band where a face is plausible and not certain.
+#
+# **These were 75 and 55, and they named nobody.** They were written down
+# before anything had been weighed -- this comment used to say as much --
+# and they are on the wrong scale for the model underneath. SFace reports a
+# cosine, and its authors put the line between one person and another at
+# 0.363; `portrait.py` has used that number all along. Measured at one real
+# door on 27 December 2026, over 70 comparisons of one resident against
+# their own enrolled photograph and 30 of somebody else against it: the
+# resident scored 0.432 to 0.718, and nobody else ever passed 0.103. At a
+# bar of 0.75 they were named on none of the 70. At 0.50, on 90 of every 100, and no stranger
+# on any.
+#
+# So: the lower bar sits at the model's own line, because below it SFace
+# makes no claim and neither may this. The upper sits above it with a
+# margin, since naming a stranger is the worse of the two mistakes and
+# failing to name a resident costs only a name. Both are still provisional
+# -- the page says so -- and `face/wizard.py` now measures them at the door
+# that will use them, which is the only way they stop being guesses.
+DEFAULT_FACE_CERTAIN = 45
+DEFAULT_FACE_DOUBT = 36
 PROP_POWER_VLOG = "power.mode.vlog"
 PROP_POWER_AUTOSAVE = "power.mode.autoSave"
 PROP_POWER_THRESHOLD = "power.mode.saveThreshold"
@@ -694,6 +709,12 @@ FACE_LIVE_ENOUGH = 0.70
 #: The drawing asks about one frame -- the newest there is -- so this is
 #: a bound on a mistake rather than on the work.
 FACE_MOST_WATCHED = 4
+
+#: Where the evidence behind the two naming bars is kept, beside the
+#: bars themselves. Written only by a measurement; setting a bar by hand
+#: clears it, the same rule the detector's own calibration follows -- a
+#: number somebody typed must never wear the proof of a measured one.
+CONF_FACE_NAMING_CALIBRATION = "face_naming_calibration"
 
 # From spawn to the worker's first word. The record's "import + open" is
 # 0.08 s, but it leaves out the interpreter's start and had a warm page cache.

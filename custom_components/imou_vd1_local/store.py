@@ -62,6 +62,11 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # somebody typed must not be able to wear the evidence of a measured
     # one, so setting either of the above by hand clears this.
     "face_detect_calibration": None,
+    # And the same for the two bars above: what the naming calibration
+    # measured, so the page can show why they are what they are. **Never
+    # written by the page** either, for the same reason -- setting a bar
+    # by hand clears it.
+    "face_naming_calibration": None,
     # How many pixels apart this household's eyes are at one metre through
     # this peephole's lens, fitted at the door from two stands the owner put
     # a tape measure to. `None` means nobody has, and then the distance

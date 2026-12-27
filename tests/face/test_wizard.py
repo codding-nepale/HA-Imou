@@ -520,3 +520,197 @@ async def test_a_threshold_outside_what_may_be_set_is_never_written(hass, door):
         await wizard.accept(hass, ENTRY, recorder)
 
     assert recorder.store.written == {}
+
+
+# -- how sure before a name is said -------------------------------------------
+
+
+class _Watcher:
+    """A worker that answers a scripted set of faces, frame by frame."""
+
+    def __init__(self, script) -> None:
+        self.script = list(script)
+        self.asked: list[int] = []
+
+    async def watch(self, frames, detect=None):
+        self.asked.append(len(frames))
+        boxes, vectors = [], []
+        for _ in frames:
+            faces = self.script.pop(0) if self.script else []
+            boxes.append([[*box, 0.9, 0.9] for box, _vector in faces])
+            vectors.append([list(vector) for _box, vector in faces])
+        return boxes, vectors
+
+
+@pytest.fixture
+def recorded(hass, tmp_path, monkeypatch, door):
+    """A door with clips on its disk and the engine stood in for."""
+    root = tmp_path / "clips"
+    root.mkdir()
+    made = SimpleNamespace(root=root, watcher=None, written=None, people={})
+
+    class _Store:
+        def people(self_):
+            return [{"id": one} for one in sorted(made.people)]
+
+        def vectors(self_, person_id):
+            return made.people[person_id]
+
+        async def async_set(self_, entry_id, changes):
+            made.written = changes
+            return {"ok": True, **changes}
+
+    made.recorder = SimpleNamespace(root=lambda: root, store=_Store())
+
+    fake_recorder = types.ModuleType("fake_recorder")
+    fake_recorder.clips = lambda where: [
+        SimpleNamespace(name="2026-12-27/a.mp4"),
+    ]
+    fake_replay = types.ModuleType("fake_replay")
+    fake_replay.ReplayError = type("ReplayError", (Exception,), {})
+
+    async def frames_of(path, most, seconds=30.0, width=640):
+        return [FRAME] * most, [at / 10 for at in range(most)]
+
+    fake_replay.frames_of = frames_of
+    fake_people = types.ModuleType("fake_people")
+
+    async def async_store(hass_):
+        return _Store()
+
+    fake_people.async_store = async_store
+
+    from custom_components.imou_vd1_local.face import calibrate
+
+    real_import = wizard._import
+
+    async def _import(hass_, name):
+        if name == "..recorder":
+            return fake_recorder
+        if name == ".replay":
+            return fake_replay
+        if name == "..people":
+            return fake_people
+        if name == ".calibrate":
+            return calibrate
+        if name == ".client":
+            client = types.ModuleType("fake_client")
+            client.Worker = lambda hass__: made.watcher
+            return client
+        return await real_import(hass_, name)
+
+    monkeypatch.setattr(wizard, "_import", _import)
+    monkeypatch.setattr(wizard, "_measured_at", AsyncMock(return_value=None))
+    monkeypatch.setattr(wizard, "FRAMES_EACH", 8)
+    return made
+
+
+def _walk(vector, many=8, drift=0.0):
+    """One person walking: a box that carries over, frame after frame."""
+    return [
+        [([10.0 + at * 2, 10.0, 40.0, 40.0], [vector[0] + at * drift, vector[1]])]
+        for at in range(many)
+    ]
+
+
+async def test_nothing_is_measured_from_too_little(hass, recorded):
+    """One person, one approach: not enough of either kind to say anything.
+
+    And that is the answer -- a door with nothing to learn from must not
+    be handed a number, which is exactly how the 75 nobody measured came
+    to be there.
+    """
+    recorded.watcher = _Watcher(_walk([1.0, 0.0]))
+    from custom_components.imou_vd1_local.face import asking
+
+    asking.shared(hass).worker = recorded.watcher
+
+    bars = await wizard.measure_bars(hass, ENTRY, recorded.recorder)
+
+    assert not bars.measured
+    assert "too little to measure" in bars.why
+
+
+async def test_the_frames_go_to_the_worker_a_few_at_a_time(hass, recorded):
+    """A look carries a vector a face, so its answer has a size."""
+    recorded.watcher = _Watcher(_walk([1.0, 0.0]))
+    from custom_components.imou_vd1_local.face import asking
+
+    asking.shared(hass).worker = recorded.watcher
+
+    await wizard.measure_bars(hass, ENTRY, recorded.recorder)
+
+    assert recorded.watcher.asked
+    assert max(recorded.watcher.asked) <= wizard.AT_A_TIME
+
+
+async def test_accepting_nothing_measured_is_refused(hass, recorded):
+    recorded.watcher = _Watcher(_walk([1.0, 0.0]))
+    from custom_components.imou_vd1_local.face import asking
+
+    asking.shared(hass).worker = recorded.watcher
+    await wizard.measure_bars(hass, ENTRY, recorded.recorder)
+
+    with pytest.raises(wizard.CalibrationError, match="nothing was measured"):
+        await wizard.accept_bars(hass, ENTRY, recorded.recorder)
+
+    assert recorded.written is None
+
+
+async def test_accepting_before_measuring_is_refused(hass, recorded):
+    with pytest.raises(wizard.CalibrationError, match="no measurement"):
+        await wizard.accept_bars(hass, ENTRY, recorded.recorder)
+
+
+async def test_the_enrolled_photographs_are_weighed_too(hass, recorded):
+    """Two photographs of one person, and of another: the strongest labels
+    there are, and they cost nothing to collect.
+    """
+    recorded.people = {
+        "a": [[1.0, 0.0], [0.99, 0.14], [0.98, 0.2]],
+        "b": [[0.0, 1.0], [0.14, 0.99], [0.2, 0.98]],
+    }
+    recorded.watcher = _Watcher([])
+    from custom_components.imou_vd1_local.face import asking
+
+    asking.shared(hass).worker = recorded.watcher
+
+    bars = await wizard.measure_bars(hass, ENTRY, recorded.recorder)
+
+    assert bars.evidence["from_photos"]["same"] == 6, "three photographs each"
+    assert bars.evidence["from_photos"]["others"] == 9, "every pair across"
+
+
+async def test_what_is_measured_is_written_with_its_evidence(hass, recorded):
+    """And a number somebody typed must never wear that evidence."""
+    from custom_components.imou_vd1_local.face import asking, calibrate
+
+    recorded.watcher = _Watcher([])
+    asking.shared(hass).worker = recorded.watcher
+    await wizard.measure_bars(hass, ENTRY, recorded.recorder)
+    held = wizard._held(hass)[ENTRY.entry_id]
+    held.bars = calibrate.Bars(52, 36, "because", {"same_pairs": 40})
+
+    written = await wizard.accept_bars(hass, ENTRY, recorded.recorder)
+
+    assert written["face_certain"] == 52
+    assert written["face_doubt"] == 36
+    kept = recorded.written["face_naming_calibration"]
+    assert kept["why"] == "because" and kept["same_pairs"] == 40
+    assert "at" in kept
+    assert held.bars is None, "accepting twice would write it twice"
+
+
+async def test_bars_that_the_page_would_refuse_are_never_written(hass, recorded):
+    """One writer must not set what the other would have turned away."""
+    from custom_components.imou_vd1_local.face import asking, calibrate
+
+    recorded.watcher = _Watcher([])
+    asking.shared(hass).worker = recorded.watcher
+    await wizard.measure_bars(hass, ENTRY, recorded.recorder)
+    wizard._held(hass)[ENTRY.entry_id].bars = calibrate.Bars(30, 60, "upside down", {})
+
+    with pytest.raises(wizard.CalibrationError, match="outside what may be set"):
+        await wizard.accept_bars(hass, ENTRY, recorded.recorder)
+
+    assert recorded.written is None

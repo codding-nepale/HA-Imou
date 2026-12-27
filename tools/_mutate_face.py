@@ -308,6 +308,10 @@ MUTATIONS += [
 
 WIZARD = "custom_components/imou_vd1_local/face/wizard.py"
 ASKING = "custom_components/imou_vd1_local/face/asking.py"
+CALIBRATE = "custom_components/imou_vd1_local/face/calibrate.py"
+T_CALIBRATE = "tests/face/test_calibrate.py"
+WIZARD = "custom_components/imou_vd1_local/face/wizard.py"
+T_WIZARD = "tests/face/test_wizard.py"
 DISTANCE = "custom_components/imou_vd1_local/face/distance.py"
 TRIGGER = "custom_components/imou_vd1_local/trigger.py"
 INIT = "custom_components/imou_vd1_local/__init__.py"
@@ -1084,6 +1088,35 @@ MUTATIONS += [
      "            \"writes it the first time it asks for a worker.\"\n        )\n        return False",
      "            f\"no secret ({error})\"\n        )\n        return True",
      T_LISTEN, "new"),
+    ("bar: too little is measured as nothing", CALIBRATE,
+     "    if len(same) < ENOUGH_PAIRS or len(others) < ENOUGH_PAIRS:",
+     "    if False:", T_CALIBRATE, "new"),
+    ("bar: a door where the two overlap measures nothing", CALIBRATE,
+     "    if household <= doubt:", "    if False:", T_CALIBRATE, "new"),
+    ("bar: never below what the model itself claims", CALIBRATE,
+     "    doubt = max(strangers, published)", "    doubt = strangers",
+     T_CALIBRATE, "new"),
+    ("bar: two faces at once are two people", CALIBRATE,
+     "            for ref in enrolled[whose]:\n                    negatives.append",
+     "            for ref in []:\n                    negatives.append",
+     T_CALIBRATE, "new"),
+    ("bar: a track that resembles nobody is left out", CALIBRATE,
+     "        if whose is not None and best >= label_at:",
+     "        if whose is not None:", T_CALIBRATE, "new"),
+    ("bar: a jump is not one track", CALIBRATE,
+     "                    if _overlap(box, was) > ONE_TRACK:",
+     "                    if True:", T_CALIBRATE, "new"),
+    ("bar: the page may not write the evidence", PANEL,
+     "        if key in (CONF_FACE_CALIBRATION, CONF_FACE_NAMING_CALIBRATION):",
+     "        if key == CONF_FACE_CALIBRATION:", T_PANEL_PY, "new"),
+    ("bar: a bar set by hand clears its proof", PANEL,
+     '        if {"face_certain", "face_doubt"} & changes.keys():',
+     "        if False:", T_PANEL_PY, "new"),
+    ("bar: bars the page would refuse are never written", WIZARD,
+     "    if not 1 <= bars.doubt < bars.certain <= 100:", "    if False:",
+     T_WIZARD, "new"),
+    ("bar: a refused measurement is not accepted", WIZARD,
+     "    if not bars.measured:", "    if False:", T_WIZARD, "new"),
     ("say: the namer waits until there is a face", WORKER,
      "        if kept and namer is None:", "        if namer is None:",
      T_FACE, "new"),

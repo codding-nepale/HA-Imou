@@ -440,8 +440,8 @@ async def test_the_face_settings_start_switched_off_and_at_their_defaults(
     reply = await call(client, "settings/get", entry_id=entry.entry_id)
     settings = reply["result"]
     assert settings["face_enabled"] is False
-    assert settings["face_certain"] == 75
-    assert settings["face_doubt"] == 55
+    assert settings["face_certain"] == 45
+    assert settings["face_doubt"] == 36
     assert settings["face_accept_undetermined"] is False
 
 
@@ -536,14 +536,23 @@ async def test_the_other_settings_leave_a_calibration_alone(
     evidence = {"at": "2026-12-26T14:02:11+01:00"}
     await recorder.store.async_set(
         entry.entry_id,
-        {"face_detect_threshold": 0.465, "face_detect_calibration": evidence},
+        {
+            "face_detect_threshold": 0.465,
+            "face_detect_calibration": evidence,
+            # Measured too, so that the clearing below is a change and not
+            # a value that was already empty.
+            "face_naming_calibration": {"at": "2026-12-27T19:00:00+01:00"},
+        },
     )
 
     reply = await call(
-        client, "settings/set", entry_id=entry.entry_id, changes={"face_doubt": 50}
+        client, "settings/set", entry_id=entry.entry_id, changes={"face_doubt": 40}
     )
 
+    # A naming bar set by hand clears the naming calibration and nothing
+    # else: the detector's own evidence is about another question.
     assert reply["result"]["face_detect_calibration"] == evidence
+    assert reply["result"]["face_naming_calibration"] is None
 
 
 async def test_a_doubt_threshold_at_or_above_the_certain_one_is_refused(
@@ -938,6 +947,10 @@ async def test_every_face_command_is_an_administrators(
             {"entry_id": "any", "near_metres": 0.4, "far_metres": 6.0},
         ),
         ("face/calibrate/distance/forget", {"entry_id": "any"}),
+        # And measuring how sure the door must be before it says a name:
+        # it reads every clip and compares every face with the household.
+        ("face/calibrate/naming", {"entry_id": "any"}),
+        ("face/calibrate/naming/accept", {"entry_id": "any"}),
         # Installing an add-on is an administrator's errand anywhere in
         # Home Assistant, and this one downloads eighty megabytes.
         ("face/addon", {}),
@@ -1257,16 +1270,21 @@ def test_the_face_settings_left_the_general_list_for_the_tab_about_faces():
     ]
     # And between them they still offer every setting the integration keeps,
     # so that moving them did not quietly drop one off the page -- bar the
-    # four a calibration owns. Those are not form rows: two of them are
-    # measured at the door and shown with the evidence behind them, the
-    # third *is* that evidence, which the page may never write at all, and
-    # the fourth is the distance fitted from the same two stands.
+    # five a calibration owns. Those are not form rows: two of them are
+    # measured at the door and shown with the evidence behind them, two
+    # *are* that evidence, which the page may never write at all, and the
+    # last is the distance fitted from the same two stands.
+    #
+    # The two naming bars are not here: they stay form rows, because an
+    # owner may always set them by hand -- what the measurement adds is a
+    # proposal and the proof behind it, and typing one clears that proof.
     from custom_components.imou_vd1_local.store import DEFAULT_SETTINGS
 
     measured = {
         "face_detect_threshold",
         "face_detect_size",
         "face_detect_calibration",
+        "face_naming_calibration",
         "face_distance_fit",
     }
     assert measured < set(DEFAULT_SETTINGS)
@@ -1450,8 +1468,8 @@ def test_the_page_and_the_version_the_browser_caches_it_by_move_together():
     """
     digest = hashlib.sha256(PAGE.read_bytes()).hexdigest()
     assert (panel_module.PANEL_VERSION, digest) == (
-        "19",
-        "cb96254ab603e17bc54dbf6844e4d97499f6614438eee6344306191b111d31a6",
+        "20",
+        "2f2a586dc936044ea4c4a846c086560b02be0bcacfb5121ad7e7f19a3f61ba13",
     ), "panel.js changed: bump PANEL_VERSION and pin the new digest here"
 
 
@@ -2826,3 +2844,49 @@ async def test_no_face_asks_nobody(hass):
         naming = panel_module._naming_for(hass, SimpleNamespace(entry_id="E"))
 
         assert await naming([], []) == []
+
+
+def test_the_page_offers_the_naming_calibration():
+    """The card has to reach the two commands that do the work.
+
+    Named here rather than left to a headless run of the whole tab: a
+    button wired to a command nobody registered is a card that looks
+    right and does nothing, and the names are the join between them.
+    """
+    page = PAGE.read_text(encoding="utf-8")
+
+    assert "face/calibrate/naming" in page
+    assert "face/calibrate/naming/accept" in page
+    # Every word the card can show is reached from it. Named, not
+    # pattern-matched on `t("...")`: one of them is chosen by a condition
+    # and never appears as a literal call.
+    for key in (
+        "name_cal_title", "name_cal_none", "name_cal_cost", "name_cal_start",
+        "name_cal_working", "name_cal_result", "name_cal_refused",
+        "name_cal_measured",
+    ):
+        assert f'"{key}"' in page, key
+
+
+def test_the_naming_bars_can_still_be_set_by_hand():
+    """A measurement proposes; it does not take the dial away.
+
+    The two bars stay ordinary settings on the form, and typing one
+    clears the evidence rather than being refused -- which is the
+    opposite of the threshold's rule, and deliberately so: a threshold
+    has a floor the page enforces, and these two have each other.
+    """
+    from custom_components.imou_vd1_local.panel import _invalid
+
+    assert _invalid({"face_certain": 51}) is None
+    assert _invalid({"face_doubt": 36}) is None
+    # And refused as a calibration's own, not merely as the wrong shape:
+    # a dict fails the "must be text" rule at the end of the function too,
+    # which would let this test pass with the rule gone.
+    said = _invalid({"face_naming_calibration": {"at": "now"}})
+    # The whole sentence, because the key's own name carries the word
+    # "calibration" and the fallback rule at the end of the function says
+    # "must be text" about the very same dict.
+    assert said == (
+        "face_naming_calibration is written by a calibration, not by the page"
+    )

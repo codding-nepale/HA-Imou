@@ -276,6 +276,14 @@
     "cal_size": "Input size",
     "cal_size_note": "{size} px. The smaller costs a quarter of the larger and hands the recogniser the same face, because the picture it is cut from is the full-size one.",
     "cal_edit_warn": "Moving this by hand clears the measurement behind it.",
+    "name_cal_title": "Naming",
+    "name_cal_none": "How sure this door must be before it says a name has never been measured here. The two figures below come from the model's own benchmark, which was photographs rather than a corridor.",
+    "name_cal_cost": "It reads this door's own clips and compares every face it finds with the people you have enrolled. A few minutes, and nobody has to stand anywhere.",
+    "name_cal_start": "Measure the naming",
+    "name_cal_working": "Reading this door's clips and weighing every face against the people enrolled. A few minutes.",
+    "name_cal_result": "A name from {certain}%, and a question from {doubt}%. {why}",
+    "name_cal_refused": "Nothing could be measured, so nothing has been changed. {why}",
+    "name_cal_measured": "Measured at your door on {at}.",
     "try_face": "Test the recogniser",
     "try_title": "What the recogniser made of this clip",
     "try_working": "Running the whole recogniser over this clip. A few seconds.",
@@ -1201,6 +1209,7 @@
       box.append(line(t("cal_working")));
       return;
     }
+    const alsoNaming = () => box.append(naming(panel, line, button, actions));
 
     if (cal.step === "near" || cal.step === "far") {
       box.append(
@@ -1270,6 +1279,7 @@
         line(t("cal_cost"), "cal-note"),
         actions(button(t("cal_start"), () => panel.calibrateReset("near"))),
       );
+      alsoNaming();
       return;
     }
     box.append(
@@ -1298,6 +1308,68 @@
         ),
       );
     }
+    // The other question, which has nothing to do with standing anywhere.
+    box.append(naming(panel, line, button, actions));
+  }
+
+  // How sure before a name is said.
+  //
+  // A separate card because it is a separate question, and because it
+  // costs nothing of the household: no stand, no walk, no waking the
+  // peephole. The evidence is already on the disk.
+  function naming(panel, line, button, actions) {
+    const { h, t } = panel;
+    const settings = panel.settings || {};
+    const state = panel.nameCal;
+    const box = h("div", { className: "cal-naming" });
+    box.append(h("h4", { textContent: t("name_cal_title") }));
+    if (state.error) {
+      box.append(h("ha-alert", { alertType: "error", textContent: state.error }));
+    }
+    if (state.busy) {
+      box.append(line(t("name_cal_working")));
+      return box;
+    }
+    if (state.bars) {
+      const bars = state.bars;
+      box.append(
+        line(
+          bars.measured
+            ? t("name_cal_result", {
+                certain: panel.num(bars.certain, 0),
+                doubt: panel.num(bars.doubt, 0),
+                why: bars.why,
+              })
+            : t("name_cal_refused", { why: bars.why }),
+        ),
+      );
+      box.append(
+        actions(
+          ...(bars.measured
+            ? [button(t("cal_accept"), () => panel.namingKeep())]
+            : []),
+          button(t("cal_retry"), () => panel.namingReset()),
+        ),
+      );
+      return box;
+    }
+    const measured = settings.face_naming_calibration;
+    box.append(
+      line(
+        measured && measured.at
+          ? t("name_cal_measured", { at: panel.when(measured.at) })
+          : t("name_cal_none"),
+        measured && measured.at ? "cal-note" : undefined,
+      ),
+      line(t("name_cal_cost"), "cal-note"),
+      actions(
+        button(
+          t(measured && measured.at ? "cal_again" : "name_cal_start"),
+          () => panel.measureNaming(),
+        ),
+      ),
+    );
+    return box;
   }
 
   // Asking how far the two stands were.
@@ -2312,6 +2384,10 @@
       this.cal = {
         step: "idle", busy: false, near: null, far: null, result: null, error: null,
       };
+      // The naming measurement, which is a different question -- whose
+      // face, not whether there is one -- and needs nobody to stand
+      // anywhere. `bars` is what was measured, until it is accepted.
+      this.nameCal = { busy: false, bars: null, error: null };
       // The household's enrolled people, whether the models that check a
       // photograph are installed, and the bounds the integration keeps.
       // People belong to the instance and not to a camera, so none of this
@@ -2830,6 +2906,57 @@
         // because accepting is what writes both of them.
         howFar: null,
       };
+      this._draw();
+    }
+
+    namingReset() {
+      this.nameCal = { busy: false, bars: null, error: null };
+      this._draw();
+    }
+
+    // Reads this door's own clips. Minutes, and the page may be left in
+    // the meantime -- so what comes back is thrown away if another
+    // peephole has been chosen since, rather than written into a card
+    // nobody is looking at.
+    async measureNaming() {
+      const entry = this.entry;
+      if (!entry || this.nameCal.busy) return;
+      this.nameCal = { busy: true, bars: null, error: null };
+      this._draw();
+      let answer = null;
+      let problem = null;
+      try {
+        answer = await this._hass.callWS({
+          type: `${DOMAIN}/face/calibrate/naming`,
+          entry_id: entry.entry_id,
+        });
+      } catch (err) {
+        problem = (err && err.message) || String(err);
+      }
+      if (entry !== this.entry) return;
+      this.nameCal = { busy: false, bars: answer, error: problem };
+      this._draw();
+    }
+
+    async namingKeep() {
+      const entry = this.entry;
+      if (!entry || this.nameCal.busy) return;
+      this.nameCal.busy = true;
+      this._draw();
+      try {
+        const settings = await this._hass.callWS({
+          type: `${DOMAIN}/face/calibrate/naming/accept`,
+          entry_id: entry.entry_id,
+        });
+        if (entry !== this.entry) return;
+        this.setSettings(settings);
+        this.namingReset();
+        return;
+      } catch (err) {
+        if (entry !== this.entry) return;
+        this.nameCal.error = (err && err.message) || String(err);
+      }
+      this.nameCal.busy = false;
       this._draw();
     }
 

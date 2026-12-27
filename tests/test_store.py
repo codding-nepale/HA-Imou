@@ -19,12 +19,14 @@ async def test_settings_start_from_the_defaults(hass):
         "hold_ready": False, "keep_days": 14, "keep_gigabytes": 5,
         # Face recognition. Written down before anything reads them, so a
         # setting chosen today survives the release that starts using it.
-        "face_enabled": False, "face_certain": 75, "face_doubt": 55,
+        "face_enabled": False, "face_certain": 45, "face_doubt": 36,
         "face_accept_undetermined": False, "face_debug": False,
         # Nothing until a calibration at this door writes them. None means
         # the model's own, which is a benchmark's number and not a door's.
         "face_detect_threshold": None, "face_detect_size": None,
         "face_detect_calibration": None,
+        # Nor until the naming calibration has read this door's own clips.
+        "face_naming_calibration": None,
         # Nor until somebody puts a tape measure to two stands at this
         # door: a fisheye and an average skull are not a distance.
         "face_distance_fit": None,

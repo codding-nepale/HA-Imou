@@ -42,6 +42,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_FACE_CALIBRATION,
+    CONF_FACE_NAMING_CALIBRATION,
     CONF_FACE_DISTANCE_FIT,
     CONF_FACE_DEBUG,
     CONF_FACE_SIZE,
@@ -62,7 +63,7 @@ PANEL_URL_PATH = "imou_vd1_recordings"
 PANEL_MODULE_PATH = "/imou_vd1_local/panel.js"
 # Bumped by hand whenever panel.js changes, like prepare.js's version, so a
 # browser that cached the previous page fetches the new one.
-PANEL_VERSION = "19"
+PANEL_VERSION = "20"
 PANEL_REGISTERED = f"{DOMAIN}_panel"
 MOTION_DATA = f"{DOMAIN}_last_motion"
 SWEEP_EVERY = timedelta(hours=1)
@@ -136,6 +137,8 @@ async def async_register_panel(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_people_photo_remove)
     websocket_api.async_register_command(hass, ws_calibrate_phase)
     websocket_api.async_register_command(hass, ws_calibrate_accept)
+    websocket_api.async_register_command(hass, ws_calibrate_naming)
+    websocket_api.async_register_command(hass, ws_calibrate_naming_accept)
     websocket_api.async_register_command(hass, ws_calibrate_distance)
     websocket_api.async_register_command(hass, ws_calibrate_distance_forget)
     websocket_api.async_register_command(hass, ws_face_try)
@@ -267,7 +270,7 @@ def _delete_clip(root: Path, name: str) -> bool:
 
 def _invalid(settings: dict[str, Any]) -> str | None:
     for key, value in settings.items():
-        if key == CONF_FACE_CALIBRATION:
+        if key in (CONF_FACE_CALIBRATION, CONF_FACE_NAMING_CALIBRATION):
             # Written by the measurement and by nothing else. A number
             # somebody typed must never be able to wear the evidence of a
             # measured one, and the surest way is that the page cannot
@@ -442,6 +445,9 @@ async def ws_settings_set(hass: HomeAssistant, connection, msg) -> None:
         # not keep showing "mesuré le 26/12 à votre porte" underneath it.
         if CONF_FACE_THRESHOLD in changes or CONF_FACE_SIZE in changes:
             changes[CONF_FACE_CALIBRATION] = None
+        # The same rule for the two naming bars, and for the same reason.
+        if {"face_certain", "face_doubt"} & changes.keys():
+            changes[CONF_FACE_NAMING_CALIBRATION] = None
         try:
             result = await recorder.store.async_set(msg["entry_id"], changes)
         except ValueError as err:
@@ -1003,6 +1009,76 @@ async def ws_calibrate_accept(hass: HomeAssistant, connection, msg) -> None:
     try:
         connection.send_result(
             msg["id"], await wizard.accept(hass, entry, recorder)
+        )
+    except wizard.CalibrationError as refused:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_ALLOWED, str(refused)
+        )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/face/calibrate/naming",
+        vol.Required("entry_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_calibrate_naming(hass: HomeAssistant, connection, msg) -> None:
+    """Measures how sure this door must be before it says a name.
+
+    Nobody has to stand anywhere for this one: the evidence is already on
+    the disk, in the clips this door recorded. Minutes, not seconds --
+    every clip is read and every face in it vectored.
+    """
+    entry = hass.config_entries.async_get_entry(msg["entry_id"])
+    if entry is None:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "no such entry")
+        return
+    recorder = await _recorder(hass, connection, msg)
+    if recorder is None:
+        return
+    wizard = await _wizard(hass)
+    try:
+        bars = await wizard.measure_bars(hass, entry, recorder)
+    except wizard.CalibrationError as refused:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_ALLOWED, str(refused)
+        )
+        return
+    connection.send_result(
+        msg["id"],
+        {
+            "measured": bars.measured,
+            "certain": bars.certain,
+            "doubt": bars.doubt,
+            "why": bars.why,
+            "evidence": bars.evidence,
+        },
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/face/calibrate/naming/accept",
+        vol.Required("entry_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_calibrate_naming_accept(hass: HomeAssistant, connection, msg) -> None:
+    """Writes the two bars down, with the evidence behind them."""
+    entry = hass.config_entries.async_get_entry(msg["entry_id"])
+    if entry is None:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "no such entry")
+        return
+    recorder = await _recorder(hass, connection, msg)
+    if recorder is None:
+        return
+    wizard = await _wizard(hass)
+    try:
+        connection.send_result(
+            msg["id"], await wizard.accept_bars(hass, entry, recorder)
         )
     except wizard.CalibrationError as refused:
         connection.send_error(

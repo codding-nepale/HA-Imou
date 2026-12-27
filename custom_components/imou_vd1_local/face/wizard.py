@@ -38,12 +38,14 @@ from homeassistant.core import HomeAssistant
 
 from ..const import (
     CONF_FACE_DISTANCE_FIT,
+    CONF_FACE_NAMING_CALIBRATION,
     DOMAIN,
     FACE_CALIBRATION_DATA,
     FACE_CALIBRATION_SECONDS,
     FACE_DATA,
     FACE_FURTHEST_STAND,
     FACE_MODELS,
+    FACE_MOST_WATCHED,
     FACE_NEAREST_STAND,
     FACE_SCORE_BATCH,
     FACE_SCORE_SIZES,
@@ -51,7 +53,7 @@ from ..const import (
     POWER_MODE_AOV,
 )
 from . import distance
-from .asking import _Faces, _import, _mode
+from .asking import _Faces, _import, _measured_at, _mode, runtime_of, shared
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -86,6 +88,11 @@ class _Calibration:
     #: it is the same two stands: see ``how_far``.
     fit: Any = None
     fit_from: dict[str, Any] = field(default_factory=dict)
+    #: What the naming bars were measured to be, between the measurement
+    #: and somebody accepting it. A different question from the two above
+    #: -- whose face, not whether there is one -- and it needs nobody to
+    #: stand anywhere, so it is held here and measured on its own.
+    bars: Any = None
 
 
 def _held(hass: HomeAssistant) -> dict[str, _Calibration]:
@@ -464,3 +471,183 @@ def _plain(choice: Any) -> dict[str, Any]:
         "measured": choice.measured,
         "evidence": choice.evidence,
     }
+
+
+# -- how sure before a name is said -------------------------------------------
+#
+# The phases above measure the detector: *is there a face*. This measures
+# the recogniser: *whose is it*. It needs nobody to stand anywhere, because
+# the evidence is already on the disk -- every clip this door recorded.
+
+
+#: How many clips to read, newest first. Enough to find a crowd on the
+#: landing, few enough that a calibration is minutes and not an evening.
+MOST_CLIPS = 20
+
+#: How many frames of each. The pairs come from frames running, so this is
+#: a stretch of a clip rather than a sample of it; thinner and a face
+#: walking past would never overlap itself from one to the next.
+FRAMES_EACH = 24
+
+#: Frames in one question to the worker. Its reply carries a vector a face,
+#: so the reply header is the bound -- see `FACE_MOST_WATCHED`.
+AT_A_TIME = FACE_MOST_WATCHED
+
+
+async def measure_bars(
+    hass: HomeAssistant, entry: ConfigEntry, recorder: Any
+) -> Any:
+    """Where the naming bars belong at this door, from what it has recorded.
+
+    **The pairing production makes, and not an easier one.** Every face
+    is compared with the *enrolled photographs*, because that is what the
+    door does. Two sightings of each other are a far easier question: at
+    one real door they agreed to a median of 0.812 where the same person
+    against their own photograph came to 0.612, and bars measured on the
+    easy pairing would be set a fifth too high and name nobody.
+
+    **Labelled without anybody labelling.** A track is one person -- boxes
+    that carry over from frame to frame cannot be two -- so if any one of
+    its faces clearly resembles somebody enrolled, every face in it is
+    theirs, the far and blurred ones included. A face in the same frame
+    as that track is somebody else, whoever that is.
+
+    **And the enrolled photographs against each other too.** Two of one
+    person are a positive, two of two people a negative: the strongest
+    labels there are, since a human put them there. One person with one
+    photograph gives neither, which is why the clips come first and not
+    instead.
+    """
+    # Through `_import`, like every other heavy thing here: these pull in
+    # numpy and ffmpeg's wrappers, and an import is a file read that the
+    # event loop may not do.
+    calibrate, _client, _replay, recorder_ = [
+        await _import(hass, name)
+        for name in (".calibrate", ".client", ".replay", "..recorder")
+    ]
+    runtime = runtime_of(hass, entry)
+    faces: _Faces = shared(hass)
+    if faces.worker is None:
+        faces.worker = _client.Worker(hass)
+    detect = await _measured_at(hass, runtime, entry)
+    enrolled = await _enrolled_vectors(hass)
+
+    root = recorder.root()
+    found = await hass.async_add_executor_job(recorder_.clips, root)
+    same: list[float] = []
+    others: list[float] = []
+    read = 0
+    for clip in list(reversed(found))[:MOST_CLIPS]:
+        try:
+            frames, _times = await _replay.frames_of(
+                root / clip.name, FRAMES_EACH, FACE_CALIBRATION_SECONDS
+            )
+        except _replay.ReplayError as refused:
+            _LOGGER.debug("VD1: %s was not read: %s", clip.name, refused)
+            continue
+        seen: list[list[tuple[list[float], list[float]]]] = []
+        for at in range(0, len(frames), AT_A_TIME):
+            batch = frames[at : at + AT_A_TIME]
+            try:
+                boxes, vectors = await faces.worker.watch(batch, detect)
+            except Exception as error:  # noqa: BLE001
+                _LOGGER.debug("VD1: a batch was not looked at: %s", error)
+                continue
+            for rows, mine in zip(boxes, vectors, strict=False):
+                seen.append([
+                    (list(row[:4]), list(mine[one]) if one < len(mine) else [])
+                    for one, row in enumerate(rows)
+                ])
+        read += 1
+        one, two = calibrate.pairs_against(seen, enrolled)
+        same.extend(one)
+        others.extend(two)
+
+    photos_same, photos_others = _photo_pairs(enrolled, calibrate)
+    found_bars = calibrate.choose_bars(
+        same + photos_same, others + photos_others
+    )
+    found_bars.evidence.update(
+        clips_read=read,
+        from_clips={"same": len(same), "others": len(others)},
+        from_photos={"same": len(photos_same), "others": len(photos_others)},
+    )
+    state = _held(hass).setdefault(entry.entry_id, _Calibration())
+    state.bars = found_bars
+    return found_bars
+
+
+async def _enrolled_vectors(hass: HomeAssistant) -> dict[str, list[list[float]]]:
+    """Every enrolled person's vectors, or nothing where they cannot be read.
+
+    Read once for the whole calibration: every clip is compared against
+    these, and opening the people file per clip would be the same answer
+    twenty times over.
+    """
+    people_ = await _import(hass, "..people")
+    try:
+        store = await people_.async_store(hass)
+        return {
+            one["id"]: [list(vector) for vector in store.vectors(one["id"])]
+            for one in store.people()
+        }
+    except Exception:  # noqa: BLE001
+        _LOGGER.debug("VD1: the enrolled photographs were not read", exc_info=True)
+        return {}
+
+
+def _photo_pairs(held: dict[str, list[list[float]]], calibrate: Any):
+    """What the enrolled photographs say about each other.
+
+    One person with one photograph says nothing. Two photographs of that
+    person are a positive; a second person makes negatives. The strongest
+    labels there are -- a human put them where they are -- and the
+    scarcest.
+    """
+    same: list[float] = []
+    others: list[float] = []
+    names = sorted(held)
+    for at, who in enumerate(names):
+        mine = held[who]
+        for i in range(len(mine)):
+            for j in range(i + 1, len(mine)):
+                same.append(calibrate._cosine(mine[i], mine[j]))
+        for other in names[at + 1 :]:
+            for vector in mine:
+                for theirs in held[other]:
+                    others.append(calibrate._cosine(vector, theirs))
+    return same, others
+
+
+async def accept_bars(
+    hass: HomeAssistant, entry: ConfigEntry, recorder: Any
+) -> dict:
+    """Writes the two bars down, with the evidence behind them.
+
+    Refuses a measurement that refused itself: a door where strangers
+    score as highly as residents has no bar worth writing, and writing one
+    anyway is how a number nobody measured comes to look settled.
+    """
+    state = _held(hass).get(entry.entry_id)
+    bars = getattr(state, "bars", None) if state else None
+    if bars is None:
+        raise CalibrationError("there is no measurement to accept")
+    if not bars.measured:
+        raise CalibrationError(f"nothing was measured that could be used: {bars.why}")
+    if not 1 <= bars.doubt < bars.certain <= 100:
+        raise CalibrationError(
+            f"bars of {bars.doubt} and {bars.certain} are outside what may be set"
+        )
+    at = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+    written = await recorder.store.async_set(
+        entry.entry_id,
+        {
+            "face_certain": int(bars.certain),
+            "face_doubt": int(bars.doubt),
+            CONF_FACE_NAMING_CALIBRATION: {
+                "at": at, "why": bars.why, **bars.evidence
+            },
+        },
+    )
+    state.bars = None
+    return written
