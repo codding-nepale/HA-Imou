@@ -510,3 +510,58 @@ def test_the_worst_a_stranger_managed_is_what_is_reported():
     assert found.measured
     assert "0.300" in found.why
     assert found.evidence["strangers_max"] == pytest.approx(0.30)
+
+
+def test_the_bar_kept_is_above_the_worst_stranger_in_whole_percents():
+    """The check is in cosines and the keeping is in whole percents.
+
+    A household holding 0.554 against a stranger at 0.553 clears every
+    test on the floats, and rounded to the nearest it would be kept as
+    55 -- a bar of 0.55, underneath the stranger it was meant to clear.
+    Raised by a security reading of this function.
+    """
+    same = [0.554] * 20 + [0.70] * 40
+    others = [0.05] * 59 + [0.553]
+
+    found = calibrate.choose_bars(same, others)
+
+    assert found.measured
+    assert found.certain / 100 > max(others), (
+        f"a stranger at {max(others)} reaches a bar of {found.certain}%"
+    )
+
+
+def test_neither_bar_is_ever_kept_lower_than_it_was_measured():
+    """Down is the only direction that costs anything: a bar kept lower
+    admits faces the measurement excluded.
+    """
+    same = [0.6149] * 60
+    others = [0.10] * 60
+
+    found = calibrate.choose_bars(same, others)
+
+    assert found.certain / 100 >= found.evidence["household_p10"]
+    assert found.doubt / 100 >= calibrate.PUBLISHED_SAME
+
+
+def test_the_lower_bar_never_rounds_below_the_published_line():
+    """0.363 rounds to 36, and 0.36 is under the line SFace draws."""
+    found = calibrate.choose_bars([0.80] * 60, [0.05] * 60)
+
+    assert found.doubt / 100 >= calibrate.PUBLISHED_SAME
+
+
+def test_a_bar_that_would_be_off_the_scale_measures_nothing():
+    """A cosine cannot pass 1, so neither can a percentage of one.
+
+    Reached only where strangers come within a thousandth of residents,
+    which is a door with no bar at all -- but the arithmetic has to land
+    somewhere, and refusing is where.
+    """
+    same = [0.998] * 60
+    others = [0.996] * 59 + [0.997]
+
+    found = calibrate.choose_bars(same, others)
+
+    assert not found.measured
+    assert "above anything a cosine can be" in found.why

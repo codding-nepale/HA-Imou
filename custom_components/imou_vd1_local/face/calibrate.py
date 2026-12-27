@@ -28,6 +28,7 @@ day open a door.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from statistics import median
 from typing import Any, Sequence
@@ -330,11 +331,19 @@ def choose_bars(
             f"{household:.3f}: there is no bar between them at this door",
             evidence,
         )
+    # **Rounded up, and checked again once rounded.** What is measured is
+    # a cosine and what is kept is a whole percent, and the gap between
+    # them is not decoration: a household holding 0.554 against a stranger
+    # at 0.553 passes every test above and rounds to 55, which is a bar of
+    # 0.55 -- underneath the stranger it was meant to clear. So both bars
+    # round away from the faces they admit, and the upper one is put above
+    # the worst stranger a second time, in the units it will be stored in.
     certain, doubt = _whole(household), _whole(doubt)
-    if certain <= doubt:
-        # A whole percent apart at least: the settings hold integers, and
-        # two bars that round together leave no band to ask about.
-        certain = doubt + 1
+    # Rounding up is what keeps the kept bar above the worst stranger:
+    # `household` already clears it, and a ceiling only raises. Putting
+    # that second check here as well was a guard that could not fail,
+    # which a mutation run said plainly.
+    certain = max(certain, doubt + 1)
     if certain > 100:
         return Bars(
             None, None, "the bar would be above anything a cosine can be", evidence
@@ -349,8 +358,13 @@ def choose_bars(
 
 
 def _whole(cosine: float) -> int:
-    """A cosine as the whole percentage the settings keep, 1 to 100."""
-    return min(100, max(1, int(round(cosine * 100))))
+    """A cosine as the whole percentage the settings keep, 1 to 100.
+
+    Upwards, never to the nearest. A bar kept lower than the one measured
+    admits faces the measurement excluded, and that is the only direction
+    this can be wrong in that costs anything.
+    """
+    return min(100, max(1, math.ceil(cosine * 100)))
 
 
 #: How much two boxes must share, from one frame to the next, to be one
