@@ -475,15 +475,23 @@ async def _person_called(hass: HomeAssistant, person_id: str) -> str | None:
 async def _bars_for_people(
     hass: HomeAssistant, runtime: Any, entry: ConfigEntry
 ) -> tuple[float, float]:
-    """The two bars the owner set, as cosines rather than percentages."""
+    """The two bars the owner set, as cosines rather than percentages.
+
+    **Read closed.** The page refuses a doubt at or above the certain --
+    the band between them is the whole reason there are two -- but a
+    settings file is a file, and one edited by hand or left behind by a
+    future mistake could carry them the wrong way round. Inverted, the
+    lower number would become the bar a name is said on, which is the one
+    direction nothing should drift in by accident. So the stricter of the
+    two stands as the certain bar whatever the file says.
+    """
     from ..recorder import async_recorder_for
 
     recorder = await async_recorder_for(hass, runtime, entry.entry_id)
     settings = recorder.store.settings(entry.entry_id)
-    return (
-        float(settings["face_certain"]) / 100.0,
-        float(settings["face_doubt"]) / 100.0,
-    )
+    certain = float(settings["face_certain"]) / 100.0
+    doubt = float(settings["face_doubt"]) / 100.0
+    return max(certain, doubt), doubt
 
 
 def _np():

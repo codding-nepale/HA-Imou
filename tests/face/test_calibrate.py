@@ -474,3 +474,39 @@ def test_nobody_enrolled_at_all_gives_no_pairs():
     frames = [[(_box(0, 0), [1.0, 0.0])]]
 
     assert calibrate.pairs_against(frames, {}) == ([], [])
+
+
+def test_one_stranger_who_came_close_is_not_stepped_over():
+    """The percentile keeps one odd pair from setting the lower bar. It
+    must not become a way of ignoring the nearest misses.
+
+    Here a single stranger pair reaches above where the household falls
+    to. With a hundred negatives the 99th percentile would discard it and
+    the upper bar would land underneath -- which is a bar that names that
+    stranger. Found by a security reading of this very function.
+    """
+    same = _pairs(0.60, 0.05)                        # 0.55 to 0.65
+    # Two hundred of them, so that the 99th percentile really does step
+    # over the near miss. With a hundred it lands on it and this test
+    # would pass with the guard gone -- which is what a mutation run
+    # showed the first version of it doing.
+    others = _pairs(0.10, 0.05, 199) + [0.62]
+
+    assert calibrate._at(others, 0.99) < 0.62, "the percentile steps over it"
+    found = calibrate.choose_bars(same, others)
+
+    assert not found.measured
+    assert "0.620" in found.why
+
+
+def test_the_worst_a_stranger_managed_is_what_is_reported():
+    """Not its hundredth: a page showing the tidier number would be
+    telling somebody the door is safer than it is.
+    """
+    same, others = _pairs(0.60, 0.05), _pairs(0.15, 0.05, 99) + [0.30]
+
+    found = calibrate.choose_bars(same, others)
+
+    assert found.measured
+    assert "0.300" in found.why
+    assert found.evidence["strangers_max"] == pytest.approx(0.30)

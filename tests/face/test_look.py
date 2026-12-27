@@ -936,3 +936,25 @@ async def test_a_face_with_no_vector_is_nobody_rather_than_compared(
         None, None
     ]
     assert len(compared) == 1, "a face with no vector was compared against people"
+
+
+async def test_bars_the_wrong_way_round_are_read_closed(hass, entry, source):
+    """The page refuses them; a file edited by hand is not the page.
+
+    Inverted, the lower of the two would become the bar a name is said
+    on -- so the stricter one stands whatever the file carries. Raised by
+    a security reading of the calibration that writes them.
+    """
+    from custom_components.imou_vd1_local.face import asking
+    from custom_components.imou_vd1_local.recorder import async_recorder_for
+
+    runtime = hass.data[DOMAIN][entry.entry_id]
+    recorder = await async_recorder_for(hass, runtime, entry.entry_id)
+    await recorder.store.async_set(
+        entry.entry_id, {"face_certain": 30, "face_doubt": 80}
+    )
+
+    certain, doubt = await asking._bars_for_people(hass, runtime, entry)
+
+    assert certain == pytest.approx(0.80)
+    assert certain >= doubt

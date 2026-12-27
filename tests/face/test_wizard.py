@@ -528,16 +528,22 @@ async def test_a_threshold_outside_what_may_be_set_is_never_written(hass, door):
 class _Watcher:
     """A worker that answers a scripted set of faces, frame by frame."""
 
-    def __init__(self, script) -> None:
+    def __init__(self, script, live=0.9) -> None:
         self.script = list(script)
         self.asked: list[int] = []
+        self.live = live
+        #: Which call to lose, counting from one. A batch in the middle,
+        #: so that what is lost is a hole and not an end.
+        self.fail_on = 0
 
     async def watch(self, frames, detect=None):
         self.asked.append(len(frames))
+        if len(self.asked) == self.fail_on:
+            raise RuntimeError("the models are gone")
         boxes, vectors = [], []
         for _ in frames:
             faces = self.script.pop(0) if self.script else []
-            boxes.append([[*box, 0.9, 0.9] for box, _vector in faces])
+            boxes.append([[*box, 0.9, self.live] for box, _vector in faces])
             vectors.append([list(vector) for _box, vector in faces])
         return boxes, vectors
 
@@ -714,3 +720,68 @@ async def test_bars_that_the_page_would_refuse_are_never_written(hass, recorded)
         await wizard.accept_bars(hass, ENTRY, recorded.recorder)
 
     assert recorded.written is None
+
+
+async def test_a_face_the_spoof_model_refused_is_not_calibrated_on(hass, recorded):
+    """A photograph of a resident held up at the door looks like that
+    resident.
+
+    So it would be labelled as them and counted among the faces the upper
+    bar has to admit -- dragging that bar down towards what a photograph
+    scores, which is the one direction nobody should be able to push it
+    from outside. Found by a security reading of this file.
+    """
+    from custom_components.imou_vd1_local.const import FACE_LIVE_ENOUGH
+    from custom_components.imou_vd1_local.face import asking
+
+    recorded.people = {"a": [[1.0, 0.0]]}
+    recorded.watcher = _Watcher(_walk([1.0, 0.0]), live=FACE_LIVE_ENOUGH - 0.01)
+    asking.shared(hass).worker = recorded.watcher
+
+    bars = await wizard.measure_bars(hass, ENTRY, recorded.recorder)
+
+    assert bars.evidence["from_clips"] == {"same": 0, "others": 0}
+
+
+async def test_a_face_nobody_could_weigh_is_not_calibrated_on(hass, recorded):
+    """``-1`` is "nothing could be said", and unknown is not vouched for."""
+    from custom_components.imou_vd1_local.face import asking
+
+    recorded.people = {"a": [[1.0, 0.0]]}
+    recorded.watcher = _Watcher(_walk([1.0, 0.0]), live=-1.0)
+    asking.shared(hass).worker = recorded.watcher
+
+    bars = await wizard.measure_bars(hass, ENTRY, recorded.recorder)
+
+    assert bars.evidence["from_clips"] == {"same": 0, "others": 0}
+
+
+async def test_a_batch_that_failed_does_not_join_two_tracks(
+    hass, recorded, monkeypatch
+):
+    """The frame after a hole must not sit beside the frame before it.
+
+    Here an enrolled person walks, a batch is lost, and somebody else
+    walks through the same part of the picture. Joined across the hole
+    they would be one track, and the second person's faces would be
+    labelled as the first -- which is a stranger's face counted among
+    those the upper bar has to admit. A track is one person only while
+    nothing is missing from it.
+    """
+    from custom_components.imou_vd1_local.face import asking
+
+    monkeypatch.setattr(wizard, "FRAMES_EACH", 12)
+    recorded.people = {"a": [[1.0, 0.0]]}
+    # Four frames of the enrolled person, then four of somebody else in
+    # the same place. The middle batch is lost between them.
+    recorded.watcher = _Watcher(
+        _walk([1.0, 0.0], many=4) + _walk([0.0, 1.0], many=4)
+    )
+    recorded.watcher.fail_on = 2
+    asking.shared(hass).worker = recorded.watcher
+
+    bars = await wizard.measure_bars(hass, ENTRY, recorded.recorder)
+
+    # Only the four faces that really are the enrolled person. Joined
+    # across the hole it would have been eight.
+    assert bars.evidence["from_clips"]["same"] == 4

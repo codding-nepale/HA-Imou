@@ -44,6 +44,7 @@ from ..const import (
     FACE_CALIBRATION_SECONDS,
     FACE_DATA,
     FACE_FURTHEST_STAND,
+    FACE_LIVE_ENOUGH,
     FACE_MODELS,
     FACE_MOST_WATCHED,
     FACE_NEAREST_STAND,
@@ -551,12 +552,26 @@ async def measure_bars(
             try:
                 boxes, vectors = await faces.worker.watch(batch, detect)
             except Exception as error:  # noqa: BLE001
+                # **Empty frames, not no frames.** Skipping them would put
+                # the frame after the gap next to the frame before it, and
+                # two boxes that happen to land in the same place would be
+                # joined into one track across a hole. A track is one
+                # person only while nothing is missing from it.
                 _LOGGER.debug("VD1: a batch was not looked at: %s", error)
+                seen.extend([] for _ in batch)
                 continue
             for rows, mine in zip(boxes, vectors, strict=False):
                 seen.append([
                     (list(row[:4]), list(mine[one]) if one < len(mine) else [])
                     for one, row in enumerate(rows)
+                    # **Only faces the spoof model vouched for.** A
+                    # photograph of a resident held up at the door looks
+                    # like that resident, so it would be labelled as them
+                    # and counted among the faces a bar has to admit --
+                    # dragging the bar down towards what a photograph
+                    # scores. One that could not be weighed is left out
+                    # too: unknown is not vouched for.
+                    if row[5] >= FACE_LIVE_ENOUGH
                 ])
         read += 1
         one, two = calibrate.pairs_against(seen, enrolled)

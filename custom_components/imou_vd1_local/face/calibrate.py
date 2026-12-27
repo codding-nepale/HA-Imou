@@ -315,11 +315,18 @@ def choose_bars(
         same_median=round(_at(same, 0.5), 4),
     )
     doubt = max(strangers, published)
-    if household <= doubt:
+    # **Against the worst a stranger managed, not against its hundredth.**
+    # The percentile is there so that one odd pair cannot set the lower
+    # bar; it must not become a way of stepping over the very pairs that
+    # matter. With thirty negatives the two are the same number, and the
+    # hole does not show; with a thousand, the percentile would discard
+    # the ten nearest misses and the upper bar could land below them.
+    worst = max(others)
+    if household <= doubt or household <= worst:
         return Bars(
             None,
             None,
-            f"strangers reach {strangers:.3f} and the same person falls to "
+            f"strangers reach {worst:.3f} and the same person falls to "
             f"{household:.3f}: there is no bar between them at this door",
             evidence,
         )
@@ -335,7 +342,7 @@ def choose_bars(
     return Bars(
         certain,
         doubt,
-        f"two people reached {strangers:.3f} at most and one person held "
+        f"two people reached {worst:.3f} at most and one person held "
         f"{household:.3f} at worst, over {len(same)} and {len(others)} pairs",
         evidence,
     )
