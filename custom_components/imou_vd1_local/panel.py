@@ -60,7 +60,7 @@ PANEL_URL_PATH = "imou_vd1_recordings"
 PANEL_MODULE_PATH = "/imou_vd1_local/panel.js"
 # Bumped by hand whenever panel.js changes, like prepare.js's version, so a
 # browser that cached the previous page fetches the new one.
-PANEL_VERSION = "16"
+PANEL_VERSION = "17"
 PANEL_REGISTERED = f"{DOMAIN}_panel"
 MOTION_DATA = f"{DOMAIN}_last_motion"
 SWEEP_EVERY = timedelta(hours=1)
@@ -1107,6 +1107,60 @@ async def clip_to_watch(hass: HomeAssistant, entry_id: str, name: str):
     )
 
 
+async def live_to_watch(hass: HomeAssistant, entry_id: str):
+    """The door's own stream, boxed, or ``LookupError``.
+
+    **Only in always-on video**, which is the owner's own condition on
+    the whole feature: outside it the peephole is asleep, and a debug
+    view is not a reason to wake a camera that runs on a battery.
+    """
+    entry = hass.config_entries.async_get_entry(entry_id)
+    if entry is None:
+        raise LookupError(entry_id)
+    runtime = (hass.data.get(DOMAIN) or {}).get(entry_id)
+    if runtime is None:
+        raise LookupError(entry_id)
+    asking, watching, client, frames = [
+        await hass.async_add_import_executor_job(
+            importlib.import_module, where, __package__
+        )
+        for where in (
+            ".face.asking", ".face.watching", ".face.client", ".face.frames"
+        )
+    ]
+    if not asking.in_always_on_video(hass, entry):
+        raise LookupError("not in always-on video")
+    faces = asking.shared(hass)
+    if faces.worker is None:
+        faces.worker = client.Worker(hass)
+    tap = faces.taps.get(entry_id)
+    if tap is None:
+        tap = faces.taps[entry_id] = frames.Tap(runtime.stream)
+
+    def since():
+        """How long ago motion was last seen here, in seconds."""
+        when = (hass.data.get(MOTION_DATA) or {}).get(entry_id)
+        if not when:
+            return None
+        try:
+            return (dt_util.now() - dt_util.parse_datetime(when)).total_seconds()
+        except (TypeError, ValueError):
+            return None
+
+    return watching.at_the_door(
+        hass,
+        faces.worker,
+        tap,
+        since,
+        await asking._measured_at(hass, runtime, entry),
+        said=_said_of(),
+        # Asked every frame, not once: always-on video can be turned off
+        # while somebody is watching, and asked once this would hold a
+        # battery peephole awake for five minutes after the switch.
+        still_awake=lambda: asking.in_always_on_video(hass, entry),
+    )
+
+
 def _said_of():
     """What is written beside each box: the detector's own confidence.
 
@@ -1133,7 +1187,7 @@ def _said_of():
     {
         vol.Required("type"): f"{DOMAIN}/face/watch",
         vol.Required("entry_id"): str,
-        vol.Required("name"): str,
+        vol.Optional("name"): str,
     }
 )
 @websocket_api.async_response
@@ -1147,12 +1201,19 @@ async def ws_face_watch(hass: HomeAssistant, connection, msg) -> None:
     from homeassistant.components.http.auth import async_sign_path
 
     entry = hass.config_entries.async_get_entry(msg["entry_id"])
-    if entry is None or not _well_formed(msg["name"]):
+    name = msg.get("name")
+    # No name is the door itself, live. A name is a recording, and it
+    # goes through the same shape check every other clip command makes.
+    if entry is None or (name is not None and not _well_formed(name)):
         connection.send_error(
             msg["id"], websocket_api.ERR_NOT_FOUND, "no such clip"
         )
         return
-    path = f"/api/imou_vd1_local/watch/{entry.entry_id}/{msg['name']}"
+    path = (
+        f"/api/imou_vd1_local/watch/{entry.entry_id}/{name}"
+        if name is not None
+        else f"/api/imou_vd1_local/live/{entry.entry_id}"
+    )
     connection.send_result(
         msg["id"],
         {"url": async_sign_path(hass, path, timedelta(minutes=WATCH_MINUTES))},

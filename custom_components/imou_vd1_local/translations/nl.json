@@ -345,6 +345,10 @@
     "try_watching": "De clip, met een kader om elk gezicht dat de herkenning tijdens het afspelen vindt. Het oordeel hieronder duurt een paar seconden langer.",
     "try_no_video": "De clip kon hier niet worden afgespeeld. Het oordeel hieronder komt er nog aan.",
     "try_judge": "Deze clip beoordelen",
-    "try_judging": "Bezig met beoordelen. Dit bezet de herkenning die ook de deur gebruikt, zo'n halve minuut."
+    "try_judging": "Bezig met beoordelen. Dit bezet de herkenning die ook de deur gebruikt, zo'n halve minuut.",
+    "try_title_live": "De deur, live",
+    "live_go": "Deur live bekijken",
+    "live_what": "Wat de herkenning nu bij de deur ziet, met een kader om elk gezicht. Draait minstens 30 seconden en gaat door zolang er iets beweegt. Alleen bij doorlopende video.",
+    "try_watching_live": "De deur, live, met een kader om elk gevonden gezicht. Stopt als er een tijdje niets heeft bewogen."
   }
 }

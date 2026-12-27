@@ -22,7 +22,13 @@ class _Request(dict):
 
     def __init__(self, user) -> None:
         super().__init__()
-        self.app = {"hass": SimpleNamespace()}
+        # A Home Assistant that knows of no such door, which is as far as
+        # these tests ever get: what they are about is who may ask and
+        # how many may at once.
+        self.app = {"hass": SimpleNamespace(
+            config_entries=SimpleNamespace(async_get_entry=lambda _id: None),
+            data={},
+        )}
         if user is not None:
             self["hass_user"] = user
 
@@ -61,18 +67,35 @@ async def test_only_so_many_replays_run_at_once():
     of them is a denial of service against the whole house.
     """
     view = VD1WatchView()
-    await view.at_once.acquire()
-    await view.at_once.acquire()
+    VD1WatchView.running = VD1WatchView.AT_ONCE
 
     try:
         with pytest.raises(web.HTTPServiceUnavailable):
             await view.get(_Request(_user()), "entry-1", CLIP)
     finally:
-        view.at_once.release()
-        view.at_once.release()
+        VD1WatchView.running = 0
 
 
-def test_the_bound_is_shared_by_every_replay_there_is():
-    """One view serves the whole instance, so the count is the view's."""
-    assert isinstance(VD1WatchView.at_once, asyncio.Semaphore)
-    assert VD1WatchView().at_once is VD1WatchView().at_once
+async def test_the_door_and_the_recordings_share_one_bound():
+    """Two streams of somebody's home at once is already one more than
+    anybody watches, and it must not be two of each."""
+    from custom_components.imou_vd1_local.http_view import VD1LiveWatchView
+
+    VD1WatchView.running = VD1WatchView.AT_ONCE
+    try:
+        with pytest.raises(web.HTTPServiceUnavailable):
+            await VD1LiveWatchView().get(_Request(_user()), "entry-1")
+    finally:
+        VD1WatchView.running = 0
+
+
+async def test_a_view_that_refused_to_open_gives_its_place_back():
+    """A view that kept its place on the way out would turn every later
+    caller away for ever."""
+    was = VD1WatchView.running
+
+    for _ in range(VD1WatchView.AT_ONCE + 2):
+        with pytest.raises(web.HTTPNotFound):
+            await VD1WatchView().get(_Request(_user()), "no-such-entry", CLIP)
+
+    assert VD1WatchView.running == was

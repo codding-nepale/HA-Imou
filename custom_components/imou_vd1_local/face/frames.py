@@ -71,6 +71,10 @@ _LOG_LINE = 200  # characters of each
 _LAST_WORDS = 1.0
 # How long a take waits for its subscription to give its place back.
 _PARTING = 1.0
+# How long a live view waits for the next frame before giving up on the
+# stream. A peephole sends about twelve a second; several seconds of
+# nothing is a pipeline that has stopped, not a slow one.
+_BETWEEN = 8.0
 # What ``_listen`` says of a frame line it cannot read.
 _UNREADABLE = ()
 
@@ -176,6 +180,90 @@ class Tap:
                 len(frames),
                 loop.time() - began,
             )
+            await self._let_go(process, feeder, listener, over)
+
+    async def live(self):
+        """Frames off the stream, one at a time, for as long as they are read.
+
+        **Not ``take``, and the difference is deliberate.** A take is
+        bounded by what a *verdict* may hold -- ``FACE_MAX_FRAMES`` of
+        them and ``FACE_MAX_BYTES`` of bytes -- because every frame of it
+        is sent to the worker and kept until the run is judged. A view
+        holds one frame at a time and shows it, so those bounds would end
+        it after twelve seconds for no reason at all.
+
+        Everything else is the same: the same command, the same
+        subscription, the same clock. A view that disagreed with the door
+        about what it sees would be worth nothing.
+
+        Each frame comes with the stream's own time for it, in seconds
+        from the first. The generator ends when the stream does, when
+        ffmpeg stops, or when nothing has arrived for ``_BETWEEN``.
+        """
+        loop = asyncio.get_running_loop()
+        process = await asyncio.create_subprocess_exec(
+            *self._command,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        tail: deque[str] = deque(maxlen=_LOG_TAIL)
+        said: asyncio.Queue[tuple | None] = asyncio.Queue()
+        over = asyncio.Event()
+        feeder = listener = None
+        first = None
+        began = loop.time()
+        try:
+            listener = asyncio.create_task(self._listen(process, said, tail))
+            feeder = asyncio.create_task(
+                self._feed(
+                    self._stream.subscribe(keepalive=True), process.stdin, over
+                )
+            )
+            while True:
+                waiting = self._start_timeout if first is None else _BETWEEN
+                try:
+                    info = await asyncio.wait_for(said.get(), waiting)
+                except TimeoutError:
+                    _LOGGER.debug(
+                        "VD1: the live tap gave up after %.1f s", loop.time() - began
+                    )
+                    return
+                if info is None or info == _UNREADABLE:
+                    return
+                pts, width, height = info
+                size = width * height * 3
+                # **A run is unbounded here; one frame is not.** The size
+                # comes off ffmpeg's own output, and a stream claiming an
+                # extreme shape -- 640 by six million, which `scale=640:-2`
+                # will happily produce -- would be one allocation of
+                # gigabytes. The bounded reader beside this checks the same
+                # thing before reading; dropping the caps that bound a
+                # *verdict* was never a reason to drop this one.
+                if size > FACE_MAX_BYTES:
+                    _LOGGER.warning(
+                        "VD1: the live tap refused a %dx%d frame", width, height
+                    )
+                    return
+                try:
+                    data = await process.stdout.readexactly(size)
+                except asyncio.IncompleteReadError:
+                    return  # half a frame is no frame
+                if pts is None:
+                    continue  # a frame here has a time or is none
+                if first is None:
+                    first = pts
+                    _LOGGER.debug(
+                        "VD1: the live tap's first frame after %.1f s",
+                        loop.time() - began,
+                    )
+                frame = np.frombuffer(data, np.uint8).reshape(height, width, 3)
+                frame.flags.writeable = False
+                yield frame, (pts - first) / _TICKS
+        finally:
+            if process.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    process.kill()
             await self._let_go(process, feeder, listener, over)
 
     async def close(self) -> None:

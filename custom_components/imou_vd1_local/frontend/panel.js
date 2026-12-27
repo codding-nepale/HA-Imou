@@ -284,6 +284,10 @@
     "try_resembles": "Closest enrolled face: {score}.",
     "try_face_small": "The face measured {px} px across, where the recogniser aligns to 112. Every score here comes from an enlarged crop. Measured at this door, that costs about 0.02 of resemblance — small, but it is not nothing.",
     "try_detail": "{frames} pictures weighed. {spread}.",
+    "try_title_live": "The door, live",
+    "live_go": "Watch the door live",
+    "live_what": "What the recogniser sees at the door right now, with a box on every face. It runs for at least 30 seconds, and goes on while anything is moving. Only in always-on video.",
+    "try_watching_live": "The door, live, with a box on every face the detector finds. It stops when nothing has moved for a while.",
     "try_judge": "Judge this clip",
     "try_judging": "Judging. This holds the engine the door uses, for about half a minute.",
     "try_watching": "The clip, with a box on every face the detector finds as it plays. The verdict below takes a few seconds longer.",
@@ -582,6 +586,10 @@
    * a recording -- the same engine, the same drawing, from the same module,
    * so that one algorithm is never looked at through two pictures.
    */
+  async function watchLive(panel) {
+    return tryFace(panel, null);
+  }
+
   async function tryFace(panel, clip) {
     const { h, t } = panel;
     const body = h("div", { className: "try-body" });
@@ -589,7 +597,7 @@
     const close = h("ha-button", {}, t("try_close"));
     const dialog = h(
       "ha-dialog",
-      { open: true, heading: t("try_title") },
+      { open: true, heading: t(clip ? "try_title" : "try_title_live") },
       body,
       Object.assign(close, { slot: "primaryAction" }),
     );
@@ -619,13 +627,17 @@
       const where = await panel._hass.callWS({
         type: `${DOMAIN}/face/watch`,
         entry_id: panel.entry.entry_id,
-        name: clip.name,
+        // No name is the door itself, live.
+        ...(clip ? { name: clip.name } : {}),
       });
       if (!dialog.parentNode) return;
       body.textContent = "";
       body.append(
         h("img", { className: "try-live", alt: "", src: where.url }),
-        h("div", { className: "cal-note", textContent: t("try_watching") }),
+        h("div", {
+          className: "cal-note",
+          textContent: t(clip ? "try_watching" : "try_watching_live"),
+        }),
       );
     } catch (err) {
       // No replay is a reason to say so, not a reason to stop: the
@@ -640,6 +652,7 @@
     // and it used to begin on its own beside the video -- so opening a
     // clip and leaving kept the engine busy for whoever arrived next.
     // Watching costs nothing to interrupt; judging is a deliberate act.
+    if (!clip) return; // the door itself: a verdict is a clip's question
     const judge = h("ha-button", {}, t("try_judge"));
     const said = h("div", { className: "cal-note" });
     judge.addEventListener("click", async () => {
@@ -1083,6 +1096,16 @@
 
     if (cal.error) {
       box.append(h("ha-alert", { alertType: "error", textContent: cal.error }));
+    }
+
+    // Watching the door itself. Behind the same switch as everything else
+    // that shows the engine's work, and admin-only like the rest: it is a
+    // live picture of a landing.
+    if (settings.face_debug && panel.isAdmin && !cal.busy) {
+      box.append(
+        line(t("live_what"), "cal-note"),
+        actions(button(t("live_go"), () => watchLive(panel))),
+      );
     }
     if (cal.busy) {
       box.append(line(t("cal_working")));

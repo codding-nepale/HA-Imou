@@ -150,7 +150,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # HTTP view that serves the MPEG-TS stream; go2rtc / HA's stream read it.
     import secrets
 
-    from .http_view import VD1AssistantStreamView, VD1StreamView, VD1WatchView
+    from .http_view import (
+        VD1AssistantStreamView,
+        VD1LiveWatchView,
+        VD1StreamView,
+        VD1WatchView,
+    )
 
     token = secrets.token_urlsafe(24)
     hass.http.register_view(VD1StreamView(token, stream))
@@ -160,6 +165,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not hass.data.get(WATCH_VIEW):
         hass.data[WATCH_VIEW] = True
         hass.http.register_view(VD1WatchView())
+        hass.http.register_view(VD1LiveWatchView())
     # Second endpoint, re-encoded to what voice assistants expect. Same
     # token, same pipeline; it only runs when something actually reads it.
     hass.http.register_view(VD1AssistantStreamView(token, stream))

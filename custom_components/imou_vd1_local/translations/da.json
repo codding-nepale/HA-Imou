@@ -345,6 +345,10 @@
     "try_watching": "Klippet, med en ramme om hvert ansigt genkendelsen finder undervejs. Dommen nedenfor tager et par sekunder længere.",
     "try_no_video": "Klippet kunne ikke afspilles her. Dommen nedenfor er stadig på vej.",
     "try_judge": "Bedøm dette klip",
-    "try_judging": "Bedømmer. Det optager den motor, døren bruger, i omkring et halvt minut."
+    "try_judging": "Bedømmer. Det optager den motor, døren bruger, i omkring et halvt minut.",
+    "try_title_live": "Døren, live",
+    "live_go": "Se døren live",
+    "live_what": "Hvad genkendelsen ser ved døren lige nu, med en ramme om hvert ansigt. Kører mindst 30 sekunder og fortsætter, så længe noget bevæger sig. Kun ved konstant video.",
+    "try_watching_live": "Døren, live, med en ramme om hvert fundet ansigt. Stopper, når intet har bevæget sig et stykke tid."
   }
 }

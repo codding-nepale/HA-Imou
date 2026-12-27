@@ -345,6 +345,10 @@
     "try_watching": "Le clip, avec un carré sur chaque visage que le détecteur trouve au fil de la lecture. Le verdict ci-dessous prend quelques secondes de plus.",
     "try_no_video": "Le clip n'a pas pu être rejoué ici. Le verdict ci-dessous arrive quand même.",
     "try_judge": "Juger ce clip",
-    "try_judging": "Jugement en cours. Cela occupe le moteur que la porte utilise, pendant une trentaine de secondes."
+    "try_judging": "Jugement en cours. Cela occupe le moteur que la porte utilise, pendant une trentaine de secondes.",
+    "try_title_live": "La porte, en direct",
+    "live_go": "Voir la porte en direct",
+    "live_what": "Ce que la reconnaissance voit à la porte en ce moment, avec un carré sur chaque visage. Elle tourne au moins 30 secondes, et continue tant que quelque chose bouge. Seulement en vidéo permanente.",
+    "try_watching_live": "La porte, en direct, avec un carré sur chaque visage trouvé. S'arrête quand plus rien ne bouge."
   }
 }

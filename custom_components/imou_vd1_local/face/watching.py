@@ -412,3 +412,90 @@ async def over(
 def _one(frame: Any, boxes: list, said: Any) -> bytes:
     """Draw and encode, off the event loop."""
     return encode(drawn(frame, boxes, said))
+
+
+#: The least a live view runs for once it has started. *"fais en sorte
+#: qu'il tourne pendant 30 s minimum des que motion detected ou alors
+#: jusqu'a plus de motion detected"* -- a rule about **stopping**, which
+#: is what a battery peephole needs: long enough to see who came, and
+#: not a minute of holding the camera awake for an empty landing.
+AT_LEAST = 30.0
+
+#: How long after the last motion a live view keeps going. Below this a
+#: visitor who stands still -- reading a label, finding their keys --
+#: would cut their own view off.
+QUIET = 10.0
+
+
+async def at_the_door(
+    hass: Any,
+    worker: Any,
+    tap: Any,
+    last_motion: Any,
+    detect: dict | None = None,
+    said: Any = None,
+    still_awake: Any = None,
+):
+    """The live stream, frame by frame as JPEG, with every face boxed.
+
+    The same machinery the replay uses, on the same frames the door's own
+    run is judged from. What differs is only when it ends: **at least
+    ``AT_LEAST``, and then as long as anything is still moving.**
+
+    ``last_motion`` is asked each frame for when motion was last seen, or
+    ``None`` where nothing knows. Nothing known means the view runs its
+    minimum and stops, which is the quiet answer on a battery device.
+
+    ``still_awake`` is asked each frame too. Always-on video is the
+    owner's condition on the whole feature, and it can be turned off
+    while somebody is watching: asked once at the start, this would hold
+    a battery peephole awake for five minutes after the switch.
+    """
+    state = Latest()
+    looker = hass.async_create_background_task(
+        looking(worker, state, detect), "imou_vd1_local_face_live"
+    )
+    clock = asyncio.get_running_loop()
+    began = clock.time()
+    try:
+        async with asyncio.timeout(LONGEST):
+            # Closed deliberately rather than whenever the garbage
+            # collector gets to it: the `finally` inside it is what kills
+            # the ffmpeg **and gives back the subscription that holds the
+            # peephole awake**. On a battery device that is not a tidiness
+            # question.
+            async with contextlib.aclosing(tap.live()) as door:
+                async for frame, _when in door:
+                    state.saw(frame)
+                    fresh = (
+                        list(state.boxes)
+                        if clock.time() - state.at <= HOLD
+                        else []
+                    )
+                    yield await hass.async_add_executor_job(
+                        _one, frame, fresh, said
+                    )
+                    if still_awake is not None and not still_awake():
+                        return
+                    if _over(clock.time() - began, last_motion()):
+                        return
+    except TimeoutError:
+        return
+    finally:
+        state.over()
+        with contextlib.suppress(Exception, asyncio.CancelledError):
+            async with asyncio.timeout(LET_GO):
+                await asyncio.shield(looker)
+        looker.cancel()
+
+
+def _over(running: float, since: float | None) -> bool:
+    """Whether a live view has run long enough and nothing is moving.
+
+    Never before ``AT_LEAST``, whatever the motion says: a view that
+    stopped the moment a sensor cleared would cut off at the very second
+    somebody reaches the door, which is the second that matters.
+    """
+    if running < AT_LEAST:
+        return False
+    return since is None or since > QUIET

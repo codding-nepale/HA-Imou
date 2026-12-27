@@ -467,3 +467,108 @@ async def test_the_engine_rests_as_long_as_it_looked():
     # A tenth of a second of looking, a tenth of resting: twice the look,
     # not back to back.
     assert min(apart) >= 0.18, f"looks {apart} apart -- no rest between them"
+
+
+# -- the live view, and when it stops -----------------------------------------
+
+
+def test_a_live_view_never_stops_before_its_minimum():
+    """A view that stopped the moment a sensor cleared would cut off at
+    the very second somebody reaches the door."""
+    assert watching._over(watching.AT_LEAST - 1, 999.0) is False
+    assert watching._over(0.0, None) is False
+
+
+def test_a_live_view_stops_once_nothing_has_moved():
+    assert watching._over(watching.AT_LEAST + 1, watching.QUIET + 1) is True
+
+
+def test_a_live_view_keeps_going_while_something_moves():
+    """A visitor reading a label or finding their keys must not cut
+    their own view off."""
+    assert watching._over(watching.AT_LEAST + 100, 0.0) is False
+    assert watching._over(watching.AT_LEAST + 100, watching.QUIET - 1) is False
+
+
+def test_a_view_that_knows_of_no_motion_runs_its_minimum_and_stops():
+    """The quiet answer on a battery device."""
+    assert watching._over(watching.AT_LEAST + 1, None) is True
+
+
+class _Door:
+    """A tap that hands over frames and says when it was read."""
+
+    def __init__(self, count: int = 8) -> None:
+        self.count = count
+        self.closed = False
+
+    async def live(self):
+        try:
+            for at in range(self.count):
+                yield np.full((8, 8, 3), at, np.uint8), at / 12.0
+                await asyncio.sleep(0.005)
+        finally:
+            self.closed = True
+
+
+async def test_the_live_view_draws_what_the_door_sees(monkeypatch):
+    monkeypatch.setattr(watching, "AT_LEAST", 0.0)
+    hass, worker, tap = _Hass(), _Slow(delay=0.0), _Door(count=6)
+
+    out = [
+        one
+        async for one in watching.at_the_door(
+            hass, worker, tap, lambda: 999.0
+        )
+    ]
+
+    # It stopped at the first frame past its minimum with nothing moving.
+    assert len(out) == 1
+    assert out[0].startswith(b"\xff\xd8")
+    assert tap.closed, "the tap was left open"
+
+
+async def test_the_live_view_runs_on_while_motion_lasts(monkeypatch):
+    monkeypatch.setattr(watching, "AT_LEAST", 0.0)
+    hass, worker, tap = _Hass(), _Slow(delay=0.0), _Door(count=6)
+
+    out = [
+        one
+        async for one in watching.at_the_door(hass, worker, tap, lambda: 0.0)
+    ]
+
+    assert len(out) == 6, "it stopped while something was still moving"
+
+
+async def test_a_live_view_stops_when_the_peephole_goes_back_to_sleep(monkeypatch):
+    """Always-on video can be turned off while somebody is watching.
+
+    Asked only at the start, this would hold a battery peephole awake
+    for five minutes after the switch.
+    """
+    monkeypatch.setattr(watching, "AT_LEAST", 999.0)
+    hass, worker, tap = _Hass(), _Slow(delay=0.0), _Door(count=6)
+    awake = [True, True, False, False, False, False]
+
+    out = [
+        one
+        async for one in watching.at_the_door(
+            hass, worker, tap, lambda: 0.0, still_awake=lambda: awake.pop(0)
+        )
+    ]
+
+    assert len(out) == 3, "it went on after the peephole went to sleep"
+    assert tap.closed
+
+
+async def test_a_live_view_that_is_not_told_runs_on(monkeypatch):
+    """Nothing to ask is not the same as an answer of no."""
+    monkeypatch.setattr(watching, "AT_LEAST", 999.0)
+    hass, worker, tap = _Hass(), _Slow(delay=0.0), _Door(count=4)
+
+    out = [
+        one
+        async for one in watching.at_the_door(hass, worker, tap, lambda: 0.0)
+    ]
+
+    assert len(out) == 4

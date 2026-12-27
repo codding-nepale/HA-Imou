@@ -345,6 +345,10 @@
     "try_watching": "Der Clip, mit einem Rahmen um jedes Gesicht, das die Erkennung beim Abspielen findet. Das Urteil darunter dauert ein paar Sekunden länger.",
     "try_no_video": "Der Clip konnte hier nicht abgespielt werden. Das Urteil darunter kommt trotzdem.",
     "try_judge": "Diesen Clip beurteilen",
-    "try_judging": "Wird beurteilt. Das belegt die Erkennung, die auch die Tür nutzt, etwa eine halbe Minute lang."
+    "try_judging": "Wird beurteilt. Das belegt die Erkennung, die auch die Tür nutzt, etwa eine halbe Minute lang.",
+    "try_title_live": "Die Tür, live",
+    "live_go": "Tür live ansehen",
+    "live_what": "Was die Erkennung gerade an der Tür sieht, mit einem Rahmen um jedes Gesicht. Läuft mindestens 30 Sekunden und weiter, solange sich etwas bewegt. Nur bei Dauervideo.",
+    "try_watching_live": "Die Tür, live, mit einem Rahmen um jedes gefundene Gesicht. Endet, wenn sich eine Weile nichts bewegt hat."
   }
 }

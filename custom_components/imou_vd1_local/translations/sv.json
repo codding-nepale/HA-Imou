@@ -345,6 +345,10 @@
     "try_watching": "Klippet, med en ram runt varje ansikte igenkänningen hittar under uppspelningen. Utlåtandet nedan tar några sekunder till.",
     "try_no_video": "Klippet kunde inte spelas upp här. Utlåtandet nedan är ändå på väg.",
     "try_judge": "Bedöm det här klippet",
-    "try_judging": "Bedömer. Det upptar motorn som dörren använder, i ungefär en halv minut."
+    "try_judging": "Bedömer. Det upptar motorn som dörren använder, i ungefär en halv minut.",
+    "try_title_live": "Dörren, direkt",
+    "live_go": "Se dörren direkt",
+    "live_what": "Vad igenkänningen ser vid dörren just nu, med en ram runt varje ansikte. Går i minst 30 sekunder och fortsätter så länge något rör sig. Endast vid ständig video.",
+    "try_watching_live": "Dörren, direkt, med en ram runt varje ansikte som hittas. Stannar när inget har rört sig på ett tag."
   }
 }

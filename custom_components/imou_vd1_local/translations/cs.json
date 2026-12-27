@@ -345,6 +345,10 @@
     "try_watching": "Klip s rámečkem na každé tváři, kterou detektor během přehrávání najde. Verdikt níže trvá o pár sekund déle.",
     "try_no_video": "Klip se zde nepodařilo přehrát. Verdikt níže přesto dorazí.",
     "try_judge": "Posoudit tento klip",
-    "try_judging": "Posuzuje se. Zabírá to engine, který používají dveře, zhruba na půl minuty."
+    "try_judging": "Posuzuje se. Zabírá to engine, který používají dveře, zhruba na půl minuty.",
+    "try_title_live": "Dveře živě",
+    "live_go": "Sledovat dveře živě",
+    "live_what": "Co rozpoznávání vidí u dveří právě teď, s rámečkem na každé tváři. Běží nejméně 30 sekund a pokračuje, dokud se něco hýbe. Jen při trvalém videu.",
+    "try_watching_live": "Dveře živě, s rámečkem na každé nalezené tváři. Skončí, když se chvíli nic nehne."
   }
 }

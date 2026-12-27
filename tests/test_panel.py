@@ -1365,8 +1365,8 @@ def test_the_page_and_the_version_the_browser_caches_it_by_move_together():
     """
     digest = hashlib.sha256(PAGE.read_bytes()).hexdigest()
     assert (panel_module.PANEL_VERSION, digest) == (
-        "16",
-        "4a86c3f691c558313ff1d18c600a4468a89115c18c812e8c92f6fdc69de44ec6",
+        "17",
+        "abbf2580f122b2d452e6854b33fbfa9f79b49636f76f13203a76a0376550d848",
     ), "panel.js changed: bump PANEL_VERSION and pin the new digest here"
 
 
@@ -2485,3 +2485,36 @@ async def test_a_clip_of_a_door_that_is_not_set_up_is_not_replayed(
         )
 
     assert str(refused.value) == "nobody"
+
+
+async def test_the_door_cannot_be_watched_unless_it_is_awake(hass, entry, media):
+    """The owner's own condition on the whole feature.
+
+    « la cam doit etre en AOV obligatoirement » -- outside always-on
+    video the peephole is asleep, and a debug view is not a reason to
+    wake a camera that runs on a battery.
+    """
+    with pytest.raises(LookupError):
+        await panel_module.live_to_watch(hass, entry.entry_id)
+
+
+async def test_watching_a_door_that_is_not_set_up_says_nothing(hass, entry, media):
+    with pytest.raises(LookupError) as refused:
+        await panel_module.live_to_watch(hass, "nobody")
+
+    assert str(refused.value) == "nobody"
+
+
+async def test_where_to_watch_the_door_itself_needs_no_clip_name(
+    hass, hass_ws_client, entry, media
+):
+    """No name is the door itself. A name is a recording."""
+    client = await hass_ws_client(hass)
+
+    reply = await call(client, "face/watch", entry_id=entry.entry_id)
+
+    assert reply["success"], reply
+    assert reply["result"]["url"].startswith(
+        f"/api/imou_vd1_local/live/{entry.entry_id}"
+    )
+    assert "authSig=" in reply["result"]["url"]

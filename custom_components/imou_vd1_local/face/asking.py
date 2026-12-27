@@ -546,6 +546,17 @@ async def _measured_at(
     }
 
 
+def in_always_on_video(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Whether the peephole is awake enough to be looked at.
+
+    The owner's own condition on the whole feature, in his words: « la
+    cam doit etre en AOV obligatoirement ». Public because the debug
+    view has to ask it too, and asking it twice in two places is how the
+    two come to disagree.
+    """
+    return _mode(hass, entry) == POWER_MODE_AOV
+
+
 def _mode(hass: HomeAssistant, entry: ConfigEntry) -> int | None:
     """The power mode the switch last published, ``None`` where it has not."""
     return (hass.data.get(POWER_MODE_DATA) or {}).get(entry.entry_id)

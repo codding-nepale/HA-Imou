@@ -196,29 +196,73 @@ class VD1WatchView(HomeAssistantView):
     #: own executor**, the one every other integration uses. Two is one
     #: more than anybody watches at a time, and a hundred is a denial of
     #: service against the whole house.
-    at_once = asyncio.Semaphore(2)
+    AT_ONCE = 2
+
+    #: How many are running now. **A count rather than a semaphore**, and
+    #: the difference matters: a semaphore can only be *asked* whether it
+    #: is locked, and between that question and taking a place there is an
+    #: await where every waiting request sees room. Counted, the test and
+    #: the claim sit together with nothing between them, so the third
+    #: request really is turned away rather than quietly queued.
+    running = 0
 
     async def get(
         self, request: web.Request, entry_id: str, name: str
     ) -> web.StreamResponse:
-        hass = request.app["hass"]
-        user = request.get("hass_user")
-        # Admin, like every other door onto the recogniser's innards. The
-        # signature proves who asked; this decides whether they may.
-        if user is None or not user.is_admin:
-            raise web.HTTPNotFound
-        if self.at_once.locked():
-            # Before any work at all: refusing after forking an ffmpeg
-            # would be the cost without the video. And said rather than
-            # queued -- a page waiting behind two other replays looks
-            # exactly like the fault this change was written to fix.
-            raise web.HTTPServiceUnavailable(
-                text="too many replays are already running"
-            )
         from .panel import clip_to_watch
 
+        return await _replay(
+            request, lambda hass: clip_to_watch(hass, entry_id, name)
+        )
+
+
+class VD1LiveWatchView(HomeAssistantView):
+    """The door itself, live, with every face boxed as it is found.
+
+    The replay's twin, and deliberately the same class underneath: a
+    view of a recording that disagreed with a view of the door would be
+    worth nothing. What differs is where the frames come from and when
+    it ends -- see ``watching.at_the_door``.
+    """
+
+    url = "/api/imou_vd1_local/live/{entry_id}"
+    name = "api:imou_vd1_local:live"
+    requires_auth = True
+
+    async def get(self, request: web.Request, entry_id: str) -> web.StreamResponse:
+        from .panel import live_to_watch
+
+        return await _replay(request, lambda hass: live_to_watch(hass, entry_id))
+
+
+async def _replay(request: web.Request, make) -> web.StreamResponse:
+    """One boxed stream, whether of a recording or of the door itself.
+
+    One body on purpose: the two differ in where their frames come from
+    and in when they end, and in nothing else. Written twice, the rights
+    they are behind and the bound on how many may run would drift.
+    """
+    hass = request.app["hass"]
+    user = request.get("hass_user")
+    # Admin, like every other door onto the recogniser's innards. The
+    # signature proves who asked; this decides whether they may.
+    if user is None or not user.is_admin:
+        raise web.HTTPNotFound
+    if VD1WatchView.running >= VD1WatchView.AT_ONCE:
+        # Before any work at all: refusing after forking an ffmpeg would
+        # be the cost without the video. And said rather than queued -- a
+        # page waiting behind two other views looks exactly like the
+        # fault this was written to fix.
+        raise web.HTTPServiceUnavailable(
+            text="too many replays are already running"
+        )
+    # Claimed before anything can fail, and given back in one place: a
+    # door that refused to open and kept the key would turn every later
+    # caller away for ever.
+    VD1WatchView.running += 1
+    try:
         try:
-            ready = await clip_to_watch(hass, entry_id, name)
+            ready = await make(hass)
         except LookupError:
             raise web.HTTPNotFound from None
 
@@ -229,28 +273,29 @@ class VD1WatchView(HomeAssistantView):
                 "X-Content-Type-Options": "nosniff",
             }
         )
-        async with self.at_once:
-            await response.prepare(request)
-            try:
-                # Closed here rather than whenever the garbage collector
-                # gets to it: the `finally` inside it is what kills the
-                # ffmpeg and stops the looking, and a reader that walks
-                # away must not leave either running.
-                async with contextlib.aclosing(ready) as pictures:
-                    async for picture in pictures:
-                        await response.write(
-                            b"--frame\r\nContent-Type: image/jpeg\r\n"
-                            b"Content-Length: " + str(len(picture)).encode()
-                            + b"\r\n\r\n" + picture + b"\r\n"
-                        )
-            except (ConnectionResetError, asyncio.CancelledError):
-                raise
-            except Exception:  # noqa: BLE001
-                # The page is watching a video. A fault here ends it; it
-                # does not deserve a traceback in a log nobody reads, and
-                # there is nothing to say to a response already half sent.
-                _LOGGER.debug("VD1: a clip replay ended early", exc_info=True)
-        return response
+        await response.prepare(request)
+        try:
+            # Closed here rather than whenever the garbage collector gets
+            # to it: the `finally` inside it is what kills the ffmpeg and
+            # stops the looking, and a reader that walks away must not
+            # leave either running.
+            async with contextlib.aclosing(ready) as pictures:
+                async for picture in pictures:
+                    await response.write(
+                        b"--frame\r\nContent-Type: image/jpeg\r\n"
+                        b"Content-Length: " + str(len(picture)).encode()
+                        + b"\r\n\r\n" + picture + b"\r\n"
+                    )
+        except (ConnectionResetError, asyncio.CancelledError):
+            raise
+        except Exception:  # noqa: BLE001
+            # The page is watching a video. A fault here ends it; it does
+            # not deserve a traceback in a log nobody reads, and there is
+            # nothing to say to a response already half sent.
+            _LOGGER.debug("VD1: a boxed stream ended early", exc_info=True)
+    finally:
+        VD1WatchView.running -= 1
+    return response
 
 
 class VD1StreamView(HomeAssistantView):

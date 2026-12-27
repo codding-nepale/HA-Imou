@@ -345,6 +345,10 @@
     "try_watching": "The clip, with a box on every face the detector finds as it plays. The verdict below takes a few seconds longer.",
     "try_no_video": "The clip could not be replayed here. The verdict below is still coming.",
     "try_judge": "Judge this clip",
-    "try_judging": "Judging. This holds the engine the door uses, for about half a minute."
+    "try_judging": "Judging. This holds the engine the door uses, for about half a minute.",
+    "try_title_live": "The door, live",
+    "live_go": "Watch the door live",
+    "live_what": "What the recogniser sees at the door right now, with a box on every face. It runs for at least 30 seconds, and goes on while anything is moving. Only in always-on video.",
+    "try_watching_live": "The door, live, with a box on every face the detector finds. It stops when nothing has moved for a while."
   }
 }

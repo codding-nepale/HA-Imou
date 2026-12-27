@@ -345,6 +345,10 @@
     "try_watching": "El clip, con un recuadro en cada cara que el detector encuentra mientras se reproduce. El veredicto de abajo tarda unos segundos más.",
     "try_no_video": "El clip no se pudo reproducir aquí. El veredicto de abajo sigue en camino.",
     "try_judge": "Evaluar este clip",
-    "try_judging": "Evaluando. Esto ocupa el motor que usa la puerta, durante medio minuto aproximadamente."
+    "try_judging": "Evaluando. Esto ocupa el motor que usa la puerta, durante medio minuto aproximadamente.",
+    "try_title_live": "La puerta, en directo",
+    "live_go": "Ver la puerta en directo",
+    "live_what": "Lo que el reconocimiento ve en la puerta ahora mismo, con un recuadro en cada cara. Funciona al menos 30 segundos y sigue mientras algo se mueva. Solo con vídeo permanente.",
+    "try_watching_live": "La puerta, en directo, con un recuadro en cada cara encontrada. Se detiene cuando nada se ha movido durante un rato."
   }
 }

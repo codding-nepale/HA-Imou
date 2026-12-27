@@ -345,6 +345,10 @@
     "try_watching": "Il filmato, con un riquadro su ogni volto che il rilevatore trova mentre scorre. Il verdetto qui sotto richiede qualche secondo in più.",
     "try_no_video": "Il filmato non è stato riprodotto qui. Il verdetto qui sotto arriva comunque.",
     "try_judge": "Valuta questo filmato",
-    "try_judging": "Valutazione in corso. Occupa il motore che usa la porta, per circa mezzo minuto."
+    "try_judging": "Valutazione in corso. Occupa il motore che usa la porta, per circa mezzo minuto.",
+    "try_title_live": "La porta, in diretta",
+    "live_go": "Guarda la porta in diretta",
+    "live_what": "Ciò che il riconoscimento vede alla porta in questo momento, con un riquadro su ogni volto. Dura almeno 30 secondi e prosegue finché qualcosa si muove. Solo con video permanente.",
+    "try_watching_live": "La porta, in diretta, con un riquadro su ogni volto trovato. Si ferma quando nulla si muove da un po'."
   }
 }

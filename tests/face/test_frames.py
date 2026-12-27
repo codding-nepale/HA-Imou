@@ -486,3 +486,68 @@ async def test_a_take_that_ends_tells_its_feeder_to_leave_a_live_stream(
     written = pipes[0].written
     await asyncio.sleep(0.05)
     assert pipes[0].written == written
+
+
+async def test_the_live_tap_refuses_one_absurd_frame(monkeypatch):
+    """A run is unbounded there; a single frame is not.
+
+    The size comes off ffmpeg's own output, and a stream claiming an
+    extreme shape -- 640 by six million, which `scale=640:-2` will
+    happily produce -- would be one allocation of gigabytes.
+    """
+    from custom_components.imou_vd1_local.const import FACE_MAX_BYTES
+    from custom_components.imou_vd1_local.face import frames as module
+
+    read: list = []
+
+    class Stdout:
+        async def readexactly(self, size):
+            read.append(size)
+            raise AssertionError("it read an absurd frame")
+
+    class Process:
+        returncode = 0
+        stdout = Stdout()
+        stdin = SimpleNamespace(close=lambda: None, write=lambda _b: None)
+        stderr = None
+
+        async def communicate(self):
+            return b"", b""
+
+        async def wait(self):
+            return 0
+
+        def kill(self):
+            pass
+
+    async def started(*argv, **kwargs):
+        return Process()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", started)
+
+    tap = module.Tap(SimpleNamespace(subscribe=lambda **_k: _nothing()))
+
+    async def _listen(process, said, tail):
+        said.put_nowait((1, 640, FACE_MAX_BYTES))  # 640 by far too many
+        said.put_nowait(None)
+
+    monkeypatch.setattr(module.Tap, "_listen", staticmethod(_listen))
+    monkeypatch.setattr(module.Tap, "_feed", staticmethod(_say_nothing))
+    monkeypatch.setattr(module.Tap, "_let_go", _let_nothing_go)
+
+    got = [one async for one in tap.live()]
+
+    assert got == [] and read == []
+
+
+async def _nothing():
+    if False:
+        yield b""
+
+
+async def _say_nothing(chunks, stdin, over):
+    return False
+
+
+async def _let_nothing_go(self, process, feeder, listener, over):
+    return None

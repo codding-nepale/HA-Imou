@@ -345,6 +345,10 @@
     "try_watching": "O clipe, com um retângulo em cada rosto que o detetor encontra durante a reprodução. O veredicto abaixo demora mais alguns segundos.",
     "try_no_video": "O clipe não pôde ser reproduzido aqui. O veredicto abaixo está a caminho.",
     "try_judge": "Avaliar este clipe",
-    "try_judging": "A avaliar. Isto ocupa o motor que a porta usa, durante cerca de meio minuto."
+    "try_judging": "A avaliar. Isto ocupa o motor que a porta usa, durante cerca de meio minuto.",
+    "try_title_live": "A porta, em direto",
+    "live_go": "Ver a porta em direto",
+    "live_what": "O que o reconhecimento vê na porta neste momento, com um retângulo em cada rosto. Dura pelo menos 30 segundos e continua enquanto algo se mexer. Só com vídeo permanente.",
+    "try_watching_live": "A porta, em direto, com um retângulo em cada rosto encontrado. Para quando nada se mexe há algum tempo."
   }
 }
