@@ -155,7 +155,7 @@ async def test_the_video_plays_even_though_the_detector_cannot_keep_up(tmp_path)
     the detector is asked far fewer times than there are frames --
     because it is always given the newest one rather than a backlog.
     """
-    hass, worker = _Hass(), _Slow(delay=0.05)
+    hass, worker = _Hass(), _Slow(delay=0.3)
 
     out = [
         one async for one in watching.over(hass, worker, _clip(tmp_path), width=320)
@@ -423,3 +423,47 @@ async def test_boxes_older_than_the_hold_are_not_drawn(tmp_path, monkeypatch):
     # same bytes, and there is at least one of each.
     assert kept and none
     assert kept[-1] != none[-1], "the boxes were drawn either way"
+
+
+async def test_the_engine_rests_as_long_as_it_looked():
+    """Asked without pause, detection holds a core solid.
+
+    The decode, the drawing, the encoding and Home Assistant itself all
+    run on the same machine, so a view that spends a whole core looking
+    makes the video it is drawing on **skip frames** -- the one thing a
+    replay must not do. Half a core keeps the boxes fresh and leaves the
+    other half to show them.
+    """
+    import time
+
+    class Timed:
+        def __init__(self) -> None:
+            self.at: list = []
+
+        async def watch(self, frames, detect=None):
+            self.at.append(time.monotonic())
+            await asyncio.sleep(0.1)
+            return [[]]
+
+    worker, state = Timed(), watching.Latest()
+    looker = asyncio.get_running_loop().create_task(
+        watching.looking(worker, state, None)
+    )
+    feeder_done = False
+
+    async def feed():
+        nonlocal feeder_done
+        for _ in range(60):
+            state.saw(np.zeros((8, 8, 3), np.uint8))
+            await asyncio.sleep(0.01)
+        feeder_done = True
+
+    await feed()
+    state.over()
+    looker.cancel()
+
+    assert feeder_done and len(worker.at) >= 2
+    apart = [after - before for before, after in zip(worker.at, worker.at[1:])]
+    # A tenth of a second of looking, a tenth of resting: twice the look,
+    # not back to back.
+    assert min(apart) >= 0.18, f"looks {apart} apart -- no rest between them"

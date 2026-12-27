@@ -343,6 +343,8 @@
     "cal_distance_measured": "Distance ajustée à votre porte le {at}.",
     "try_face_small": "Le visage mesurait {px} px, là où le modèle de reconnaissance cadre à 112. Tous les scores ici viennent d'une image agrandie. Mesuré à cette porte, cela coûte environ 0,02 de ressemblance — peu, mais pas rien.",
     "try_watching": "Le clip, avec un carré sur chaque visage que le détecteur trouve au fil de la lecture. Le verdict ci-dessous prend quelques secondes de plus.",
-    "try_no_video": "Le clip n'a pas pu être rejoué ici. Le verdict ci-dessous arrive quand même."
+    "try_no_video": "Le clip n'a pas pu être rejoué ici. Le verdict ci-dessous arrive quand même.",
+    "try_judge": "Juger ce clip",
+    "try_judging": "Jugement en cours. Cela occupe le moteur que la porte utilise, pendant une trentaine de secondes."
   }
 }

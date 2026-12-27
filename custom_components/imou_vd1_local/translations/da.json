@@ -343,6 +343,8 @@
     "cal_distance_measured": "Afstand beregnet ved din dør den {at}.",
     "try_face_small": "Ansigtet målte {px} px, hvor genkendelsen retter ind efter 112. Alle tal her kommer fra et forstørret udsnit. Målt ved denne dør koster det omkring 0,02 i lighed — lidt, men ikke ingenting.",
     "try_watching": "Klippet, med en ramme om hvert ansigt genkendelsen finder undervejs. Dommen nedenfor tager et par sekunder længere.",
-    "try_no_video": "Klippet kunne ikke afspilles her. Dommen nedenfor er stadig på vej."
+    "try_no_video": "Klippet kunne ikke afspilles her. Dommen nedenfor er stadig på vej.",
+    "try_judge": "Bedøm dette klip",
+    "try_judging": "Bedømmer. Det optager den motor, døren bruger, i omkring et halvt minut."
   }
 }

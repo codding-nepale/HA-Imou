@@ -723,6 +723,12 @@ MUTATIONS += [
      "    _unrecorded_attributes = FACE_PRIVATE",
      "    _unrecorded_attributes = frozenset()",
      "tests/test_face_sensor.py", "audit"),
+    ("watch: the clock starts at the first frame", WATCHING,
+     "                if began is None:\n                    began = clock.time()",
+     "                pass", T_WATCHING, "audit"),
+    ("watch: the engine rests as long as it looked", WATCHING,
+     "        await asyncio.sleep(min(max(0.0, clock.time() - started), "
+     "LONGEST_REST))", "        pass", T_WATCHING, "audit"),
     ("watch: the clip plays at its own speed", WATCHING,
      "                    ahead = began + (when - first) - clock.time()",
      "                    ahead = -1.0", T_WATCHING, "audit"),

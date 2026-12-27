@@ -343,6 +343,8 @@
     "cal_distance_measured": "Distancia ajustada en su puerta el {at}.",
     "try_face_small": "La cara medía {px} px, donde el reconocedor alinea a 112. Todas las puntuaciones de aquí vienen de un recorte ampliado. Medido en esta puerta, eso cuesta unos 0,02 de parecido: poco, pero no nada.",
     "try_watching": "El clip, con un recuadro en cada cara que el detector encuentra mientras se reproduce. El veredicto de abajo tarda unos segundos más.",
-    "try_no_video": "El clip no se pudo reproducir aquí. El veredicto de abajo sigue en camino."
+    "try_no_video": "El clip no se pudo reproducir aquí. El veredicto de abajo sigue en camino.",
+    "try_judge": "Evaluar este clip",
+    "try_judging": "Evaluando. Esto ocupa el motor que usa la puerta, durante medio minuto aproximadamente."
   }
 }

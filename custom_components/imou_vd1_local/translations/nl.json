@@ -343,6 +343,8 @@
     "cal_distance_measured": "Afstand bepaald bij uw deur op {at}.",
     "try_face_small": "Het gezicht was {px} px groot, terwijl de herkenning op 112 uitlijnt. Elke score hier komt van een vergrote uitsnede. Gemeten bij deze deur kost dat ongeveer 0,02 aan gelijkenis — weinig, maar niet niets.",
     "try_watching": "De clip, met een kader om elk gezicht dat de herkenning tijdens het afspelen vindt. Het oordeel hieronder duurt een paar seconden langer.",
-    "try_no_video": "De clip kon hier niet worden afgespeeld. Het oordeel hieronder komt er nog aan."
+    "try_no_video": "De clip kon hier niet worden afgespeeld. Het oordeel hieronder komt er nog aan.",
+    "try_judge": "Deze clip beoordelen",
+    "try_judging": "Bezig met beoordelen. Dit bezet de herkenning die ook de deur gebruikt, zo'n halve minuut."
   }
 }

@@ -343,6 +343,8 @@
     "cal_distance_measured": "Distanza calcolata alla tua porta il {at}.",
     "try_face_small": "Il volto misurava {px} px, mentre il riconoscitore allinea a 112. Ogni punteggio qui viene da un ritaglio ingrandito. Misurato a questa porta costa circa 0,02 di somiglianza: poco, ma non nulla.",
     "try_watching": "Il filmato, con un riquadro su ogni volto che il rilevatore trova mentre scorre. Il verdetto qui sotto richiede qualche secondo in più.",
-    "try_no_video": "Il filmato non è stato riprodotto qui. Il verdetto qui sotto arriva comunque."
+    "try_no_video": "Il filmato non è stato riprodotto qui. Il verdetto qui sotto arriva comunque.",
+    "try_judge": "Valuta questo filmato",
+    "try_judging": "Valutazione in corso. Occupa il motore che usa la porta, per circa mezzo minuto."
   }
 }

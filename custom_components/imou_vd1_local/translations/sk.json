@@ -343,6 +343,8 @@
     "cal_distance_measured": "Vzdialenosť dopočítaná pri vašich dverách {at}.",
     "try_face_small": "Tvár merala {px} px, zatiaľ čo rozpoznávanie zarovnáva na 112. Každé skóre tu pochádza zo zväčšeného výrezu. Merané pri týchto dverách to stojí asi 0,02 podobnosti — málo, ale nie nič.",
     "try_watching": "Klip s rámčekom na každej tvári, ktorú detektor počas prehrávania nájde. Verdikt nižšie trvá o pár sekúnd dlhšie.",
-    "try_no_video": "Klip sa tu nepodarilo prehrať. Verdikt nižšie aj tak príde."
+    "try_no_video": "Klip sa tu nepodarilo prehrať. Verdikt nižšie aj tak príde.",
+    "try_judge": "Posúdiť tento klip",
+    "try_judging": "Posudzuje sa. Zaberá to engine, ktorý používajú dvere, približne na pol minúty."
   }
 }

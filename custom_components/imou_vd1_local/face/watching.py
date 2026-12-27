@@ -57,6 +57,13 @@ SUPPOSED = 12.0
 #: hanging in the corridor behind them.
 HOLD = 1.5
 
+#: The longest a look may be rested for afterwards. The rest itself is
+#: as long as the look took, so the engine never takes more than half a
+#: core for a view: looked at without pause, detection holds a core
+#: solid and the video it is drawing on **skips frames**, which is the
+#: one thing a replay must not do. The cap is for a look that hangs.
+LONGEST_REST = 1.0
+
 #: How long an in-flight look is given to come back when the replay
 #: ends. **Cancelling one kills the worker the door uses**: the client
 #: stops the process on any exception out of an exchange, cancellation
@@ -249,9 +256,11 @@ async def looking(worker: Any, state: Latest, detect: dict | None) -> None:
         if frame is None or state.done:
             continue
         if getattr(worker, "waiting", 0):
+            # Nothing is set again here: the next frame wakes this, and
+            # during a replay one is along within a tenth of a second.
             await asyncio.sleep(0.2)
-            state.woken.set()
             continue
+        started = asyncio.get_running_loop().time()
         try:
             found = await worker.watch([frame], detect)
         except asyncio.CancelledError:
@@ -264,8 +273,16 @@ async def looking(worker: Any, state: Latest, detect: dict | None) -> None:
             await asyncio.sleep(0.5)
             continue
         state.boxes = list(found[0]) if found else []
-        state.at = asyncio.get_running_loop().time()
+        clock = asyncio.get_running_loop()
+        state.at = clock.time()
         state.looks += 1
+        # **Rest as long as the look took.** Asked without pause, the
+        # detector holds a core solid, and the video it is drawing on
+        # stutters -- the decode, the drawing, the encoding and Home
+        # Assistant itself are all on the same machine. Half a core for
+        # a debug view is enough to keep the boxes fresh and leaves the
+        # other half to show them.
+        await asyncio.sleep(min(max(0.0, clock.time() - started), LONGEST_REST))
 
 
 def drawn(frame: Any, boxes: Sequence, said: Any = None, scale: float = 1.0):
@@ -334,8 +351,17 @@ async def over(
     clock = asyncio.get_running_loop()
     try:
         async with asyncio.timeout(LONGEST):
-            began, count, first = clock.time(), 0, None
+            # **The clock starts at the first frame, not before it.**
+            # ffmpeg takes a second or two to open a file and fill a
+            # pipe, and a schedule begun before that is already late by
+            # the time anything comes out of it -- so the first seconds
+            # play at whatever speed the encoder manages while the
+            # replay catches up with itself. Measured: a burst at
+            # sixty-four frames a second, then normal.
+            began, count, first = None, 0, None
             async for frame, when in frames_of(path, width):
+                if began is None:
+                    began = clock.time()
                 state.saw(frame)
                 # **Boxes that are too old are no boxes.** Somebody who
                 # walked out of shot must not leave one hanging in the

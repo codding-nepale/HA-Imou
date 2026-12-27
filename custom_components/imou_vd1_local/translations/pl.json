@@ -343,6 +343,8 @@
     "cal_distance_measured": "Odległość dopasowana przy drzwiach dnia {at}.",
     "try_face_small": "Twarz miała {px} px, a rozpoznawanie wyrównuje do 112. Każdy wynik tutaj pochodzi z powiększonego wycinka. Zmierzone przy tych drzwiach kosztuje to około 0,02 podobieństwa — niewiele, ale nie nic.",
     "try_watching": "Klip z ramką na każdej twarzy, którą wykrywacz znajduje w trakcie odtwarzania. Werdykt poniżej zajmuje kilka sekund dłużej.",
-    "try_no_video": "Klipu nie udało się tu odtworzyć. Werdykt poniżej i tak nadchodzi."
+    "try_no_video": "Klipu nie udało się tu odtworzyć. Werdykt poniżej i tak nadchodzi.",
+    "try_judge": "Oceń ten klip",
+    "try_judging": "Trwa ocena. Zajmuje to silnik, z którego korzystają drzwi, na około pół minuty."
   }
 }

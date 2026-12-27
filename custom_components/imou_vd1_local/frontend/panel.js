@@ -284,6 +284,8 @@
     "try_resembles": "Closest enrolled face: {score}.",
     "try_face_small": "The face measured {px} px across, where the recogniser aligns to 112. Every score here comes from an enlarged crop. Measured at this door, that costs about 0.02 of resemblance — small, but it is not nothing.",
     "try_detail": "{frames} pictures weighed. {spread}.",
+    "try_judge": "Judge this clip",
+    "try_judging": "Judging. This holds the engine the door uses, for about half a minute.",
     "try_watching": "The clip, with a box on every face the detector finds as it plays. The verdict below takes a few seconds longer.",
     "try_no_video": "The clip could not be replayed here. The verdict below is still coming.",
     "try_failed": "This clip could not be tried: {why}",
@@ -591,12 +593,22 @@
       body,
       Object.assign(close, { slot: "primaryAction" }),
     );
-    close.addEventListener("click", () => dialog.parentNode && dialog.remove());
-    dialog.addEventListener("closed", () => dialog.parentNode && dialog.remove());
+    // Closing has to stop the video, not merely hide it. A removed
+    // `<img>` whose source is still a stream can leave the connection
+    // open, and the far end goes on decoding, detecting and drawing for
+    // a page nobody is looking at -- which was how watching a clip and
+    // leaving left the engine busy for the next person at the door.
+    const stop = () => {
+      for (const node of body.querySelectorAll("img.try-live")) {
+        node.removeAttribute("src");
+        node.remove();
+      }
+      if (dialog.parentNode) dialog.remove();
+    };
+    close.addEventListener("click", stop);
+    dialog.addEventListener("closed", stop);
     document.body.append(dialog);
 
-    let found = null;
-    let problem = null;
     // The names, so a face can be given one without leaving the dialog.
     panel.refreshPeople(false).catch(() => {});
 
@@ -623,28 +635,42 @@
       );
     }
 
-    try {
-      found = await panel._hass.callWS({
-        type: `${DOMAIN}/face/try`,
-        entry_id: panel.entry.entry_id,
-        name: clip.name,
-      });
-    } catch (err) {
-      problem = (err && err.message) || String(err);
-    }
-    if (!dialog.parentNode) return; // closed while it ran
-    // The video stays: it is what was asked for, and the verdict joins
-    // it underneath rather than replacing it.
-    for (const node of [...body.children]) {
-      if (node.className !== "try-live") node.remove();
-    }
-    if (problem) {
-      body.append(
-        h("ha-alert", { alertType: "error", textContent: t("try_failed", { why: problem }) }),
-      );
-      return;
-    }
-    body.append(...tryResult(panel, found));
+    // **The verdict is asked for, not started.** It holds the one
+    // engine the door itself uses for the better part of half a minute,
+    // and it used to begin on its own beside the video -- so opening a
+    // clip and leaving kept the engine busy for whoever arrived next.
+    // Watching costs nothing to interrupt; judging is a deliberate act.
+    const judge = h("ha-button", {}, t("try_judge"));
+    const said = h("div", { className: "cal-note" });
+    judge.addEventListener("click", async () => {
+      judge.disabled = true;
+      said.textContent = t("try_judging");
+      let found = null;
+      let problem = null;
+      try {
+        found = await panel._hass.callWS({
+          type: `${DOMAIN}/face/try`,
+          entry_id: panel.entry.entry_id,
+          name: clip.name,
+        });
+      } catch (err) {
+        problem = (err && err.message) || String(err);
+      }
+      if (!dialog.parentNode) return; // closed while it ran
+      said.textContent = "";
+      judge.disabled = false;
+      if (problem) {
+        body.append(
+          h("ha-alert", {
+            alertType: "error",
+            textContent: t("try_failed", { why: problem }),
+          }),
+        );
+        return;
+      }
+      body.append(...tryResult(panel, found));
+    });
+    body.append(h("div", { className: "actions" }, judge), said);
   }
 
   // What the answer looks like, laid out. The outcome first and in its own
@@ -2088,9 +2114,15 @@
     .try-outcome { font-size: 1.1em; line-height: 1.4; }
     /* A picture of somebody known is the attack this whole layer is for.
        It never shares a colour with that person walking up. */
-    .try-live { inline-size: 100%; block-size: auto; display: block;
+    /* Fitted to the clip rather than to the dialog: a peephole is wide,
+       but nothing says the next camera will be, and a tall one would
+       push the verdict off the bottom of the screen. */
+    .try-live { display: block; margin-inline: auto;
+      inline-size: auto; max-inline-size: 100%;
+      block-size: auto; max-block-size: 55vh; object-fit: contain;
       border-radius: var(--ha-card-border-radius, 12px);
       background: #000; }
+    .try-body { max-block-size: 80vh; overflow-y: auto; }
     .try-outcome.alarming { color: var(--error-color, #db4437); font-weight: 500; }
     .cal-body { display: grid; gap: 10px; }
     .cal-line { line-height: 1.5; }
