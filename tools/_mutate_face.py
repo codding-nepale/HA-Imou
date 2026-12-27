@@ -320,6 +320,8 @@ T_NAMING = "tests/face/test_naming.py"
 FETCH = "custom_components/imou_vd1_local/vision/fetch.py"
 T_FETCH = "tests/vision/test_fetch.py"
 
+DOORWAY = "custom_components/imou_vd1_local/face/doorway.py"
+T_DOORWAY = "tests/face/test_doorway.py tests/test_setup.py tests/face/test_client.py"
 GREETING = "custom_components/imou_vd1_local/face/greeting.py"
 LISTEN = "addon/imou_vd1_face/rootfs/usr/lib/imou-vd1-face/listen.py"
 T_GREETING = "tests/face/test_greeting.py tests/test_listen.py tests/face/test_client.py"
@@ -1082,6 +1084,26 @@ MUTATIONS += [
      "            \"writes it the first time it asks for a worker.\"\n        )\n        return False",
      "            f\"no secret ({error})\"\n        )\n        return True",
      T_LISTEN, "new"),
+    ("door: the socket is opened before the engine is", DOORWAY,
+     "    hass.data[DATA] = (path, listening)",
+     "    hass.data[DATA] = None", T_DOORWAY, "new"),
+    ("door: a call already queued is not thrown away", DOORWAY,
+     "    if hass.data.get(DATA) is not None:\n        return",
+     "    if False:\n        return", T_DOORWAY, "new"),
+    ("door: the socket is the door's own", DOORWAY,
+     "            path.chmod(0o600)", "            path.chmod(0o666)",
+     T_DOORWAY, "new"),
+    ("door: a name something answers behind is left alone", DOORWAY,
+     "        if path.exists() and not answering(path):",
+     "        if path.exists():", T_DOORWAY, "new"),
+    ("door: handing it over gives it up for good", DOORWAY,
+     "    del hass.data[DATA]", "    pass", T_DOORWAY, "new"),
+    ("door: only this path's socket is handed over", DOORWAY,
+     "    if waiting is None or waiting[0] != path:",
+     "    if waiting is None:", T_DOORWAY, "new"),
+    ("door: the worker takes the socket already open", CLIENT,
+     "        if (early := doorway.taken(self._hass, path)) is not None:",
+     "        if False:", T_DOORWAY, "new"),
     ("addon: the name is not the proof, the repository is", SUPERVISOR,
      '        if (getattr(addon, "repository", "") or "") != ours:',
      "        if False:", T_ADDON, "new"),

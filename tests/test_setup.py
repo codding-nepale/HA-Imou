@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import asyncio
 import pathlib
+import shutil
 import sys
 import types
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -561,6 +563,61 @@ async def test_setting_up_fetches_every_recognition_model(
 
     assert tuple(fetches.asked) == FACE_MODELS
     assert installed.state is ConfigEntryState.LOADED
+
+
+@pytest.fixture
+def short_config(hass, monkeypatch):
+    """A configuration directory a unix socket's path will fit inside.
+
+    The shared test one lives under `site-packages`, which is most of the
+    hundred-odd bytes a `sockaddr_un` has. The door says so and carries on
+    there; this is for the tests that need the socket itself.
+    """
+    import tempfile
+
+    made = Path(tempfile.mkdtemp(prefix="vd1s-"))
+    monkeypatch.setattr(hass.config, "config_dir", str(made))
+    yield made
+    shutil.rmtree(made, ignore_errors=True)
+
+
+async def test_the_add_on_is_listened_for_from_set_up(
+    short_config, hass, fetches, installed
+):
+    """Not from the first visitor, which is when the socket used to appear.
+
+    The add-on starts before Home Assistant and calls until something
+    answers. If nothing answered until somebody stood at the door, its log
+    would read "waiting for Home Assistant to listen" for hours and an
+    owner would have no way to tell that from a fault.
+
+    No model is opened by this and no process is started: it is an object
+    and a socket.
+    """
+    from custom_components.imou_vd1_local.face import asking, doorway
+
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.data.get(doorway.DATA) is not None, (
+        "nothing is listening for the add-on"
+    )
+    # And no worker was made: the socket is the standard library and
+    # nothing more, which is the whole reason it is not the worker's.
+    # That it imports nothing of the engine is proved structurally, in
+    # `tests/face/test_doorway.py`, where another test file cannot have
+    # loaded it first.
+    assert asking.shared(hass).worker is None
+
+
+async def test_without_a_supervisor_nothing_listens_for_an_add_on(
+    short_config, no_supervisor, hass, fetches, installed
+):
+    """There can be no add-on, so there is no socket and no worker made."""
+    from custom_components.imou_vd1_local.face import doorway
+
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.data.get(doorway.DATA) is None
 
 
 async def test_without_a_supervisor_no_model_is_downloaded_at_all(

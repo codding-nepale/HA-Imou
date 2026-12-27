@@ -665,6 +665,12 @@ PROVISIONAL_FACE_BARS: dict[str, float | int] = {
 # a worker is starting.
 FACE_RUN_DIR = "run"
 FACE_SOCKET = "face.sock"
+#: The other one: where Home Assistant listens for the face add-on's call,
+#: in the domain's own folder rather than in the run directory, because the
+#: add-on finds it by a path written into its own image. Named here because
+#: two places open it -- `face/doorway.py` at set-up, with nothing of the
+#: engine loaded, and `face/client.py` when a worker is first wanted.
+FACE_ADDON_SOCKET = "face-addon.sock"
 
 # From spawn to the worker's first word. The record's "import + open" is
 # 0.08 s, but it leaves out the interpreter's start and had a warm page cache.

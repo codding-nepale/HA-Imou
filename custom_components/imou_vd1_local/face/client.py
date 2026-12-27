@@ -46,6 +46,7 @@ import numpy as np
 from ..const import (
     DOMAIN,
     FACE_ANSWER_BASE,
+    FACE_ADDON_SOCKET,
     FACE_ANSWER_PER_FRAME,
     FACE_IDLE_TIMEOUT,
     FACE_MAX_BYTES,
@@ -60,7 +61,7 @@ from ..const import (
     FACE_START_TIMEOUT,
 )
 from ..vision.verdict import UNDETERMINED, Thresholds, Verdict
-from . import greeting, protocol
+from . import doorway, greeting, protocol
 from .calibrate import Reading
 
 _LOGGER = logging.getLogger(__name__)
@@ -103,7 +104,7 @@ _LAST_WORDS = 1.0
 #: Assistant wants a worker. An add-on that is not running has no connection
 #: waiting, which is the same answer as no add-on at all and costs one
 #: syscall to find out.
-ADDON_SOCKET = "face-addon.sock"
+ADDON_SOCKET = FACE_ADDON_SOCKET
 
 #: How long the add-on has to prove itself and say hello once its connection
 #: is taken. It is a local socket and a greeting already written: what this
@@ -129,13 +130,13 @@ ADDON_TIMEOUT = 5.0
 #: should be judging by this evening without anything being restarted.
 ADDON_RETRY = 900.0
 
-#: How many of the add-on's calls the kernel holds, and how many are tried
-#: before giving up on this doorbell. More than one because an add-on that
-#: restarted while its call was queued leaves that call behind it and puts
-#: a new one in: both are waiting, and only the second can be served. Small
-#: because one caller is served at a time and a queue nobody drains is just
-#: a way to be slow later.
-QUEUED = 4
+#: How many of the add-on's calls are tried before giving up on this
+#: doorbell. More than one because an add-on that restarted while its call
+#: was queued leaves that call behind it and puts a new one in: both are
+#: waiting, and only the second can be served. The same number the kernel
+#: is asked to hold -- one list, in ``doorway``, because the socket may
+#: have been made there.
+QUEUED = doorway.QUEUED
 
 #: How long the very first look waits for the add-on to call, and only the
 #: first: until this door listened there was no socket to call, so nothing
@@ -146,24 +147,6 @@ QUEUED = 4
 #: running add-on is always found. A door without one pays it once per
 #: restart and never again.
 ADDON_CALL = 2.0
-
-
-def _answering(path: Path) -> bool:
-    """Whether something is listening at ``path`` right now.
-
-    Asked before a name left behind by a Home Assistant that is no longer
-    running is removed, so that a second entry in *this* Home Assistant is
-    never mistaken for one.
-    """
-    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    try:
-        probe.settimeout(0.5)
-        probe.connect(str(path))
-    except OSError:
-        return False
-    finally:
-        probe.close()
-    return True
 
 
 class _Refusal(Exception):
@@ -533,6 +516,18 @@ class Worker:
         # It could not score this run, said why, and is still good for more.
         raise _Refusal(str(reply["refused"]))
 
+    def wait_for_the_addon(self) -> None:
+        """Start listening for the add-on now rather than at the first look.
+
+        Nothing needs this: the socket is made when it is first wanted
+        either way. What it buys is the half second between an add-on
+        starting and its first call, taken while Home Assistant is setting
+        up instead of while somebody is standing at the door -- and, worth
+        more than that, an owner who can see in the add-on's log that the
+        two found each other, without waiting for a visitor to prove it.
+        """
+        self._listening()
+
     async def close(self) -> None:
         """Kills the worker, whatever it is doing, and starts no other."""
         self._closed = True
@@ -839,9 +834,16 @@ class Worker:
         if self._listener is not None:
             return self._listener, False
         path = self._listener_path
+        # Opened at set-up, before anything heavy was loaded, so that the
+        # add-on could call while Home Assistant was still starting. Its
+        # calls are already queued on it: making a second socket here would
+        # throw every one of them away.
+        if (early := doorway.taken(self._hass, path)) is not None:
+            self._listener = early
+            return early, False
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            if path.exists() and not _answering(path):
+            if path.exists() and not doorway.answering(path):
                 # Ours, from a Home Assistant that is no longer running.
                 path.unlink()
             listening = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)

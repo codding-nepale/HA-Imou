@@ -268,6 +268,9 @@ async def make(home):
     ) -> client.Worker:
         hass = SimpleNamespace(
             config=SimpleNamespace(path=lambda *parts: str(home.joinpath(*parts))),
+            # Where `doorway` leaves the socket it opened at set-up, for a
+            # worker to take over.
+            data={},
             # The worker reads the add-on's secret off the loop, the way
             # Home Assistant reads any file. The double has to offer that
             # too, or the one thing it stands in for is the thing it hides.
@@ -2165,6 +2168,34 @@ async def test_the_socket_the_add_on_calls_is_closed_to_other_users(
 
     assert where.is_socket()
     assert stat_module.S_IMODE(where.stat().st_mode) == 0o600
+
+
+async def test_the_worker_takes_over_the_socket_opened_at_set_up(
+    make, home, addon
+):
+    """The call the add-on made while Home Assistant was starting is kept.
+
+    The socket is opened at set-up by `doorway`, which loads nothing of
+    the engine, and the add-on calls it straight away. A worker that bound
+    a second socket here would throw that call away -- the stand-in calls
+    once and does not call again -- so a verdict from the add-on is the
+    proof that the one already open was taken over, queue and all.
+    """
+    from custom_components.imou_vd1_local.face import doorway
+
+    where = home / DOMAIN / client.ADDON_SOCKET
+    worker = make("fine", addon=where, call=0.0)
+    doorway.wait(worker._hass, where)
+    assert where.is_socket(), "set-up did not open the socket"
+
+    await addon()
+    # The add-on's call lands while nothing but the door is listening.
+    await asyncio.sleep(0.3)
+    verdict = await _ask(worker)
+
+    assert verdict.conditions["engine"] == "onnxruntime"
+    assert worker.pid is None
+    assert doorway.DATA not in worker._hass.data, "the socket was not taken over"
 
 
 async def test_a_name_another_door_is_answering_behind_is_left_alone(

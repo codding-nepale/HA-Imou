@@ -39,6 +39,7 @@ from .const import (
 )
 from .coordinator import VD1Coordinator
 from .face import async_release as async_release_faces
+from .face import async_wait_for_the_addon
 from .hls import VD1HlsManager, VD1HlsView
 from .local_stream import VD1Stream
 from .panel import async_register_panel, async_track_motion, async_track_sweep
@@ -230,10 +231,35 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_reload))
     _fetch_the_models(hass, entry)
+    _wait_for_the_addon(hass)
     # Setup worked: point the owner at the page, once in the life of this
     # instance, and say there that nothing is recorded until they choose.
     await async_announce(hass)
     return True
+
+
+def _wait_for_the_addon(hass: HomeAssistant) -> None:
+    """Make the socket the face add-on calls, now rather than later.
+
+    The add-on starts before Home Assistant does and calls every half
+    second until something answers. Made at the first look instead, the
+    socket would not exist until somebody stood at the door -- so an owner
+    who had just installed the add-on would read "waiting for Home
+    Assistant to listen" in its log and have no way to tell that from a
+    fault.
+
+    No model is opened and no process is started by this: it is an object
+    and a socket. Where there is no Supervisor there is no add-on to call,
+    and nothing is made at all.
+    """
+    if not faces_possible(hass):
+        return
+    try:
+        async_wait_for_the_addon(hass)
+    except Exception as error:  # noqa: BLE001
+        # Being unable to wait for the add-on costs speed and nothing else:
+        # the worker started here answers either way.
+        _LOGGER.debug("VD1: the face add-on cannot be waited for: %s", error)
 
 
 def _fetch_the_models(hass: HomeAssistant, entry: ConfigEntry) -> None:
