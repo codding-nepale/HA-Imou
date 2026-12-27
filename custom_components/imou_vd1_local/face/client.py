@@ -152,6 +152,12 @@ class Worker:
         self.confinement: dict[str, str] = {}
         self._turn = asyncio.Lock()
         self._pending = 0
+        # **Counted apart from the rest.** A debug replay asks over and
+        # over for half a minute, and the queue this worker admits is one
+        # deep: counted together, a page watching a clip would refuse the
+        # verdict it asked for in the same breath -- and a visitor at the
+        # door after it. The door never queues behind a view.
+        self._watching = 0
         self._number = 0
         self._closed = False
         self._process: asyncio.subprocess.Process | None = None
@@ -279,13 +285,13 @@ class Worker:
         """
         try:
             self._check(frames, [0.0] * len(frames))
-            self._pending += 1
+            self._watching += 1
             self._disarm()
             try:
                 async with self._turn:
                     return await self._exchange_boxes(frames, detect)
             finally:
-                self._pending -= 1
+                self._watching -= 1
                 self._arm()
         except _Refusal as refusal:
             why = str(refusal)
@@ -635,7 +641,7 @@ class Worker:
     def _arm(self) -> None:
         """Starts the idle window, once nobody is asking or waiting to."""
         self._disarm()
-        if not self._pending and self._process is not None:
+        if not (self._pending or self._watching) and self._process is not None:
             self._timer = asyncio.get_running_loop().call_later(
                 self._idle, self._expire
             )
@@ -646,7 +652,7 @@ class Worker:
     async def _reap(self) -> None:
         async with self._turn:
             # Somebody may have asked between the timer and the turn.
-            if not self._pending:
+            if not (self._pending or self._watching):
                 await self._stop()
 
 

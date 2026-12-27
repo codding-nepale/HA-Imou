@@ -723,6 +723,22 @@ MUTATIONS += [
      "    _unrecorded_attributes = FACE_PRIVATE",
      "    _unrecorded_attributes = frozenset()",
      "tests/test_face_sensor.py", "audit"),
+    ("watch: the clip plays at its own speed", WATCHING,
+     "                    ahead = began + (when - first) - clock.time()",
+     "                    ahead = -1.0", T_WATCHING, "audit"),
+    ("watch: the frames' own clock, not a declared rate", WATCHING,
+     "            when = None\n"
+     "            with contextlib.suppress(asyncio.QueueEmpty):\n"
+     "                when = times.get_nowait()",
+     "            when = None", T_WATCHING, "audit"),
+    ("watch: a box older than the hold is not drawn", WATCHING,
+     "                    if clock.time() - state.at <= HOLD\n"
+     "                    else []",
+     "                    if True\n                    else []",
+     T_WATCHING, "audit"),
+    ("watch: a replay does not fill the door's queue", CLIENT,
+     "            self._watching += 1", "            self._pending += 1",
+     T_FACE, "audit"),
     ("watch: a look in flight is let go of, not cancelled", WATCHING,
      "            async with asyncio.timeout(LET_GO):\n"
      "                await asyncio.shield(looker)",

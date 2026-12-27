@@ -75,9 +75,43 @@ def test_the_command_tells_ffmpeg_to_invent_no_frames():
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="ffprobe is not here")
-async def test_the_frame_size_is_asked_for_and_not_worked_out(tmp_path):
-    """Five pictures of one height are also one picture of five times it."""
-    assert await watching.shape_of(_clip(tmp_path), 640) == (640, 360)
+async def test_the_frame_size_and_the_clips_own_rate_are_asked_for(tmp_path):
+    """Five pictures of one height are also one picture of five times it.
+
+    And the rate matters as much: played at the encoder's speed instead
+    of the clip's, a half-minute goes past in seven seconds -- measured,
+    sixty-four frames a second -- which nobody can read and which leaves
+    the detector a couple of dozen frames out of five hundred.
+    """
+    wide, tall, rate = await watching.shape_of(_clip(tmp_path, rate=10), 640)
+
+    assert (wide, tall) == (640, 360)
+    assert rate == pytest.approx(10.0, abs=0.01)
+
+
+async def test_a_clip_that_will_not_say_its_rate_is_played_at_a_supposed_one(
+    monkeypatch,
+):
+    async def says(*argv, **kwargs):
+        class Mute:
+            returncode = 0
+
+            async def communicate(self):
+                return b"640x360x0/0\n", b""
+
+            def kill(self):
+                pass
+
+            async def wait(self):
+                return 0
+
+        return Mute()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", says)
+
+    assert (await watching.shape_of(Path("/clips/one.mp4")))[2] == (
+        watching.SUPPOSED
+    )
 
 
 async def test_a_file_that_is_not_a_clip_says_so(tmp_path):
@@ -89,13 +123,27 @@ async def test_a_file_that_is_not_a_clip_says_so(tmp_path):
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg is not here")
-async def test_every_frame_of_the_clip_comes_back_in_order(tmp_path):
+async def test_every_frame_comes_back_in_order_with_its_own_time(tmp_path):
+    """**Read, never worked out.** No declared rate is true here: these
+    clips say twenty a second, ffprobe averages fifteen, and about
+    eleven and a half come out. Only the frames' own clock is true, and
+    it is true frame by frame.
+    """
     got = [one async for one in watching.frames_of(_clip(tmp_path), 320)]
 
     assert 18 <= len(got) <= 21
-    assert all(one.shape == (180, 320, 3) for one in got)
+    frames = [frame for frame, _when in got]
+    assert all(one.shape == (180, 320, 3) for one in frames)
     # Read-only: they are handed to the worker, which reads as it sends.
-    assert all(not one.flags.writeable for one in got)
+    assert all(not one.flags.writeable for one in frames)
+
+    when = [one for _frame, one in got if one is not None]
+    assert len(when) >= len(got) - 2, "most frames should carry a time"
+    assert when == sorted(when)
+    # A tenth of a second apart, which is what the clip was made at --
+    # and not what any header of it says.
+    steps = [after - before for before, after in zip(when, when[1:])]
+    assert max(steps) == pytest.approx(0.1, abs=0.01)
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg is not here")
@@ -321,3 +369,57 @@ async def test_the_door_is_not_made_to_wait_behind_a_debug_view():
     looker.cancel()
 
     assert Busy.asked == 0, "it asked while somebody else was queued"
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg is not here")
+async def test_the_clip_plays_at_its_own_speed_and_not_the_encoders(tmp_path):
+    """Measured on his own door: sixty-four frames a second for a clip
+    holding about fifteen. Unreadable, and the detector saw almost
+    nothing of it."""
+    import time
+
+    hass, worker = _Hass(), _Slow(delay=0.0)
+    made = _clip(tmp_path, seconds=1.0, rate=10)
+
+    began = time.monotonic()
+    out = [one async for one in watching.over(hass, worker, made, width=320)]
+    took = time.monotonic() - began
+
+    assert 9 <= len(out) <= 11
+    # A second of video takes about a second, not a twentieth of one.
+    assert 0.8 <= took <= 1.6, f"{len(out)} frames in {took:.2f} s"
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg is not here")
+async def test_boxes_older_than_the_hold_are_not_drawn(tmp_path, monkeypatch):
+    """Somebody who walked out of shot leaves no box hanging behind them.
+
+    A view that kept the last boxes for ever would draw a rectangle on
+    an empty corridor for the rest of the clip, which is worse than
+    drawing nothing: it says the detector sees somebody who is gone.
+    """
+    made = _clip(tmp_path, seconds=1.0, rate=10)
+    big = [[10.0, 20.0, 100.0, 60.0, 0.9]]
+    hass = _Hass()
+
+    kept = [
+        one
+        async for one in watching.over(
+            hass, _Slow(delay=0.0, boxes=big), made, width=320
+        )
+    ]
+
+    # The very same boxes, so the only difference between the two runs
+    # is whether they were still fresh enough to draw.
+    monkeypatch.setattr(watching, "HOLD", -1.0)
+    none = [
+        one
+        async for one in watching.over(
+            hass, _Slow(delay=0.0, boxes=big), made, width=320
+        )
+    ]
+
+    # The same frames, drawn and undrawn: the drawn ones are not the
+    # same bytes, and there is at least one of each.
+    assert kept and none
+    assert kept[-1] != none[-1], "the boxes were drawn either way"

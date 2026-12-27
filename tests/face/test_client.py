@@ -1617,3 +1617,32 @@ def test_a_score_outside_what_a_score_can_be_is_clamped():
     got = module.watch(engine, (Odd(), None, object()), {}, [np.zeros((8, 8, 3), np.uint8)])
 
     assert got[0][0][4] == 1.0
+
+
+async def test_a_replay_is_not_counted_in_the_queue_the_door_uses(home):
+    """A page watching a clip must not refuse the verdict it asked for.
+
+    The worker admits a queue one deep. A debug replay asks over and
+    over for half a minute, so counted with the rest it would turn away
+    the run the same page started -- and a visitor at the door after it.
+    """
+    from custom_components.imou_vd1_local.face import client
+
+    worker = client.Worker(SimpleNamespace(config=SimpleNamespace(
+        path=lambda *parts: str(home.joinpath(*parts))
+    )))
+
+    seen = []
+
+    async def spy(frames, detect):
+        seen.append(worker.waiting)
+        return [[]]
+
+    worker._exchange_boxes = spy
+    assert worker.waiting == 0
+
+    await worker.watch([np.zeros((8, 8, 3), np.uint8)], None)
+
+    # A replay in flight, and the door's queue is still empty.
+    assert seen == [0], f"a replay counted itself into the queue: {seen}"
+    assert worker.waiting == 0

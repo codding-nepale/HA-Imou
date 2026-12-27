@@ -33,12 +33,29 @@ from typing import Any, Sequence
 
 from ..const import FACE_TAP_WIDTH
 
+#: How ffmpeg's ``showinfo`` says when a frame it passed on was taken.
+#: **Read, never worked out.** The rate a container declares is not the
+#: rate it holds: this camera's clips say twenty a second, ffprobe
+#: averages fifteen, and what comes out is about eleven and a half. Only
+#: the frames' own clock is true, and it is true frame by frame.
+_WHEN = __import__("re").compile(rb"\bpts_time:(-?[0-9]+(?:\.[0-9]+)?)")
+
 _LOGGER = logging.getLogger(__name__)
 
 #: How long the whole replay may take before it is stopped, however much
 #: is left. A bound on a fault -- an ffmpeg that will not end, a worker
 #: that stopped answering -- and not on the work: a clip is half a minute.
 LONGEST = 300.0
+
+#: What a clip is played at when it will not say. This camera's own
+#: clips hold about twelve a second.
+SUPPOSED = 12.0
+
+#: How long boxes stay on screen after the look that found them. Long
+#: enough to bridge the gap between two looks on a slow machine, short
+#: enough that somebody who has walked out of shot does not keep a box
+#: hanging in the corridor behind them.
+HOLD = 1.5
 
 #: How long an in-flight look is given to come back when the replay
 #: ends. **Cancelling one kills the worker the door uses**: the client
@@ -72,16 +89,18 @@ def command(path: Path, width: int = FACE_TAP_WIDTH) -> tuple[str, ...]:
     drawing it twice would show a face that did not move.
     """
     return (
-        "ffmpeg", "-hide_banner", "-nostats", "-loglevel", "error",
+        "ffmpeg", "-hide_banner", "-nostats", "-loglevel", "info",
         "-i", str(path), "-an",
         "-fps_mode", "passthrough",
-        "-vf", f"scale={int(width)}:-2",
+        "-vf", f"scale={int(width)}:-2,showinfo",
         "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1",
     )
 
 
-async def shape_of(path: Path, width: int = FACE_TAP_WIDTH) -> tuple[int, int]:
-    """What size the frames will be, asked of ffprobe rather than guessed.
+async def shape_of(
+    path: Path, width: int = FACE_TAP_WIDTH
+) -> tuple[int, int, float]:
+    """The frame size and the clip's own rate, asked of ffprobe.
 
     Worked out from the byte count it would not be: five pictures of one
     height are also one picture of five times it, and the wrong answer is
@@ -89,7 +108,7 @@ async def shape_of(path: Path, width: int = FACE_TAP_WIDTH) -> tuple[int, int]:
     """
     process = await asyncio.create_subprocess_exec(
         "ffprobe", "-v", "error", "-select_streams", "v:0",
-        "-show_entries", "stream=width,height",
+        "-show_entries", "stream=width,height,avg_frame_rate",
         "-of", "csv=p=0:s=x", str(path),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
@@ -102,9 +121,20 @@ async def shape_of(path: Path, width: int = FACE_TAP_WIDTH) -> tuple[int, int]:
         await process.wait()
         raise WatchError("the clip took too long to read") from error
     try:
-        wide, tall = (int(one) for one in said.decode().strip().split("x"))
-    except (ValueError, UnicodeDecodeError) as error:
+        parts = said.decode().strip().split("x")
+        wide, tall = int(parts[0]), int(parts[1])
+    except (ValueError, IndexError, UnicodeDecodeError) as error:
         raise WatchError("the clip did not say what size it is") from error
+    # A rate ffprobe gives as a fraction, and often as 0/0. Played too
+    # fast, a replay is a flick-book nobody can read and the detector
+    # never gets a second look at anybody.
+    rate = SUPPOSED
+    try:
+        over, under = (float(one) for one in parts[2].split("/"))
+        if under > 0 and 0.1 <= over / under <= 240:
+            rate = over / under
+    except (ValueError, IndexError, ZeroDivisionError):
+        pass
     if not (0 < wide <= 8192 and 0 < tall <= 8192):
         raise WatchError(f"the clip says it is {wide}x{tall}")
     # The scale filter keeps the aspect and rounds the height to an even
@@ -116,35 +146,63 @@ async def shape_of(path: Path, width: int = FACE_TAP_WIDTH) -> tuple[int, int]:
     # would make one of gigabytes out of a width of 640.
     if high > TALLEST:
         raise WatchError(f"the clip would decode to {out}x{high}")
-    return out, high
+    return out, high, rate
+
+
+async def _timing(stream, times: asyncio.Queue) -> None:
+    """Every ``pts_time`` ffmpeg announces, as it announces it.
+
+    ``showinfo`` logs a frame as it passes the filter, which is before
+    the output is written -- so a time is in hand by the time its frame
+    is read. It also has to be read at all: a pipe nobody drains fills,
+    and then ffmpeg stops.
+    """
+    while True:
+        line = await stream.readline()
+        if not line:
+            return
+        for found in _WHEN.findall(line):
+            times.put_nowait(float(found))
 
 
 async def frames_of(path: Path, width: int = FACE_TAP_WIDTH):
-    """Every frame of the clip, in order, as the engine reads them.
+    """Every frame of the clip, in order, with the time it was taken.
 
     An async generator rather than a list: half a minute of this camera
     is hundreds of megabytes, and the page is shown the first frame long
     before the last one is decoded.
+
+    The time is ``None`` where ffmpeg announced none -- it can run out
+    of announcements before it runs out of frames -- and the caller
+    falls back to the rate for that one.
     """
     import numpy as np
 
-    wide, tall = await shape_of(path, width)
+    wide, tall, _rate = await shape_of(path, width)
     block = wide * tall * 3
     process = await asyncio.create_subprocess_exec(
         *command(path, width),
         stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE,
         limit=block * 2,
+    )
+    times: asyncio.Queue = asyncio.Queue()
+    clock = asyncio.get_running_loop().create_task(
+        _timing(process.stderr, times)
     )
     try:
         while True:
             raw = await process.stdout.readexactly(block)
             frame = np.frombuffer(raw, np.uint8).reshape(tall, wide, 3)
             frame.flags.writeable = False
-            yield frame
+            when = None
+            with contextlib.suppress(asyncio.QueueEmpty):
+                when = times.get_nowait()
+            yield frame, when
     except asyncio.IncompleteReadError:
         return
     finally:
+        clock.cancel()
         if process.returncode is None:
             process.kill()
         await process.wait()
@@ -162,6 +220,7 @@ class Latest:
     def __init__(self) -> None:
         self.frame: Any = None
         self.boxes: list = []
+        self.at = 0.0
         self.done = False
         self.looks = 0
         self.woken = asyncio.Event()
@@ -205,6 +264,7 @@ async def looking(worker: Any, state: Latest, detect: dict | None) -> None:
             await asyncio.sleep(0.5)
             continue
         state.boxes = list(found[0]) if found else []
+        state.at = asyncio.get_running_loop().time()
         state.looks += 1
 
 
@@ -266,17 +326,47 @@ async def over(
     milliseconds on the event loop, every frame, is a stuttering Home
     Assistant.
     """
+    _wide, _tall, rate = await shape_of(path, width)
     state = Latest()
     looker = hass.async_create_background_task(
         looking(worker, state, detect), "imou_vd1_local_face_watch"
     )
+    clock = asyncio.get_running_loop()
     try:
         async with asyncio.timeout(LONGEST):
-            async for frame in frames_of(path, width):
+            began, count, first = clock.time(), 0, None
+            async for frame, when in frames_of(path, width):
                 state.saw(frame)
-                yield await hass.async_add_executor_job(
-                    _one, frame, list(state.boxes), said
+                # **Boxes that are too old are no boxes.** Somebody who
+                # walked out of shot must not leave one hanging in the
+                # corridor behind them.
+                fresh = (
+                    list(state.boxes)
+                    if clock.time() - state.at <= HOLD
+                    else []
                 )
+                yield await hass.async_add_executor_job(
+                    _one, frame, fresh, said
+                )
+                # **Played at the clip's own speed, not at the encoder's.**
+                # Without this a half-minute clip goes past in seven
+                # seconds -- measured, sixty-four frames a second -- which
+                # is unreadable, and leaves the detector time to look at a
+                # couple of dozen frames out of five hundred.
+                #
+                # On **the frames' own clock** where there is one, because
+                # no declared rate is true here: these clips say twenty a
+                # second, ffprobe averages fifteen, and about eleven and a
+                # half come out. The rate is only for a frame ffmpeg
+                # announced no time for.
+                count += 1
+                if when is not None:
+                    first = when if first is None else first
+                    ahead = began + (when - first) - clock.time()
+                else:
+                    ahead = began + count / rate - clock.time()
+                if ahead > 0:
+                    await asyncio.sleep(ahead)
     except TimeoutError as error:
         raise WatchError("the clip took too long to replay") from error
     finally:
