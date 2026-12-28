@@ -309,12 +309,7 @@ def boxes_from_header(data: Any) -> tuple[list, list]:
         raise ProtocolError(f"not a vector for every frame: {said!r:.80}")
     out, vectors = [], []
     for one, mine in zip(frames, said, strict=True):
-        # Six columns is a worker that had not heard of the turn, which
-        # is the ordinary state of a door whose add-on updates on its
-        # own schedule. It reads as square to the camera, and the only
-        # thing built on the turn -- a guided enrolment -- is the only
-        # thing that misses it.
-        rows = _rows(one or [], 7, "a box", shortest=6)
+        rows = _rows(one or [], 7, "a box")
         for row in rows:
             if not 0.0 <= row[4] <= 1.0:
                 raise ProtocolError(f"not a score: {row[4]!r:.40}")
@@ -452,16 +447,18 @@ def _rows(
     what: str,
     most: int = MOST_FACES,
     exactly: int = 0,
-    shortest: int = 0,
 ) -> list[list[float]]:
     """A list of rows of ``width`` finite numbers, or ``ProtocolError``.
 
-    ``shortest`` allows a row that stops early and pads it with zeros.
-    **The add-on and the integration are updated separately** -- one
-    through HACS and the other through the Supervisor's store -- so a
-    worker a version behind is the ordinary case and not a fault, and a
-    column it had never heard of must not take the whole live view down
-    with it.
+    **Exactly ``width``, and no leniency about it.** A reply that stops
+    short was briefly padded here, against a worker a version behind --
+    and there is no such worker. The add-on runs the integration's own
+    ``worker.py`` by path out of the configuration directory
+    (``listen.py``), and when there is no add-on the integration spawns
+    that same file (``client.SCRIPT``). The two sides are one file, so a
+    short row is not an old friend: it is the less trusted side of this
+    socket saying something this one does not understand, and the right
+    answer to that is no.
     """
     if not isinstance(data, list) or len(data) > most:
         raise ProtocolError(f"not a list of {what}: {data!r:.80}")
@@ -471,12 +468,11 @@ def _rows(
     for row in data:
         if (
             not isinstance(row, list)
-            or not (shortest or width) <= len(row) <= width
+            or len(row) != width
             or not all(_number(one) for one in row)
         ):
             raise ProtocolError(f"not {what}: {row!r:.80}")
-        kept = [float(one) for one in row]
-        rows.append(kept + [0.0] * (width - len(kept)))
+        rows.append([float(one) for one in row])
     return rows
 
 

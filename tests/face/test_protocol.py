@@ -665,32 +665,30 @@ def test_a_box_for_every_face_of_every_frame_comes_back():
     assert vectors == [[[0.1, 0.2], []], []]
 
 
-def test_a_reply_from_before_vectors_still_reads():
-    """An add-on left behind by an update answers without them.
-
-    Nobody is named then, which is what the drawing did before any of
+def test_a_reply_with_no_vectors_at_all_still_reads():
+    """Nobody is named then, which is what the drawing did before any of
     this -- and far better than a door that refuses every box because
     one field is missing.
     """
     boxes, vectors = protocol.boxes_from_header(
-        {"boxes": [[[1, 2, 3, 4, 0.9, 0.8]]]}
+        {"boxes": [[[1, 2, 3, 4, 0.9, 0.8, 0.0]]]}
     )
 
     assert boxes == [[(1.0, 2.0, 3.0, 4.0, 0.9, 0.8, 0.0)]]
     assert vectors == [[]]
 
 
-def test_a_reply_from_before_the_turn_reads_as_square_to_the_camera():
-    """The add-on updates through the Supervisor's own store and the
-    integration through HACS, so a worker a version behind is the
-    ordinary case. A column it never heard of must not take the whole
-    live view down with it.
-    """
-    boxes, _vectors = protocol.boxes_from_header(
-        {"boxes": [[[1, 2, 3, 4, 0.9, 0.8]]]}
-    )
+def test_a_box_that_stops_short_is_refused_rather_than_filled_in():
+    """There is no worker a version behind to be kind to.
 
-    assert boxes[0][0][6] == 0.0
+    The add-on runs the integration's own ``worker.py`` out of the
+    configuration directory, and a door without the add-on spawns that
+    same file. The two sides of this socket are one file. A row that
+    stops short is therefore the less trusted side saying something this
+    one does not understand.
+    """
+    with pytest.raises(protocol.ProtocolError):
+        protocol.boxes_from_header({"boxes": [[[1, 2, 3, 4, 0.9, 0.8]]]})
 
 
 @pytest.mark.parametrize("turn", [90.1, -90.1, 1000.0])
