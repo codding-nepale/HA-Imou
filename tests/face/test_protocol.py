@@ -650,13 +650,17 @@ def test_a_reply_that_says_nothing_vouches_for_nothing():
 def test_a_box_for_every_face_of_every_frame_comes_back():
     boxes, vectors = protocol.boxes_from_header(
         {
-            "boxes": [[[1, 2, 3, 4, 0.9, 0.8], [5, 6, 7, 8, 0.5, -1]], []],
+            "boxes": [[[1, 2, 3, 4, 0.9, 0.8, -31.5], [5, 6, 7, 8, 0.5, -1, 0]], []],
             "vectors": [[[0.1, 0.2], []], []],
         }
     )
 
     assert boxes == [
-        [(1.0, 2.0, 3.0, 4.0, 0.9, 0.8), (5.0, 6.0, 7.0, 8.0, 0.5, -1.0)], []
+        [
+            (1.0, 2.0, 3.0, 4.0, 0.9, 0.8, -31.5),
+            (5.0, 6.0, 7.0, 8.0, 0.5, -1.0, 0.0),
+        ],
+        [],
     ]
     assert vectors == [[[0.1, 0.2], []], []]
 
@@ -672,8 +676,35 @@ def test_a_reply_from_before_vectors_still_reads():
         {"boxes": [[[1, 2, 3, 4, 0.9, 0.8]]]}
     )
 
-    assert boxes == [[(1.0, 2.0, 3.0, 4.0, 0.9, 0.8)]]
+    assert boxes == [[(1.0, 2.0, 3.0, 4.0, 0.9, 0.8, 0.0)]]
     assert vectors == [[]]
+
+
+def test_a_reply_from_before_the_turn_reads_as_square_to_the_camera():
+    """The add-on updates through the Supervisor's own store and the
+    integration through HACS, so a worker a version behind is the
+    ordinary case. A column it never heard of must not take the whole
+    live view down with it.
+    """
+    boxes, _vectors = protocol.boxes_from_header(
+        {"boxes": [[[1, 2, 3, 4, 0.9, 0.8]]]}
+    )
+
+    assert boxes[0][0][6] == 0.0
+
+
+@pytest.mark.parametrize("turn", [90.1, -90.1, 1000.0])
+def test_a_turn_no_face_could_be_at_is_refused(turn):
+    with pytest.raises(protocol.ProtocolError):
+        protocol.boxes_from_header({"boxes": [[[1, 2, 3, 4, 0.9, 0.8, turn]]]})
+
+
+def test_a_row_shorter_than_a_box_is_still_refused():
+    """Padding is for a column that was added, not for a reply that
+    stops wherever it likes.
+    """
+    with pytest.raises(protocol.ProtocolError):
+        protocol.boxes_from_header({"boxes": [[[1, 2, 3, 4, 0.9]]]})
 
 
 @pytest.mark.parametrize(

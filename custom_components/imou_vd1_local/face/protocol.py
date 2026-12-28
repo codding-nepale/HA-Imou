@@ -279,8 +279,14 @@ def boxes_from_header(data: Any) -> tuple[list, list]:
 
     One list a frame, oldest first; each row is ``x, y, width, height``
     in the pixels of the frame that was sent, the detector's own score,
-    and how live that face looked by itself -- ``-1`` where that could
-    not be said, which is not the same as looking fake.
+    how live that face looked by itself -- ``-1`` where that could not
+    be said, which is not the same as looking fake -- and which way it
+    was turned, in degrees, ``0`` being square to the camera and
+    positive the face's own left.
+
+    **The turn rides in the row and not beside it**, like everything
+    else that describes one face: two lists that have to be read
+    together are two answers waiting to disagree.
 
     The vectors come back beside the boxes, one a face and in the same
     order, so that the integration can say who somebody is. An empty one
@@ -303,7 +309,12 @@ def boxes_from_header(data: Any) -> tuple[list, list]:
         raise ProtocolError(f"not a vector for every frame: {said!r:.80}")
     out, vectors = [], []
     for one, mine in zip(frames, said, strict=True):
-        rows = _rows(one or [], 6, "a box")
+        # Six columns is a worker that had not heard of the turn, which
+        # is the ordinary state of a door whose add-on updates on its
+        # own schedule. It reads as square to the camera, and the only
+        # thing built on the turn -- a guided enrolment -- is the only
+        # thing that misses it.
+        rows = _rows(one or [], 7, "a box", shortest=6)
         for row in rows:
             if not 0.0 <= row[4] <= 1.0:
                 raise ProtocolError(f"not a score: {row[4]!r:.40}")
@@ -311,6 +322,11 @@ def boxes_from_header(data: Any) -> tuple[list, list]:
             # could not be given, told apart from one that was.
             if not (0.0 <= row[5] <= 1.0 or row[5] == -1.0):
                 raise ProtocolError(f"not a liveness: {row[5]!r:.40}")
+            # A quarter turn each way is as far as two eyes and a nose
+            # can be seen at all, and the reading saturates well before
+            # it; anything outside is a worker talking nonsense.
+            if not -90.0 <= row[6] <= 90.0:
+                raise ProtocolError(f"not a turn: {row[6]!r:.40}")
             # The same bound the other reply puts on a box, for the same
             # reason: these become rectangles drawn over a picture, and a
             # corner a thousand screens away is not one.
@@ -431,9 +447,22 @@ def seen_from_header(data: Any) -> dict:
 
 
 def _rows(
-    data: Any, width: int, what: str, most: int = MOST_FACES, exactly: int = 0
+    data: Any,
+    width: int,
+    what: str,
+    most: int = MOST_FACES,
+    exactly: int = 0,
+    shortest: int = 0,
 ) -> list[list[float]]:
-    """A list of rows of ``width`` finite numbers, or ``ProtocolError``."""
+    """A list of rows of ``width`` finite numbers, or ``ProtocolError``.
+
+    ``shortest`` allows a row that stops early and pads it with zeros.
+    **The add-on and the integration are updated separately** -- one
+    through HACS and the other through the Supervisor's store -- so a
+    worker a version behind is the ordinary case and not a fault, and a
+    column it had never heard of must not take the whole live view down
+    with it.
+    """
     if not isinstance(data, list) or len(data) > most:
         raise ProtocolError(f"not a list of {what}: {data!r:.80}")
     if exactly and len(data) != exactly:
@@ -442,11 +471,12 @@ def _rows(
     for row in data:
         if (
             not isinstance(row, list)
-            or len(row) != width
+            or not (shortest or width) <= len(row) <= width
             or not all(_number(one) for one in row)
         ):
             raise ProtocolError(f"not {what}: {row!r:.80}")
-        rows.append([float(one) for one in row])
+        kept = [float(one) for one in row]
+        rows.append(kept + [0.0] * (width - len(kept)))
     return rows
 
 

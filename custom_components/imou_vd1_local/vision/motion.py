@@ -460,6 +460,76 @@ class _Run(NamedTuple):
     size: np.ndarray
 
 
+#: Where the nose sits in front of the plane of the eyes, as a share of
+#: the distance between the eyes. Averaged over the anthropometric
+#: tables this is a little over half, and it is the only number
+#: ``turn_of`` needs to read a nose's sideways offset as an angle. It is
+#: a model of a face and not a measurement of anybody's: noses differ,
+#: so a reading is worth a bucket rather than a degree, which is all
+#: anything here asks of it.
+NOSE_FORWARD = 0.55
+
+
+def turn_of(landmarks) -> float:
+    """Which way this one face is turned, and how far, from five points.
+
+    In degrees: ``0`` is square to the camera, and positive is the
+    face's own left, which is the right-hand side of the picture.
+
+    **Degrees and not a ratio**, because the ratio this is read from is
+    the *tangent* of the angle -- the nose's offset grows as the sine
+    while the eyes' spacing shrinks as the cosine -- and a tangent runs
+    away past forty-five degrees, where the difference between a
+    three-quarter view and a profile is exactly what is being asked
+    about. The arctangent gives the turn back, and it is the same unit
+    ``_FAINTEST_TURN`` is written in a few hundred lines below.
+
+    **The nose is the only one of the five points that leaves the
+    plane**, and this file's own account of depth says so: as a face
+    turns, the nose swings across the plane of the other four, and how
+    far it swings for how much the face turned is the depth five points
+    can show. Here that swing is read straight -- the nose's offset from
+    the midpoint between the eyes, projected onto the line between them,
+    in units of how far apart they are.
+
+    **Along the eye line, and not along the picture's own sideways**, so
+    that a head tipped over reads the same as a head held level: the eye
+    line is the face's own axis and, as ``_facing`` puts it, moves with
+    nothing.
+
+    **In units of the eyes' spacing**, so that a face at the end of a
+    corridor reads the same as one at the door.
+
+    ``0.0`` where the five points are not five finite points, or where
+    the eyes fall on each other: no reading at all, rather than a
+    reading nobody can stand behind.
+
+    **How much to trust the number.** How far a nose stands in front of
+    the eyes differs from face to face, so ``NOSE_FORWARD`` is a model
+    of a face rather than a measurement of anybody's, and a reading is
+    worth a bucket rather than a degree. A nose a fifth deeper than the
+    model reads about a fifth of the angle short of the truth, which
+    moves a three-quarter view within its bucket and does not move it
+    out.
+
+    **And it says nothing about a nod.** A face narrowed by a turn and
+    one heightened by a nod are the same five points, which is written a
+    few hundred lines below -- and is why nothing built on this offers
+    an up or a down.
+    """
+    points = np.asarray(landmarks, dtype="float64")
+    if points.shape != (5, 2) or not np.isfinite(points).all():
+        return 0.0
+    right_eye, left_eye, nose = points[0], points[1], points[2]
+    along = left_eye - right_eye
+    apart = float(np.hypot(*along))
+    if apart <= 0.0:
+        return 0.0
+    middle = (right_eye + left_eye) / 2.0
+    swung = float((nose - middle) @ along) / (apart * apart)
+    return float(np.degrees(np.arctan(swung / NOSE_FORWARD)))
+
+
 def micro_motion(faces: Sequence[Face], times: Sequence[float]) -> Signal:
     """How much the landmarks of this face stirred, from 0.0 to 1.0.
 

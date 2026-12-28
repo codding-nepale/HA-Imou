@@ -325,6 +325,95 @@ FAKE = 0.2
 LIVE = 0.6
 
 
+# -- which way one face is turned ---------------------------------------------
+#
+# A rigid face of five points, turned about its own vertical axis and
+# flattened onto the picture the way a camera flattens it. The model is the
+# one `turn_of` carries -- eyes a unit apart, the nose `NOSE_FORWARD` in
+# front of their plane -- so an exact reading is the thing being checked,
+# and the interesting answers are the ones about faces the model does not
+# describe: tipped over, further away, a deeper nose than the average.
+
+
+def _turned(
+    yaw: float, roll: float = 0.0, apart: float = 60.0, nose: float | None = None
+) -> np.ndarray:
+    from custom_components.imou_vd1_local.vision.motion import NOSE_FORWARD
+
+    points = np.array(
+        [
+            [-0.5, 0.0, 0.0],
+            [0.5, 0.0, 0.0],
+            [0.0, 0.55, NOSE_FORWARD if nose is None else nose],
+            [-0.3, 1.0, 0.1],
+            [0.3, 1.0, 0.1],
+        ]
+    )
+    about = np.radians(yaw)
+    turn = np.array(
+        [
+            [np.cos(about), 0.0, np.sin(about)],
+            [0.0, 1.0, 0.0],
+            [-np.sin(about), 0.0, np.cos(about)],
+        ]
+    )
+    flat = (points @ turn.T)[:, :2] * apart
+    over = np.radians(roll)
+    return flat @ np.array(
+        [[np.cos(over), -np.sin(over)], [np.sin(over), np.cos(over)]]
+    ).T
+
+
+@pytest.mark.parametrize("yaw", [-70, -45, -30, -15, 0, 15, 30, 45, 70])
+def test_a_turned_face_reads_the_angle_it_was_turned_by(yaw):
+    """Degrees, signed, and positive towards the face's own left."""
+    from custom_components.imou_vd1_local.vision.motion import turn_of
+
+    assert turn_of(_turned(yaw)) == pytest.approx(yaw, abs=0.5)
+
+
+def test_a_head_tipped_over_reads_the_same_as_one_held_level():
+    """The eye line is the face's own axis and moves with nothing."""
+    from custom_components.imou_vd1_local.vision.motion import turn_of
+
+    assert turn_of(_turned(30, roll=40)) == pytest.approx(30, abs=0.5)
+    assert turn_of(_turned(30, roll=-25)) == pytest.approx(30, abs=0.5)
+
+
+def test_a_face_down_the_corridor_reads_the_same_as_one_at_the_door():
+    from custom_components.imou_vd1_local.vision.motion import turn_of
+
+    assert turn_of(_turned(30, apart=9.0)) == pytest.approx(30, abs=1.0)
+
+
+def test_a_nose_the_model_does_not_describe_stays_in_its_bucket():
+    """``NOSE_FORWARD`` is a model of a face, not a measurement of
+    anybody's. A fifth deeper or shallower moves a three-quarter view by
+    about five degrees, which is inside the bucket and not out of it.
+    """
+    from custom_components.imou_vd1_local.vision.motion import NOSE_FORWARD, turn_of
+
+    assert turn_of(_turned(30, nose=NOSE_FORWARD * 1.2)) == pytest.approx(35, abs=1.0)
+    assert turn_of(_turned(30, nose=NOSE_FORWARD * 0.8)) == pytest.approx(25, abs=1.0)
+
+
+@pytest.mark.parametrize(
+    "points",
+    [
+        np.zeros((3, 2)),
+        np.zeros((5, 2)),
+        np.full((5, 2), np.nan),
+        np.array([[np.inf, 0.0], [1.0, 0.0], [0.5, 1.0], [0.0, 2.0], [1.0, 2.0]]),
+        np.zeros((5, 3)),
+    ],
+)
+def test_points_that_are_not_five_points_read_nothing_at_all(points):
+    """No reading, rather than a reading nobody can stand behind."""
+    from custom_components.imou_vd1_local.vision.motion import turn_of
+
+    assert turn_of(points) == 0.0
+
+
 def test_a_face_that_never_moves_at_all_scores_low():
     # A face that does not move, as a camera really delivers one: the
     # landmarks fall in the same place every frame except for the pixel or so

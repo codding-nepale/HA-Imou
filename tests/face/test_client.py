@@ -2076,6 +2076,27 @@ class _Weighs:
         return [0.1, 0.2]
 
 
+#: Five points of a face square to the camera: two eyes level, the nose
+#: midway between them, a mouth under it. The drawing reads which way a
+#: face is turned off these, and a stand-in face without them is one the
+#: real detector never returns.
+_SQUARE = np.array(
+    [[0.0, 0.0], [10.0, 0.0], [5.0, 6.0], [2.0, 11.0], [8.0, 11.0]]
+)
+
+
+def _drawing_engine(detector):
+    """What `watch` is handed: a detector, the two models, and the
+    geometry it reads a turn with."""
+    from custom_components.imou_vd1_local.vision.motion import turn_of
+
+    return SimpleNamespace(
+        Detector=lambda found, size: detector(),
+        open_namer=_Weighs,
+        turn_of=turn_of,
+    )
+
+
 def test_a_look_describes_every_face_and_refuses_none():
     """The one-face rule belongs to the verdict, not to a drawing.
 
@@ -2109,12 +2130,13 @@ def test_a_look_describes_every_face_and_refuses_none():
                         box=(at, int(rows[0]), end - at,
                              int(rows[-1] - rows[0] + 1)),
                         score=0.91 if end - at > 28 else 0.77,
+                        landmarks=_SQUARE,
                     )
                 )
                 at = end
             return seen
 
-    engine = SimpleNamespace(Detector=lambda found, size: Painted(), open_namer=_Weighs)
+    engine = _drawing_engine(Painted)
     frames = []
     for _ in range(3):
         frame = np.zeros((100, 400, 3), np.uint8)
@@ -2126,9 +2148,9 @@ def test_a_look_describes_every_face_and_refuses_none():
 
     assert len(got) == 3
     # One box a face, in spite of the whole frame and both columns each
-    # having seen them -- and a life and a vector each.
-    assert got[0] == [[10.0, 20.0, 30.0, 40.0, 0.91, 0.9],
-                      [120.0, 25.0, 28.0, 36.0, 0.77, 0.9]]
+    # having seen them -- and a life, a turn and a vector each.
+    assert got[0] == [[10.0, 20.0, 30.0, 40.0, 0.91, 0.9, 0.0],
+                      [120.0, 25.0, 28.0, 36.0, 0.77, 0.9, 0.0]]
     assert vectors[0] == [[0.1, 0.2], [0.1, 0.2]]
 
 
@@ -2139,11 +2161,12 @@ def test_a_look_never_describes_more_faces_than_the_reply_may_carry():
         def faces(self, part, threshold=None):
             # Far apart, so none of them is another one seen twice.
             return [
-                SimpleNamespace(box=(at * 40, 0, 10, 10), score=0.8)
+                SimpleNamespace(box=(at * 40, 0, 10, 10), score=0.8,
+                                landmarks=_SQUARE)
                 for at in range(module.MOST_FACES + 4)
             ]
 
-    engine = SimpleNamespace(Detector=lambda found, size: Many(), open_namer=_Weighs)
+    engine = _drawing_engine(Many)
     got, vectors = module.watch(
         engine, (Many(), _Weighs(), object()), {}, [np.zeros((40, 400, 3), np.uint8)]
     )
@@ -2160,9 +2183,10 @@ def test_a_score_outside_what_a_score_can_be_is_clamped():
 
     class Odd:
         def faces(self, part, threshold=None):
-            return [SimpleNamespace(box=(1, 1, 2, 2), score=1.4)]
+            return [SimpleNamespace(box=(1, 1, 2, 2), score=1.4,
+                                    landmarks=_SQUARE)]
 
-    engine = SimpleNamespace(Detector=lambda found, size: Odd(), open_namer=_Weighs)
+    engine = _drawing_engine(Odd)
     got, _vectors = module.watch(
         engine, (Odd(), _Weighs(), object()), {}, [np.zeros((8, 8, 3), np.uint8)]
     )
@@ -2232,10 +2256,11 @@ def test_a_face_too_small_for_the_whole_frame_is_found_in_a_column():
                 SimpleNamespace(
                     box=(at, int(rows[0]), end - at, int(rows[-1] - rows[0] + 1)),
                     score=0.8,
+                    landmarks=_SQUARE,
                 )
             ]
 
-    engine = SimpleNamespace(Detector=lambda found, size: Choosy(), open_namer=_Weighs)
+    engine = _drawing_engine(Choosy)
     frame = np.zeros((100, 400, 3), np.uint8)
     frame[20:60, 30:75] = 255  # 45 across: an eighth of 400, a fifth of 222
 

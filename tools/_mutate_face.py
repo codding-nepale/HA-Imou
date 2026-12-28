@@ -239,6 +239,7 @@ MUTATIONS += [
 
 
 PROTOCOL = "custom_components/imou_vd1_local/face/protocol.py"
+MOTION = "custom_components/imou_vd1_local/vision/motion.py"
 
 # Task 19: the scores request. The one task of this run that touches the
 # protocol, and the one where the code was written before its tests -- so
@@ -1152,6 +1153,32 @@ MUTATIONS += [
     ("name: every read travels, not just the first", WORKER,
      '        "vectors": reads,', '        "vectors": reads[:1],',
      "tests/face/test_client.py tests/face/test_look.py", "new"),
+    ("turn: read along the face's own eye line", MOTION,
+     "    swung = float((nose - middle) @ along) / (apart * apart)",
+     "    swung = float((nose - middle)[0]) / apart",
+     "tests/vision/test_motion.py", "new"),
+    ("turn: read in units of the eyes' spacing", MOTION,
+     "    return float(np.degrees(np.arctan(swung / NOSE_FORWARD)))",
+     "    return float(np.degrees(np.arctan(swung * apart / NOSE_FORWARD)))",
+     "tests/vision/test_motion.py", "new"),
+    ("turn: five points that are not five points read nothing", MOTION,
+     "    if points.shape != (5, 2) or not np.isfinite(points).all():\n"
+     "        return 0.0",
+     "    if False:\n        return 0.0", "tests/vision/test_motion.py", "new"),
+    ("turn: eyes that fall on each other read nothing", MOTION,
+     "    if apart <= 0.0:\n        return 0.0",
+     "    if False:\n        return 0.0", "tests/vision/test_motion.py", "new"),
+    ("turn: a turn no face could be at is refused", PROTOCOL,
+     "            if not -90.0 <= row[6] <= 90.0:\n"
+     '                raise ProtocolError(f"not a turn: {row[6]!r:.40}")',
+     "            pass", "tests/face/test_protocol.py", "new"),
+    ("turn: a worker a version behind still draws", PROTOCOL,
+     '        rows = _rows(one or [], 7, "a box", shortest=6)',
+     '        rows = _rows(one or [], 7, "a box")',
+     "tests/face/test_protocol.py", "new"),
+    ("turn: a row shorter than a box is still refused", PROTOCOL,
+     "            or not (shortest or width) <= len(row) <= width",
+     "            or len(row) > width", "tests/face/test_protocol.py", "new"),
     ("name: the budget counts reads paid for, not reads kept", WORKER,
      "                if taken >= max(0, most - 2):\n                    break",
      "                pass", "tests/face/test_client.py", "new"),

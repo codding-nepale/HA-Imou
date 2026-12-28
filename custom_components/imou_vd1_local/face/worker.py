@@ -111,7 +111,7 @@ def main(argv: list[str]) -> int:
     import numpy as np
 
     from vision.alive import Liveness
-    from vision.motion import WIDEST_STEP
+    from vision.motion import WIDEST_STEP, turn_of
     from vision.detect import Detector
     from vision.embed import Embedder, similarity
     from vision.take import Take
@@ -158,6 +158,7 @@ def main(argv: list[str]) -> int:
         open_namer=open_namer,
         similarity=similarity,
         same_picture=same_picture,
+        turn_of=turn_of,
         landmark_step=WIDEST_STEP,
     )
     return asyncio.run(
@@ -548,7 +549,13 @@ def watch(engine, models, header: dict, frames: list) -> tuple[list, list]:
             namer = engine.open_namer()
         for row in kept:
             part, face = row[5], row[6]
-            boxes.append([*row[:5], _alive(liveness, part, face)])
+            boxes.append([
+                *row[:5],
+                _alive(liveness, part, face),
+                # Free: the five points are already in hand, and three
+                # subtractions is nothing beside the models above.
+                round(engine.turn_of(face.landmarks), 1),
+            ])
             mine.append(_vector_of(namer, part, face))
         out.append(boxes)
         vectors.append(mine)
