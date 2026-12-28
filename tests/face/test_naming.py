@@ -47,14 +47,41 @@ def test_several_reads_of_one_face_are_answered_in_the_middle():
     sits where one draw sits, with less scatter -- it stops one unlucky
     frame deciding, and cannot reach where a single read could not.
     """
-    reads = [like(0.40), like(0.62), like(0.58), like(0.95), like(0.20)]
+    reads = [like(0.60), like(0.62), like(0.58), like(0.95), like(0.20)]
 
     named, best = naming.closest_of(reads, {"maman": [HERE]}, CERTAIN, DOUBT)
 
-    assert best == pytest.approx(0.58, abs=1e-5), "the best read decided alone"
+    assert best == pytest.approx(0.60, abs=1e-5), "the best read decided alone"
     assert named == Named(
-        person_id="maman", similarity=pytest.approx(0.58, abs=1e-5), certain=False
+        person_id="maman", similarity=pytest.approx(0.60, abs=1e-5), certain=False
     )
+
+
+def test_a_face_in_the_box_that_is_not_the_person_named_names_nobody():
+    """Four reads of somebody known and a box around somebody else.
+
+    Everything a run publishes about where the face was -- the box, the
+    landmarks, the instant, the picture offered to be enrolled from --
+    describes the first read's frame. A name reached over its head would
+    put one person's name on another's picture.
+    """
+    reads = [like(0.20), like(0.90), like(0.88), like(0.91)]
+
+    named, best = naming.closest_of(reads, {"maman": [HERE]}, CERTAIN, DOUBT)
+
+    assert named is None, "a name was put to the face in the box over its head"
+    assert best == pytest.approx(0.89, abs=1e-5)
+
+
+def test_a_first_read_that_is_merely_unlucky_still_names():
+    """The whole reason to read a run several times is that one read is
+    noisy. The face in the box is held to ``doubt``, not to being good.
+    """
+    reads = [like(DOUBT + 0.01), like(0.90), like(0.88), like(0.91)]
+
+    named, _best = naming.closest_of(reads, {"maman": [HERE]}, CERTAIN, DOUBT)
+
+    assert named is not None and named.certain
 
 
 def test_one_read_is_answered_exactly_as_it_always_was():

@@ -1574,6 +1574,29 @@ def test_every_frame_a_name_is_read_from_is_vouched_for_by_itself():
     assert len(reads) == 5, "the run gave up instead of looking further down it"
 
 
+def test_a_read_that_is_not_the_face_in_the_box_is_not_scored():
+    """The box, the landmarks, the instant and the vouch all describe
+    one frame. A read of something else must not get a vote on who that
+    frame is -- that is two answers about two faces.
+    """
+    module = _load_worker()
+    faces = _walking_up()
+    vectors = [[1.0, 0.0]] * len(faces)
+    # At right angles to the first read: a cosine of 0, under 0.363.
+    vectors[6] = [0.0, 1.0]
+    vectors[5] = [0.0, 1.0]
+    engine, seen = _reading(vectors)
+
+    reads, _vouched = module._one_identity(
+        engine, _stretch(faces), _LIVE, module.MOST_VECTORS
+    )
+
+    assert 6 in seen and 5 in seen, "the frames were never even read"
+    assert all(one == pytest.approx([1.0, 0.0], abs=1e-6) for one in reads), (
+        "a read of another face was sent to be scored"
+    )
+
+
 def test_a_first_frame_nothing_vouched_for_is_read_once_and_no_more():
     """A photograph held up at the door is a warning worth sending, and
     the reply says exactly what it always said: one read, unvouched.

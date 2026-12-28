@@ -91,10 +91,20 @@ def closest_of(
     certainty of 0.51, where that door's own calibration had measured
     the same person at 0.432 to 0.718 over seventy comparisons.
 
+    **The first read is the face in the box**, and it has to resemble
+    whoever is named. Everything a run publishes about where the face
+    was -- the box, the landmarks, the instant, the picture kept to be
+    enrolled from -- describes that one frame, so a name reached over
+    its head would be two answers about two faces. It is held only to
+    ``doubt``, the bar below which nothing is claimed at all: the whole
+    reason to read a run several times is that one read is noisy, and
+    insisting the first one be *good* would give the noise back its vote.
+
     Each person is still scored at their **best** photograph.
     """
     best: Named | None = None
     best_score = -1.0
+    first = 0.0
     for person_id, vectors in sorted(enrolled.items()):
         for other in vectors:
             try:
@@ -111,12 +121,13 @@ def closest_of(
             score = float(median(scores))
             if score > best_score:
                 best_score = score
+                first = scores[0]
                 best = Named(
                     person_id=person_id,
                     similarity=score,
                     certain=score >= certain,
                 )
-    if best is None or best.similarity < doubt:
+    if best is None or best.similarity < doubt or first < doubt:
         return None, best_score if best_score > -1.0 else 0.0
     return best, best_score
 

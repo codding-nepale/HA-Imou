@@ -657,6 +657,17 @@ HOLE_FRAMES = 3
 #: in the band of doubt about as often as it lands above it.
 MOST_VECTORS = 5
 
+#: How well a read must agree with the one the box describes to be
+#: scored at all. **Not** the bar that decides two frames hold the same
+#: person -- that is ``BESIDE_ITSELF``, measured at 0.15, and it stays
+#: where it is.
+#:
+#: This is the published same-person cosine for this very model, 0.363,
+#: the figure the naming calibration is anchored on. A read below it is
+#: not a refusal of the run: it is a frame that is not plainly the face
+#: in the box, and a name must not be arrived at from one of those.
+SAME_READ = 0.363
+
 #: **The reads are sent, not fused.** The door's two naming bars were
 #: measured frame by frame -- one read of a face against one enrolled
 #: photograph -- so a verdict that compared something else against them
@@ -817,10 +828,11 @@ def _one_identity(engine, stretch, liveness, most: int = 2):
     }
     if engine.similarity(read[best], read[beside]) < BESIDE_ITSELF:
         return None
-    return _reads(namer, liveness, stretch, best, read, most, vouched), vouched
+    reads = _reads(engine, namer, liveness, stretch, best, read, most, vouched)
+    return reads, vouched
 
 
-def _reads(namer, liveness, stretch, best, read, most, vouched):
+def _reads(engine, namer, liveness, stretch, best, read, most, vouched):
     """The run read several times over, not once.
 
     **The frame that showed the face largest is still the first answer**:
@@ -853,6 +865,23 @@ def _reads(namer, liveness, stretch, best, read, most, vouched):
     held up at the door, which is a warning worth sending -- nothing
     extra is read, and the reply says exactly what it used to say.
 
+    **And every read is tied to the face in the box.** The box, the
+    landmarks, the instant and the vouch all describe the anchor frame;
+    a name arrived at from frames that are not plainly that same face
+    would be two answers about two faces, which is the thing the whole
+    binding exists to refuse. So a read must agree with the anchor at
+    ``SAME_READ`` -- the published same-person figure for this model --
+    and one that does not is dropped from the scoring rather than
+    allowed to vote.
+
+    *Dropped, and not treated as a swap.* Over a real arrival
+    neighbouring frames of the same person agree to a median of 0.851
+    but at worst to 0.266, far and blurry at one end of a walk and
+    turned to the lock at the other. Refusing to name a run because one
+    of its frames disagreed would turn away the people who live here;
+    the geometric bindings above are what refuse a swap, and they have
+    already passed before any of this is read.
+
     **What it costs is reads, and reads are the dear thing**: SFace is
     427 ms a face on one core and about a fifteenth of that under the
     add-on, and the spoof model 30 ms against 2. ``most`` is how many
@@ -874,11 +903,16 @@ def _reads(namer, liveness, stretch, best, read, most, vouched):
         if at == best:
             continue
         try:
+            # The spoof model first: 30 ms against the 427 a read costs
+            # on one core, and a frame it will not vouch for is a frame
+            # nothing is ever going to be read from.
             if liveness.score(frames[at], faces[at]) < LIVE_ENOUGH:
                 continue
             vector = read.get(at)
             if vector is None:
                 vector = namer.vector(frames[at], faces[at])
+            if engine.similarity(read[best], vector) < SAME_READ:
+                continue
             out.append([float(one) for one in vector])
         except Exception as error:  # noqa: BLE001
             # One frame that could not be read is not a run that cannot
