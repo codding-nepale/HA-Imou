@@ -26,6 +26,7 @@ import binascii
 import importlib
 import logging
 import re
+import time
 from datetime import timedelta
 from functools import partial
 from pathlib import Path
@@ -49,6 +50,8 @@ from .const import (
     CONF_FACE_THRESHOLD,
     DOMAIN,
     FACE_ADDON_REPOSITORY,
+    FACE_NAME_HOLD,
+    FACE_NAME_OVERLAP,
     FACE_SCORE_SIZES,
     FACE_THRESHOLD_FLOOR,
 )
@@ -1297,14 +1300,31 @@ def _said_of():
 
 
 def _naming_for(hass: HomeAssistant, entry):
-    """Who each face is, asked once a look and never of the worker.
+    """Who each face is, asked once a look and carried along the walk.
 
     The worker sends a vector a face and is never told who lives here.
     This is where the comparison happens, against the people enrolled on
     this machine, with the same two bars a run at the door uses --
     ``asking.naming_each`` is that one answer, so a drawing cannot
     disagree with the verdict underneath it.
+
+    **And a name earned once is kept while the face is still there.**
+    Measured on one real arrival: of 194 faces drawn over a walk up the
+    corridor, 12 reached the bar -- the second or so where the face was
+    40 to 76 px. The same person a moment either side scored 0.2 to 0.5,
+    small or turned away, and was drawn as UNKNOWN. A name that flickers
+    on for one second in the middle of an arrival reads as a recogniser
+    that does not work, and the reading is wrong: a track is one person,
+    which is the same reasoning the calibration labels its evidence by.
+
+    So a box that overlaps a face named a moment ago keeps that name.
+    The memory is this view's own and lasts ``FACE_NAME_HOLD``; somebody
+    else standing exactly where the last person stood, within that, is
+    not a thing an arrival does.
     """
+    # (box, name, when). Per view, so two pages watching two doors cannot
+    # lend each other a name.
+    remembered: list[tuple[list[float], str, float]] = []
 
     async def naming(rows, vectors):
         from .face import asking
@@ -1314,12 +1334,47 @@ def _naming_for(hass: HomeAssistant, entry):
         names = await asking.naming_each(
             hass, entry, asking.runtime_of(hass, entry), vectors
         )
-        return [
-            (*row, names[at] if at < len(names) else None)
-            for at, row in enumerate(rows)
+        now = time.monotonic()
+        remembered[:] = [
+            one for one in remembered if now - one[2] <= FACE_NAME_HOLD
         ]
+        out = []
+        for at, row in enumerate(rows):
+            name = names[at] if at < len(names) else None
+            if name is None:
+                name = _carried(remembered, row[:4])
+            if name is not None:
+                remembered.append((list(row[:4]), name, now))
+            out.append((*row, name))
+        return out
 
     return naming
+
+
+def _carried(remembered, box) -> str | None:
+    """The name of the face this box is still showing, if there is one.
+
+    The most recent first: a face that has been named twice as it walked
+    is the same face, and the nearer memory is the better description of
+    where it is now.
+    """
+    for was, name, _when in reversed(remembered):
+        if _shared(box, was) > FACE_NAME_OVERLAP:
+            return name
+    return None
+
+
+def _shared(one, other) -> float:
+    """How much two boxes share, over what they cover together."""
+    left = max(one[0], other[0])
+    top = max(one[1], other[1])
+    right = min(one[0] + one[2], other[0] + other[2])
+    bottom = min(one[1] + one[3], other[1] + other[3])
+    if right <= left or bottom <= top:
+        return 0.0
+    both = (right - left) * (bottom - top)
+    whole = one[2] * one[3] + other[2] * other[3] - both
+    return both / whole if whole > 0 else 0.0
 
 
 @websocket_api.require_admin

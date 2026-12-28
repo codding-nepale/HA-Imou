@@ -710,6 +710,24 @@ FACE_LIVE_ENOUGH = 0.70
 #: a bound on a mistake rather than on the work.
 FACE_MOST_WATCHED = 4
 
+#: How long a name stays on a face the engine has stopped recognising,
+#: and how much two boxes must share for it to be the same face.
+#:
+#: **Because a name earned once belongs to the whole approach.** Measured
+#: on one real arrival, 27 December 2026: of 194 faces drawn over a walk
+#: up a corridor, 12 reached the bar -- the stretch where the face was 40
+#: to 76 px. The same person, a second earlier and a second later, scored
+#: 0.2 to 0.5 because the face was smaller or turned, and was drawn as
+#: UNKNOWN. Named frame by frame, a name flickers on for a second in the
+#: middle of an arrival, which reads as "it does not work".
+#:
+#: A track is one person -- boxes that carry over cannot be two -- and it
+#: is the same reasoning the calibration labels its evidence by. Three
+#: seconds, because an arrival lasts seconds and somebody else standing
+#: where the last person stood is not a thing that happens inside one.
+FACE_NAME_HOLD = 3.0
+FACE_NAME_OVERLAP = 0.3
+
 #: Where the evidence behind the two naming bars is kept, beside the
 #: bars themselves. Written only by a measurement; setting a bar by hand
 #: clears it, the same rule the detector's own calibration follows -- a

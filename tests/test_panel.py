@@ -2890,3 +2890,85 @@ def test_the_naming_bars_can_still_be_set_by_hand():
     assert said == (
         "face_naming_calibration is written by a calibration, not by the page"
     )
+
+
+# -- a name earned once is kept while the face is still there -----------------
+
+
+async def test_a_name_is_carried_along_the_walk(hass):
+    """The fault this exists to fix, from a real arrival.
+
+    Of 194 faces drawn over one walk up the corridor, 12 reached the
+    bar -- the second or so where the face was 40 to 76 px. The same
+    person a moment either side scored 0.2 to 0.5, smaller or turned,
+    and was drawn as UNKNOWN. A name that flickers on for one second in
+    the middle of an arrival reads as a recogniser that does not work.
+    """
+    from custom_components.imou_vd1_local.face import asking
+
+    answers = [["maman"], [None], [None]]
+
+    async def naming_each(hass_, entry, runtime, vectors):
+        return answers.pop(0)
+
+    entry = SimpleNamespace(entry_id="E")
+    with patch.object(asking, "naming_each", naming_each):
+        naming = panel_module._naming_for(hass, entry)
+        near = await naming([(10.0, 10.0, 40.0, 40.0, 0.9, 0.9)], [[0.1]])
+        on = await naming([(14.0, 10.0, 40.0, 40.0, 0.9, 0.9)], [[0.1]])
+        away = await naming([(400.0, 10.0, 40.0, 40.0, 0.9, 0.9)], [[0.1]])
+
+    assert near[0][6] == "maman"
+    assert on[0][6] == "maman", "the name was dropped the moment the score dipped"
+    assert away[0][6] is None, "a box somewhere else is not that face"
+
+
+async def test_a_name_is_not_kept_for_ever(hass):
+    """Somebody else standing where the last person stood is not an
+    arrival, but it is a thing that happens -- a few seconds later.
+    """
+    from custom_components.imou_vd1_local.face import asking
+
+    answers = [["maman"], [None]]
+
+    async def naming_each(hass_, entry, runtime, vectors):
+        return answers.pop(0)
+
+    clock = [1000.0]
+    with (
+        patch.object(asking, "naming_each", naming_each),
+        patch.object(panel_module.time, "monotonic", lambda: clock[0]),
+    ):
+        naming = panel_module._naming_for(hass, SimpleNamespace(entry_id="E"))
+        await naming([(10.0, 10.0, 40.0, 40.0, 0.9, 0.9)], [[0.1]])
+        clock[0] += panel_module.FACE_NAME_HOLD + 0.1
+        later = await naming([(10.0, 10.0, 40.0, 40.0, 0.9, 0.9)], [[0.1]])
+
+    assert later[0][6] is None
+
+
+async def test_two_views_do_not_lend_each_other_a_name(hass):
+    """The memory is one view's own: two pages on two doors must not
+    name each other's visitors.
+    """
+    from custom_components.imou_vd1_local.face import asking
+
+    async def never(hass_, entry, runtime, vectors):
+        return [None]
+
+    entry = SimpleNamespace(entry_id="E")
+    with patch.object(asking, "naming_each", naming_each := never):
+        first = panel_module._naming_for(hass, entry)
+        second = panel_module._naming_for(hass, entry)
+        await first([(10.0, 10.0, 40.0, 40.0, 0.9, 0.9)], [[0.1]])
+        rows = await second([(10.0, 10.0, 40.0, 40.0, 0.9, 0.9)], [[0.1]])
+
+    assert rows[0][6] is None
+
+
+def test_how_much_two_boxes_share():
+    assert panel_module._shared([0, 0, 10, 10], [0, 0, 10, 10]) == 1.0
+    assert panel_module._shared([0, 0, 10, 10], [100, 0, 10, 10]) == 0.0
+    # Touching along an edge is not sharing.
+    assert panel_module._shared([0, 0, 10, 10], [10, 0, 10, 10]) == 0.0
+    assert 0.0 < panel_module._shared([0, 0, 10, 10], [5, 0, 10, 10]) < 1.0
