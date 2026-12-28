@@ -534,6 +534,47 @@ def _seen(**extra):
             "landmarks": [[[0.0, 0.0]] * 5], **extra}
 
 
+def test_every_read_of_the_one_face_comes_back():
+    """The two naming bars were measured one read at a time, so every
+    read travels and is scored the way one read always was.
+    """
+    reads = [[1.0, 0.0], [0.9, 0.1], [0.8, 0.2]]
+
+    got = protocol.seen_from_header(_seen(vector=reads[0], vectors=reads))
+
+    assert got["vectors"] == reads
+    assert got["vector"] == reads[0]
+
+
+def test_a_worker_that_only_sends_one_read_is_read_as_one():
+    """One version back the reply carried a single vector and no list.
+    That is a worker saying one read, not a malformed reply.
+    """
+    got = protocol.seen_from_header(_seen(vector=[1.0, 0.0]))
+
+    assert got["vectors"] == [[1.0, 0.0]]
+    assert protocol.seen_from_header(_seen())["vectors"] == []
+
+
+@pytest.mark.parametrize(
+    "reads",
+    [
+        "not a list at all",
+        [[1.0, 0.0]] * (protocol.MOST_READS + 1),
+        [[1.0, "no"]],
+        [[]],
+        [[1.0] * (protocol.LONGEST_VECTOR + 1)],
+        [{"vector": [1.0, 0.0]}],
+    ],
+)
+def test_reads_that_are_not_reads_are_refused(reads):
+    """This is the reply that becomes a comparison against the people who
+    live here, and the worker is the less trusted of the two sides.
+    """
+    with pytest.raises(protocol.ProtocolError):
+        protocol.seen_from_header(_seen(vector=[1.0, 0.0], vectors=reads))
+
+
 def test_a_clock_that_went_backwards_still_gives_a_time():
     """The run's clock counts from its own first frame, not from a wall.
 

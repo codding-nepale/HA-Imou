@@ -39,6 +39,36 @@ def test_the_closest_enrolled_person_wins():
     assert best == pytest.approx(0.88)
 
 
+def test_several_reads_of_one_face_are_answered_in_the_middle():
+    """The same question, asked of every read, middle answer kept.
+
+    Not the best of them: the best of several draws climbs with every
+    extra draw, which is a slow way to let a stranger in. The median
+    sits where one draw sits, with less scatter -- it stops one unlucky
+    frame deciding, and cannot reach where a single read could not.
+    """
+    reads = [like(0.40), like(0.62), like(0.58), like(0.95), like(0.20)]
+
+    named, best = naming.closest_of(reads, {"maman": [HERE]}, CERTAIN, DOUBT)
+
+    assert best == pytest.approx(0.58, abs=1e-5), "the best read decided alone"
+    assert named == Named(
+        person_id="maman", similarity=pytest.approx(0.58, abs=1e-5), certain=False
+    )
+
+
+def test_one_read_is_answered_exactly_as_it_always_was():
+    """A worker one version back sends a single read, and nothing about
+    the two bars it is weighed against has changed.
+    """
+    named, best = naming.closest_of([like(0.88)], {"papa": [HERE]}, CERTAIN, DOUBT)
+
+    assert named == Named(
+        person_id="papa", similarity=pytest.approx(0.88), certain=True
+    )
+    assert best == pytest.approx(0.88)
+
+
 def test_a_person_is_scored_at_their_best_photograph():
     """Three enrolments, one of them bad, is still the same person.
 

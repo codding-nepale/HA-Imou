@@ -675,10 +675,10 @@ async def test_a_resemblance_is_never_published_as_who_it_was(
     """
     from custom_components.imou_vd1_local.face import naming
 
-    def unsure(vector, enrolled, certain, doubt):
+    def unsure(reads, enrolled, certain, doubt):
         return naming.Named("maman", 0.60, certain=False), 0.60
 
-    monkeypatch.setattr(naming, "closest", unsure)
+    monkeypatch.setattr(naming, "closest_of", unsure)
     worker.answer_with = dataclasses.replace(SEEN, vector=(1.0, 0.0))
 
     verdict = await face.look(hass, entry)
@@ -694,10 +694,10 @@ async def test_a_sure_match_is_published_as_who_it_was(
 ):
     from custom_components.imou_vd1_local.face import naming
 
-    def sure(vector, enrolled, certain, doubt):
+    def sure(reads, enrolled, certain, doubt):
         return naming.Named("maman", 0.95, certain=True), 0.95
 
-    monkeypatch.setattr(naming, "closest", sure)
+    monkeypatch.setattr(naming, "closest_of", sure)
     worker.answer_with = dataclasses.replace(SEEN, vector=(1.0, 0.0))
 
     # The engine must have called them living, too: `ANSWER` is
@@ -729,7 +729,7 @@ async def test_a_photograph_of_somebody_known_is_never_published_as_them(
 
     monkeypatch.setattr(
         naming,
-        "closest",
+        "closest_of",
         lambda vector, enrolled, certain, doubt: (
             naming.Named("maman", 0.99, certain=True),
             0.99,
@@ -800,7 +800,7 @@ async def test_the_name_drawn_follows_the_same_rule_as_the_one_published(
     person_id = await _enrolled(hass)
     monkeypatch.setattr(
         naming,
-        "closest",
+        "closest_of",
         lambda vector, enrolled, certain, doubt: (
             naming.Named(person_id, 0.99, certain=True),
             0.99,
@@ -852,7 +852,7 @@ async def test_a_name_really_is_drawn_when_they_really_were_there(
     person_id = await _enrolled(hass, "Maman")
     monkeypatch.setattr(
         naming,
-        "closest",
+        "closest_of",
         lambda vector, enrolled, certain, doubt: (
             naming.Named(person_id, 0.99, certain=True),
             0.99,

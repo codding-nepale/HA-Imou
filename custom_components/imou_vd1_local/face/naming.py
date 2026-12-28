@@ -22,6 +22,7 @@ how much; what that is worth is the caller's to judge.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from statistics import median
 from typing import Any, Mapping, Sequence
 
 import numpy as np
@@ -61,18 +62,53 @@ def closest(
     whole reason to keep several is that one of them will be the one that
     looks like today.
     """
+    return closest_of([vector], enrolled, certain, doubt)
+
+
+def closest_of(
+    reads: Sequence[np.ndarray],
+    enrolled: Mapping[str, Sequence[np.ndarray]],
+    certain: float,
+    doubt: float,
+) -> tuple[Named | None, float]:
+    """The same question, asked of every read of a face, middle answer kept.
+
+    **Why several reads and not one fused vector.** The two bars this is
+    weighed against are measured frame by frame: one read of a face
+    against one enrolled photograph. Average the reads into a template
+    first and the number put to those bars is no longer on the scale
+    they were taken on -- a door measured at 0.51 would quietly become a
+    door calibrated at something else. So each read is scored exactly as
+    a single read has always been scored, and the **median** of those
+    scores is the answer.
+
+    **Why the median and not the best.** The best of several draws
+    climbs with every extra draw, which is a slow way to let a stranger
+    in. The median of several draws sits where one draw sits, with less
+    scatter: it cannot reach where a single read could not, and it stops
+    one unlucky frame from deciding. Measured at a real door on 28
+    December 2026: one read gave 0.4116, between a doubt of 0.36 and a
+    certainty of 0.51, where that door's own calibration had measured
+    the same person at 0.432 to 0.718 over seventy comparisons.
+
+    Each person is still scored at their **best** photograph.
+    """
     best: Named | None = None
     best_score = -1.0
     for person_id, vectors in sorted(enrolled.items()):
         for other in vectors:
             try:
-                score = similarity(vector, np.asarray(other, dtype=np.float32))
+                kept = np.asarray(other, dtype=np.float32)
+                scores = [similarity(one, kept) for one in reads]
             except (ValueError, TypeError):
                 # A stored vector of the wrong shape or length is left out
                 # rather than allowed to raise in the middle of a run. It
                 # cannot be compared, which is not the same as being far
                 # away, so it is not scored at all.
                 continue
+            if not scores:
+                continue
+            score = float(median(scores))
             if score > best_score:
                 best_score = score
                 best = Named(

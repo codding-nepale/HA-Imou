@@ -336,8 +336,15 @@ async def who(
     try:
         store = await people_.async_store(hass)
         certain, doubt = await _bars_for_people(hass, runtime, entry)
-        return naming.closest(
-            _np().asarray(sighting.vector, dtype="float32"),
+        # **Every read of the face, not just the first.** Each is scored
+        # the way one read has always been scored and the middle answer
+        # is taken, because the two bars were measured frame by frame and
+        # a number arrived at any other way would not be on their scale.
+        # A worker one version back sends one read, and then this is
+        # exactly what it was.
+        reads = getattr(sighting, "vectors", ()) or (sighting.vector,)
+        return naming.closest_of(
+            [_np().asarray(one, dtype="float32") for one in reads],
             {person["id"]: store.vectors(person["id"]) for person in store.people()},
             certain,
             doubt,

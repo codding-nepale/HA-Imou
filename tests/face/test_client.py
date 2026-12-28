@@ -1433,9 +1433,10 @@ def test_the_vector_is_taken_where_the_face_is_largest():
     engine, seen = _engine()
     faces = _walking_up()
 
-    module._one_identity(engine, _stretch(faces), _LIVE)
+    reads, _vouched = module._one_identity(engine, _stretch(faces), _LIVE)
 
     assert [one[0] for one in seen] == [len(faces) - 1, len(faces) - 2]
+    assert len(reads) == 2, "the read the swap check already paid for was wasted"
 
 
 def _reading(vectors):
@@ -1469,34 +1470,73 @@ def _reading(vectors):
     )
 
 
+class _Weighing:
+    """A liveness model that vouches for every frame but the ones named."""
+
+    def __init__(self, *refuses):
+        self._refuses = set(refuses)
+
+    def score(self, frame, face):
+        return 0.0 if int(frame[0, 0, 0]) in self._refuses else 1.0
+
+
 def test_a_name_is_read_off_several_frames_where_the_engine_is_fast():
     """One frame is one sample of something that moves.
 
     Measured at a real door: 0.4116 off the single largest frame, where
     the same person over the same door's own calibration measured 0.432
     to 0.718. The largest faces are read first, which is where a
-    recogniser has its best chance.
+    recogniser has its best chance, and every read travels: the two bars
+    were measured one read at a time.
     """
     module = _load_worker()
     faces = _walking_up()
     engine, seen = _reading([[1.0, 0.0]] * len(faces))
 
-    module._one_identity(engine, _stretch(faces), _LIVE, module.MOST_VECTORS)
+    reads, _vouched = module._one_identity(
+        engine, _stretch(faces), _LIVE, module.MOST_VECTORS
+    )
 
     assert sorted(seen) == [4, 5, 6, 7, 8]
+    assert len(reads) == 5
 
 
 def test_a_slow_engine_pays_only_for_the_pair_it_was_going_to_read():
     """SFace is 427 ms a face on one core: five reads are two seconds on
-    a run already at 1.2 times real time.
+    a run already at 1.2 times real time. Two cost nothing -- the swap
+    check had already read them both.
     """
     module = _load_worker()
     faces = _walking_up()
     engine, seen = _reading([[1.0, 0.0]] * len(faces))
 
-    module._one_identity(engine, _stretch(faces), _LIVE)
+    reads, _vouched = module._one_identity(engine, _stretch(faces), _LIVE)
 
     assert seen == [8, 7]
+    assert len(reads) == 2
+
+
+def test_the_reply_carries_every_read_and_keeps_the_first_apart():
+    """Reads travel; the first one alone is what a face is kept as.
+
+    Offering somebody to be enrolled from this run enrols them from one
+    frame, the way a photograph does, and the gallery is measured frame
+    by frame. The rest are for scoring and nothing else.
+    """
+    module = _load_worker()
+    faces = _walking_up()
+    engine, _asked = _reading([[1.0, 0.0]] * len(faces))
+
+    said = module._seen(
+        engine,
+        (None, None, SimpleNamespace(backend="onnxruntime")),
+        _taken(_stretch(faces)),
+        True,
+        _LIVE,
+    )
+
+    assert len(said["vectors"]) == module.MOST_VECTORS
+    assert said["vector"] == said["vectors"][0]
 
 
 def test_how_many_frames_a_name_is_read_off_is_the_engine_s_to_afford():
@@ -1513,50 +1553,46 @@ def test_how_many_frames_a_name_is_read_off_is_the_engine_s_to_afford():
     assert module._most_vectors(()) == 2
 
 
-def test_a_read_that_is_not_plainly_the_same_face_is_not_averaged_in():
-    """A half-turned or blurred frame averaged with a good one makes the
-    good one worse. It is dropped from the mean, not from the run.
+def test_every_frame_a_name_is_read_from_is_vouched_for_by_itself():
+    """The rule the whole layer rests on, applied to all of the reads.
+
+    Reading four more frames while the spoof model's vouch still covered
+    one would leave four fifths of an identity attested by nothing.
     """
     module = _load_worker()
     faces = _walking_up()
-    vectors = [[1.0, 0.0]] * len(faces)
-    # Read at right angles to the anchor: a cosine of 0, under 0.363.
-    vectors[6] = [0.0, 1.0]
-    engine, seen = _reading(vectors)
+    engine, seen = _reading([[1.0, 0.0]] * len(faces))
 
-    vector, _vouched = module._one_identity(
-        engine, _stretch(faces), _LIVE, module.MOST_VECTORS
+    reads, vouched = module._one_identity(
+        engine, _stretch(faces), _Weighing(6, 5), module.MOST_VECTORS
     )
 
-    assert 6 in seen, "the frame was never even read"
-    assert vector == pytest.approx([1.0, 0.0], abs=1e-6), (
-        "a read nothing vouched for was averaged into the name"
+    assert vouched is True
+    assert 6 not in seen and 5 not in seen, (
+        "a frame the spoof model refused was read for a name"
     )
+    assert len(reads) == 5, "the run gave up instead of looking further down it"
 
 
-def test_an_averaged_identity_is_still_a_unit_vector():
-    """``similarity`` reads cosines and refuses anything else: the mean
-    of unit vectors is not one until it is normalised again.
+def test_a_first_frame_nothing_vouched_for_is_read_once_and_no_more():
+    """A photograph held up at the door is a warning worth sending, and
+    the reply says exactly what it always said: one read, unvouched.
     """
     module = _load_worker()
     faces = _walking_up()
-    vectors = [[1.0, 0.0]] * len(faces)
-    vectors[7] = [0.6, 0.8]
-    engine, _seen = _reading(vectors)
+    engine, _seen = _reading([[1.0, 0.0]] * len(faces))
 
-    vector, _vouched = module._one_identity(
-        engine, _stretch(faces), _LIVE, module.MOST_VECTORS
+    reads, vouched = module._one_identity(
+        engine, _stretch(faces), _Weighing(len(faces) - 1), module.MOST_VECTORS
     )
 
-    assert float(np.linalg.norm(np.asarray(vector))) == pytest.approx(1.0, abs=1e-6)
-    assert vector != pytest.approx([1.0, 0.0], abs=1e-6), (
-        "the run was read off one frame after all"
-    )
+    assert vouched is False
+    assert len(reads) == 1
 
 
-def test_a_frame_that_gives_no_vector_does_not_cost_the_name():
-    """The anchor is already in hand, and one unreadable frame is not a
-    run that cannot be named.
+def test_a_frame_that_gives_no_read_does_not_cost_the_name():
+    """The first read is already in hand, and one unreadable frame is
+    not a run that cannot be named.
     """
     module = _load_worker()
     faces = _walking_up()
@@ -1574,12 +1610,15 @@ def test_a_frame_that_gives_no_vector_does_not_cost_the_name():
 
     engine.open_namer = lambda: Picky()
 
-    vector, _vouched = module._one_identity(
+    reads, _vouched = module._one_identity(
         engine, _stretch(faces), _LIVE, module.MOST_VECTORS
     )
 
-    assert 6 in asked
-    assert vector == pytest.approx([1.0, 0.0], abs=1e-6)
+    assert 6 in asked, "the frame was never even tried"
+    assert len(reads) == module.MOST_VECTORS, (
+        "one unreadable frame cost the run a read it could have had"
+    )
+    assert reads[0] == pytest.approx([1.0, 0.0], abs=1e-6)
 
 
 def test_a_face_put_in_anothers_place_gives_no_identity():

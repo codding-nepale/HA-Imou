@@ -190,6 +190,13 @@ class Sighting:
     boxes: tuple[tuple[float, ...], ...] = ()
     landmarks: tuple[tuple[tuple[float, float], ...], ...] = ()
     vector: tuple[float, ...] | None = None
+    #: Every read of that one face, the frame that showed it largest
+    #: first, and ``vector`` is the first of them. They exist because the
+    #: two naming bars were measured frame by frame -- one read against
+    #: one enrolled photograph -- so the only honest way to use several
+    #: is to ask that question several times and take the middle answer,
+    #: never to fuse them into something the bars never saw.
+    vectors: tuple[tuple[float, ...], ...] = ()
     #: Whether the one frame ``vector`` was read off passed the spoof
     #: model on its own account. A vector without it is still worth
     #: comparing -- "a picture of maman is at your door" is the warning
@@ -626,6 +633,7 @@ class Worker:
                         for one in seen["landmarks"]
                     ),
                     vector=None if seen["vector"] is None else tuple(seen["vector"]),
+                    vectors=tuple(tuple(one) for one in seen["vectors"]),
                     vouched=seen["vouched"],
                     at=seen["at"],
                     spacings=tuple(seen["spacings"]),

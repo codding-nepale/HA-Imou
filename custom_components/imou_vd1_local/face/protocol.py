@@ -262,6 +262,13 @@ def scores_request(sizes: Sequence[int]) -> dict:
 #: longer one, and is checked against the model's own length by whoever
 #: compares it.
 LONGEST_VECTOR = 1024
+
+#: How many reads of the one face a verdict may carry. The worker asks
+#: for five where the engine is fast enough to pay for them; this is the
+#: ceiling a reply is held to, so that a worker cannot make one large by
+#: claiming more. Eight vectors of 128 numbers is about twenty kilobytes
+#: of JSON against a reply header capped at sixty-four.
+MOST_READS = 8
 #: How many faces one frame may be described with. A doorstep holds one
 #: or two people.
 MOST_FACES = 6
@@ -361,6 +368,26 @@ def seen_from_header(data: Any) -> dict:
         ):
             raise ProtocolError(f"not an identity vector: {vector!r:.80}")
         vector = [float(one) for one in vector]
+    # **Every read of that one face**, the frame that showed it largest
+    # first, so the two naming bars can be put the question they were
+    # measured on: one read against one enrolled photograph, several
+    # times over. An absence is not a malformed reply -- a worker that
+    # only ever sent the one read is this integration's own, one version
+    # back -- and then the one read it did send stands alone.
+    reads = data.get("vectors")
+    if reads is None:
+        reads = [] if vector is None else [vector]
+    elif not isinstance(reads, list) or len(reads) > MOST_READS:
+        raise ProtocolError(f"not the reads of a face: {reads!r:.80}")
+    else:
+        for one in reads:
+            if (
+                not isinstance(one, list)
+                or not 1 <= len(one) <= LONGEST_VECTOR
+                or not all(_number(each) for each in one)
+            ):
+                raise ProtocolError(f"not an identity vector: {one!r:.80}")
+        reads = [[float(each) for each in one] for one in reads]
     when = data.get("at")
     # A number, and nothing more than that. The run's clock counts from
     # its own first frame, and this integration's ffmpeg clocks **can go
@@ -396,6 +423,7 @@ def seen_from_header(data: Any) -> dict:
         "boxes": boxes,
         "landmarks": kept_marks,
         "vector": vector,
+        "vectors": reads,
         "vouched": vouched,
         "at": None if when is None else float(when),
         "spacings": [float(one) for one in spacings],
