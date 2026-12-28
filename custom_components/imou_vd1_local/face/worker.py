@@ -786,7 +786,14 @@ def _widest_track(engine, whole, settled):
     """
     if whole is settled or len(whole.faces) <= len(settled.faces):
         return settled
-    if whole.crowded or not _unbroken(whole.faces, whole.times, whole.step):
+    # **At the shorter run's own step.** A hole is allowed in frames,
+    # not in seconds, so a longer run whose frames are further apart
+    # would quietly allow a longer hole -- the very gap a face can be
+    # exchanged in. The stricter of the two steps governs both.
+    step = min(
+        one for one in (whole.step, settled.step) if one
+    ) if (whole.step or settled.step) else None
+    if whole.crowded or not _unbroken(whole.faces, whole.times, step):
         return settled
     return whole
 
@@ -819,11 +826,13 @@ def _seen(engine, models, take, judged, liveness) -> dict:
             "boxes": [], "landmarks": [], "vector": None, "vectors": [],
             "at": None, "spacings": [], "vouched": False,
         }
-    # **A name may be read wider than a pulse may.** See `_widest_track`.
-    # The eye spacings stay where they were: they are the run's own, and
-    # a distance measured over another set of frames is another
-    # measurement from the one this door was calibrated on.
-    stretch = _widest_track(engine, take.detected, settled)
+    # **The name is decided in the judged frames, and only confirmed
+    # outside them.** See `_widest_track`. The eye spacings stay where
+    # they were: they are the run's own, and a distance measured over
+    # another set of frames is another measurement from the one this
+    # door was calibrated on.
+    stretch = settled
+    wider = _widest_track(engine, take.detected, settled)
     # The frame showing the face largest, and **the same one** the vector
     # is taken from: a box drawn over one frame while the name came off
     # another is two answers about two pictures, and whoever looks at it
@@ -838,7 +847,9 @@ def _seen(engine, models, take, judged, liveness) -> dict:
     reads, vouched = [], False
     if judged:
         try:
-            named = _one_identity(engine, stretch, liveness, _most_vectors(models))
+            named = _one_identity(
+                engine, stretch, liveness, _most_vectors(models), wider
+            )
             if named is not None:
                 reads, vouched = named
         except Exception as error:  # noqa: BLE001
@@ -877,7 +888,7 @@ def _seen(engine, models, take, judged, liveness) -> dict:
     }
 
 
-def _one_identity(engine, stretch, liveness, most: int = 2):
+def _one_identity(engine, stretch, liveness, most: int = 2, wider=None):
     """One identity for the whole run, or none at all.
 
     **Identity has to be bound to the frames liveness was measured over.**
@@ -943,8 +954,41 @@ def _one_identity(engine, stretch, liveness, most: int = 2):
     }
     if engine.similarity(read[best], read[beside]) < BESIDE_ITSELF:
         return None
-    reads = _reads(engine, namer, liveness, stretch, best, read, most, vouched)
+    # **Where the further reads may come from, and nothing more.** The
+    # anchor, its vouch and the swap check are all settled upon above,
+    # in the frames the liveness layer itself judged. A frame from
+    # outside them may join the scoring only by resembling that anchor,
+    # so a photograph held up while the exposure was still moving can
+    # enter only if it resembles the living face that was judged -- in
+    # which case it is a photograph of whoever is standing there, and it
+    # names them and not somebody else.
+    looking, anchor = stretch, best
+    if wider is not None and wider is not stretch:
+        at = _same_moment(wider, stretch.times[best])
+        if at is not None:
+            looking, anchor = wider, at
+            moved = {}
+            for which, vector in read.items():
+                # Zero is a frame, so `or` would hand the first frame of
+                # the run whatever the second read was.
+                where = _same_moment(wider, stretch.times[which])
+                moved[at if where is None else where] = vector
+            read = moved
+    reads = _reads(engine, namer, liveness, looking, anchor, read, most, vouched)
     return reads, vouched
+
+
+def _same_moment(stretch, when) -> int | None:
+    """Where in ``stretch`` the frame taken at ``when`` sits, if it does.
+
+    By the run's own clock rather than by counting, because the two
+    stretches are the same run read to different lengths and nothing
+    says the shorter one is a suffix of the longer.
+    """
+    for at, moment in enumerate(stretch.times):
+        if moment == when:
+            return at
+    return None
 
 
 def _reads(engine, namer, liveness, stretch, best, read, most, vouched):

@@ -974,11 +974,10 @@ def test_the_single_frame_score_is_the_median_over_a_few_kept_frames():
     assert given["scored"] == [8, 10, 13, 15, 18]
     assert given["single"] == sorted(given["scored"])[2] / 100
     # And once more afterwards, on the frame a name would have come off.
-    # Frame 0, because a name may be read across the whole run now and
-    # every stand-in face here is the same size: the first of equals
-    # wins. The point of the line is that the named frame is weighed on
-    # its own account after the run, whichever frame it turns out to be.
-    assert scored == [*given["scored"], 0]
+    # Frame 8: the name is decided in the judged frames, which is where
+    # the settling gate leaves this run starting, and the named frame is
+    # then weighed on its own account after the run.
+    assert scored == [*given["scored"], 8]
     assert given["light"] == "infrared"
     assert given["bars"] == BARS
     assert given["run"].times == tuple(times)
@@ -1609,6 +1608,74 @@ def test_a_name_is_read_across_the_whole_run_and_not_the_settled_part():
     # And the eye spacings stay where they were: a distance measured
     # over another set of frames is another measurement.
     assert len(said["spacings"]) == len(settled.faces)
+
+
+def test_a_face_shown_only_while_the_exposure_settled_names_nobody():
+    """The attack reading wider opened, and the reason it is shut.
+
+    Hold a photograph of whoever lives here up while the exposure is
+    still moving, then show your own living face for the part that gets
+    judged. The liveness layer reads the judged part and sees a living
+    person. If the name could be decided outside that part, the answer
+    would be "it is them, and they were really there" -- about a
+    photograph.
+
+    So the name is decided in the judged frames and only confirmed
+    outside them: a frame from the unsettled front joins the scoring
+    only by resembling the face that was judged, which makes it a
+    photograph of whoever is standing there.
+    """
+    module = _load_worker()
+    faces = _walking_up(12)
+    whole = _stretch(faces)
+    settled = _stretch(faces[6:])
+    settled.frames = whole.frames[6:]
+    settled.times = whole.times[6:]
+    # The front of the run is somebody else entirely; the judged part is
+    # the person really standing there.
+    vectors = [[0.0, 1.0]] * 6 + [[1.0, 0.0]] * 6
+    engine, _seen_ = _reading(vectors)
+
+    said = module._seen(
+        engine,
+        (None, None, SimpleNamespace(backend="onnxruntime")),
+        _taken(settled, whole=whole),
+        True,
+        _LIVE,
+    )
+
+    assert said["at"] in settled.times, "the face in the box was never judged"
+    assert all(
+        one == pytest.approx([1.0, 0.0], abs=1e-6) for one in said["vectors"]
+    ), "a face shown only while the exposure settled was scored as the visitor"
+
+
+def test_a_hole_is_allowed_at_the_stricter_of_the_two_steps():
+    """A hole is counted in frames, so a longer run whose frames are
+    further apart would quietly allow a longer hole -- the very gap a
+    face can be exchanged in. The stricter of the two steps governs
+    both.
+    """
+    module = _load_worker()
+    faces = _walking_up(12)
+    # A second between the front of the run and the judged part: no hole
+    # at all at the front's own half-second step, and three times too
+    # long at the judged part's tenth.
+    late = [3.5 + at * 0.1 for at in range(6)]
+    whole = _stretch(faces, times=[at * 0.5 for at in range(6)] + late, step=0.5)
+    settled = _stretch(faces[6:], times=late, step=0.1)
+    settled.frames = whole.frames[6:]
+    engine, seen = _reading([[1.0, 0.0]] * len(faces))
+
+    module._seen(
+        engine,
+        (None, None, SimpleNamespace(backend="onnxruntime")),
+        _taken(settled, whole=whole),
+        True,
+        _LIVE,
+    )
+
+    assert min(seen) >= 6, "a hole was stepped over at the looser step"
 
 
 def test_a_run_the_longer_look_would_break_keeps_the_settled_part():

@@ -1154,10 +1154,19 @@ MUTATIONS += [
      '        "vectors": reads,', '        "vectors": reads[:1],',
      "tests/face/test_client.py tests/face/test_look.py", "new"),
     ("look: a name is read across the whole run, not the settled part", WORKER,
-     "    stretch = _widest_track(engine, take.detected, settled)",
-     "    stretch = settled", "tests/face/test_client.py", "new"),
+     "    wider = _widest_track(engine, take.detected, settled)",
+     "    wider = settled", "tests/face/test_client.py", "new"),
+    ("look: the name is decided in the judged frames", WORKER,
+     "    stretch = settled\n"
+     "    wider = _widest_track(engine, take.detected, settled)",
+     "    stretch = wider = _widest_track(engine, take.detected, settled)",
+     "tests/face/test_client.py", "new"),
+    ("look: a hole is allowed at the stricter of the two steps", WORKER,
+     "    step = min(\n        one for one in (whole.step, settled.step) if one\n"
+     "    ) if (whole.step or settled.step) else None",
+     "    step = whole.step", "tests/face/test_client.py", "new"),
     ("look: a longer look that breaks keeps the settled part", WORKER,
-     "    if whole.crowded or not _unbroken(whole.faces, whole.times, whole.step):\n"
+     "    if whole.crowded or not _unbroken(whole.faces, whole.times, step):\n"
      "        return settled",
      "    pass", "tests/face/test_client.py", "new"),
     ("look: the reads are spread over the run", WORKER,
