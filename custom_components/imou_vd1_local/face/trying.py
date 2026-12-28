@@ -38,6 +38,7 @@ from ..const import (
     FACE_LOOK_SECONDS,
     FACE_MAX_FRAMES,
     FACE_MODELS,
+    FACE_THRESHOLD_FLOOR,
 )
 from . import asking
 
@@ -235,12 +236,30 @@ async def _window(
         _LOGGER.debug("VD1: a clip could not be swept", exc_info=True)
         return spread, times
     rows = max(readings.values(), key=len, default=[])
-    biggest = max(
-        range(min(len(rows), len(times))),
-        key=lambda at: rows[at].face_px,
-        default=None,
-    )
-    if biggest is None or not rows[biggest].face_px:
+    # **The biggest face this door would have believed**, not the biggest
+    # box the sweep could find.
+    #
+    # The sweep detects at the worker's calibration floor -- 0.05, which
+    # is right for a pass whose whole job is to measure where a threshold
+    # belongs. Picking the largest box it returns, without once looking
+    # at the score beside it, means a doorframe or a radiator that scored
+    # 0.11 can be larger than a face and take the window with it.
+    #
+    # It did. Measured on one real arrival, 27 December 2026: the window
+    # landed on 21.1 to 28.7 s of a clip whose visitor was in frame from
+    # 3.1 s, and the run came back "not one of 36 frames carried a single
+    # face" -- true of those 36, and nothing to do with the detector.
+    # Held to the door's own bar the sweep picks 11.9 s instead, a face
+    # of 94 px scoring 0.84, and the window it opens there carries eleven
+    # frames of her through to the judging.
+    bar = float((detect or {}).get("threshold") or FACE_THRESHOLD_FLOOR)
+    worth = [
+        at
+        for at in range(min(len(rows), len(times)))
+        if rows[at].score >= bar and rows[at].face_px
+    ]
+    biggest = max(worth, key=lambda at: rows[at].face_px, default=None)
+    if biggest is None:
         return spread, times
     start = max(0.0, times[biggest] - FACE_LOOK_SECONDS)
     return await replay.window_of(

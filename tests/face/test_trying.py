@@ -437,3 +437,73 @@ async def test_a_sweep_that_failed_still_gives_an_answer(hass, clip):
     assert clip.windows == []
     assert clip.asked == [(clip.frames, "daylight", None)]
     assert got["outcome"]
+
+
+async def test_a_big_box_nobody_believed_does_not_take_the_window(hass, clip):
+    """The sweep detects at the worker's calibration floor -- 0.05, which
+    is right for a pass whose job is to measure where a threshold
+    belongs. Taking the largest box it returns without looking at the
+    score beside it lets a doorframe that scored 0.11 outgrow a face.
+
+    It did, at one real door: the window landed on 21.1 to 28.7 s of a
+    clip whose visitor was in frame from 3.1 s, and the run came back
+    "not one of 36 frames carried a single face" -- true of those 36, and
+    nothing to do with the detector.
+    """
+    from custom_components.imou_vd1_local.const import FACE_LOOK_SECONDS
+
+    clip.spacing = 2.5
+
+    class Junk:
+        async def ask(self, frames, times, light, bars, detect=None):
+            clip.asked.append((len(frames), light, detect))
+            return clip.answer
+
+        async def score(self, frames, sizes=()):
+            clip.swept.append((len(frames), tuple(sizes)))
+            rows = []
+            for at in range(frames if isinstance(frames, int) else len(frames)):
+                if at == 8:
+                    # A real face, believed, and not the biggest thing here.
+                    rows.append(SimpleNamespace(score=0.84, face_px=94.0, eyes_px=9.0))
+                else:
+                    # A radiator the floor was willing to mention.
+                    rows.append(SimpleNamespace(score=0.11, face_px=300.0, eyes_px=0.0))
+            return {320: rows}
+
+    asking.shared(hass).worker = Junk()
+
+    await trying.on_clip(hass, clip.entry, CLIP, seconds=30.0)
+
+    [(_path, start, _seconds, _most)] = clip.windows
+    # The believed face is at 20.0 s and the radiator's biggest at 27.5:
+    # a window that followed the radiator would start at 19.8.
+    assert start == round(8 * clip.spacing - FACE_LOOK_SECONDS, 3), (
+        "the window followed a box nobody believed"
+    )
+
+
+async def test_a_sweep_that_believed_nothing_is_judged_over_the_spread(hass, clip):
+    """Every box under the door's own bar is no moment to centre on, and
+    the answer was going to be "nobody" either way.
+    """
+    clip.spacing = 2.5
+
+    class Unsure:
+        async def ask(self, frames, times, light, bars, detect=None):
+            clip.asked.append((len(frames), light, detect))
+            return clip.answer
+
+        async def score(self, frames, sizes=()):
+            clip.swept.append((len(frames), tuple(sizes)))
+            return {320: [
+                SimpleNamespace(score=0.11, face_px=300.0, eyes_px=0.0)
+                for _ in range(frames if isinstance(frames, int) else len(frames))
+            ]}
+
+    asking.shared(hass).worker = Unsure()
+
+    await trying.on_clip(hass, clip.entry, CLIP, seconds=30.0)
+
+    assert clip.windows == []
+    assert clip.asked == [(clip.frames, "daylight", None)]
