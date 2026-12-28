@@ -15,6 +15,7 @@ hangs up.
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 from pathlib import Path
@@ -695,6 +696,31 @@ SAME_READ = 0.363
 #: which is what keeps a stranger out.
 
 
+def _worth_reading(engine, face) -> float:
+    """How good a look at a face one frame is: how wide, and how square.
+
+    **Not how wide alone, which is what this used to be.** The frame
+    showing the face largest at a door is the moment somebody is already
+    turning to the lock, and a gallery photograph is square to the
+    camera -- so the biggest face was often the worst one to put a name
+    to. The owner saw it himself: *"ma photo de référence est prise de
+    face et dans le clip, le visage retenu, c'est un moment où elle est
+    de profil"*.
+
+    The two are weighed by what a turn does to a face: it narrows by the
+    cosine of the angle, so a face of a hundred pixels turned thirty
+    degrees shows as much of itself as one of eighty-seven held square.
+    That is the one rule here, and nothing in it was chosen -- it is the
+    same foreshortening ``_facing`` reads a turn from.
+
+    The enrolment gate measures the same thing and refuses past about
+    twenty degrees, which is what a gallery holds; this is the door's
+    side of that same preference.
+    """
+    wide = float(max(face.box[2], face.box[3]))
+    return wide * math.cos(math.radians(engine.turn_of(face.landmarks)))
+
+
 def _seen(engine, models, take, judged, liveness) -> dict:
     """What the engine saw, for the debug camera to draw and for naming.
 
@@ -729,7 +755,7 @@ def _seen(engine, models, take, judged, liveness) -> dict:
     # is entitled to assume they belong together.
     at = max(
         range(len(stretch.faces)),
-        key=lambda one: max(stretch.faces[one].box[2], stretch.faces[one].box[3]),
+        key=lambda one: _worth_reading(engine, stretch.faces[one]),
     )
     face = stretch.faces[at]
     boxes = [[float(one) for one in face.box]]
@@ -815,9 +841,7 @@ def _one_identity(engine, stretch, liveness, most: int = 2):
     faces, times = stretch.faces, stretch.times
     if not _unbroken(faces, times, stretch.step):
         return None
-    best = max(
-        range(len(faces)), key=lambda at: max(faces[at].box[2], faces[at].box[3])
-    )
+    best = max(range(len(faces)), key=lambda at: _worth_reading(engine, faces[at]))
     # The frame the name comes off has to look live by itself. It costs
     # 30 ms where another vector costs 427, and it closes the gap a
     # single pair leaves: the one frame identity is read from is also a
@@ -910,8 +934,7 @@ def _reads(engine, namer, liveness, stretch, best, read, most, vouched):
         return out
     faces, frames = stretch.faces, stretch.frames
     biggest = sorted(
-        range(len(faces)),
-        key=lambda at: -max(faces[at].box[2], faces[at].box[3]),
+        range(len(faces)), key=lambda at: -_worth_reading(engine, faces[at])
     )
     # **The budget counts what is spent, not what is kept.** A run where
     # frame after frame is refused -- by the spoof model, or for not

@@ -953,10 +953,13 @@ def test_the_single_frame_score_is_the_median_over_a_few_kept_frames():
     # own detections would be testing that instead.
     times = [at / 9 for at in range(21)]
     header = {**protocol.request("infrared", BARS), "times": times}
+    from custom_components.imou_vd1_local.vision.motion import turn_of
+
     vision = SimpleNamespace(
         Take=take.Take,
         Thresholds=verdict.Thresholds,
         judge=judge,
+        turn_of=turn_of,
         landmark_step=0.2,
     )
 
@@ -1332,8 +1335,26 @@ def test_landmarks_that_are_not_the_five_expected_give_no_spacing(landmarks):
 # the lock at the other. What a real face does do is move smoothly.
 
 
-def _face(x, y, side):
-    return SimpleNamespace(box=(x, y, side, side), landmarks=[(0.0, 0.0)] * 5)
+def _face(x, y, side, turn=0.0):
+    """One face, with five points that really say which way it looks.
+
+    ``turn`` is the nose's offset along the eye line as a share of the
+    gap between the eyes -- the very thing `turn_of` reads -- so a test
+    can say "this frame is the turned one" and mean it.
+    """
+    gap = side / 2.0
+    left = x + side / 4.0
+    eye = y + side / 3.0
+    return SimpleNamespace(
+        box=(x, y, side, side),
+        landmarks=[
+            (left, eye),
+            (left + gap, eye),
+            (left + gap / 2.0 + turn * gap, eye + gap / 2.0),
+            (left + gap / 4.0, eye + gap),
+            (left + 3.0 * gap / 4.0, eye + gap),
+        ],
+    )
 
 
 def _stretch(faces, crowded=0, times=None, step=0.1, same=False):
@@ -1386,11 +1407,14 @@ def _engine(seen=None, agree=1.0):
             seen.append((int(frame[0, 0, 0]), face.box))
             return np.asarray([1.0, 0.0], dtype=np.float32)
 
+    from custom_components.imou_vd1_local.vision.motion import turn_of
+
     return (
         SimpleNamespace(
             open_namer=lambda: Namer(),
             similarity=lambda a, b: agree,
             same_picture=lambda one, other: bool(np.array_equal(one, other)),
+            turn_of=turn_of,
         ),
         seen,
     )
@@ -1460,11 +1484,14 @@ def _reading(vectors):
             / (np.linalg.norm(one) * np.linalg.norm(other))
         )
 
+    from custom_components.imou_vd1_local.vision.motion import turn_of
+
     return (
         SimpleNamespace(
             open_namer=lambda: Namer(),
             similarity=similarity,
             same_picture=lambda one, other: bool(np.array_equal(one, other)),
+            turn_of=turn_of,
         ),
         seen,
     )
@@ -1719,6 +1746,31 @@ def test_a_frame_that_gives_no_read_does_not_cost_the_name():
         "one unreadable frame cost the run a read it could have had"
     )
     assert reads[0] == pytest.approx([1.0, 0.0], abs=1e-6)
+
+
+def test_a_name_is_read_off_the_squarest_face_and_not_the_widest():
+    """The owner's own complaint, in a test.
+
+    *"ma photo de référence est prise de face et dans le clip, le visage
+    retenu, c'est un moment où elle est de profil"*. At a door the
+    largest face is the moment somebody is already turning to the lock,
+    and a gallery photograph is square to the camera -- so the biggest
+    face was often the worst one to put a name to. A face turned thirty
+    degrees shows as much of itself as one thirteen per cent narrower
+    held square, and that is the whole rule.
+    """
+    module = _load_worker()
+    faces = _walking_up()
+    # The last frame is the widest, and in it the head is turned towards
+    # the lock. Everything else about the walk is left alone, so the
+    # track is as unbroken as it ever was.
+    x, y, side, _tall = faces[-1].box
+    faces[-1] = _face(x, y, side, turn=0.40)
+    engine, seen = _engine()
+
+    module._one_identity(engine, _stretch(faces), _LIVE)
+
+    assert seen[0][0] == len(faces) - 2, "the name was read off a face in profile"
 
 
 def test_a_face_put_in_anothers_place_gives_no_identity():
