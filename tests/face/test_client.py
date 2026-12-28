@@ -1597,6 +1597,83 @@ def test_a_read_that_is_not_the_face_in_the_box_is_not_scored():
     )
 
 
+def test_a_run_where_every_read_is_refused_still_costs_only_its_budget():
+    """Nothing kept is not licence to keep paying.
+
+    A stretch is up to 150 frames and a read is 427 ms on one core: a
+    run where frame after frame is refused would otherwise spend a
+    minute of a core on an answer nobody is waiting for any more. Two
+    reads are already in hand when this starts, so five allows three
+    more -- and not one past that, however many are turned away.
+    """
+    module = _load_worker()
+    faces = _walking_up()
+    # The neighbour agrees just enough not to be called a swap, and
+    # every other frame is somebody else as far as the recogniser is
+    # concerned: nothing may be scored, and the budget is still spent.
+    vectors = [[0.0, 1.0]] * len(faces)
+    vectors[len(faces) - 1] = [1.0, 0.0]
+    vectors[len(faces) - 2] = [0.2, 0.9797958971132712]
+    engine, seen = _reading(vectors)
+
+    reads, _vouched = module._one_identity(
+        engine, _stretch(faces), _LIVE, module.MOST_VECTORS
+    )
+
+    assert reads == [pytest.approx([1.0, 0.0], abs=1e-6)]
+    assert len(seen) == module.MOST_VECTORS, (
+        f"the run paid for {len(seen)} reads of a budget of {module.MOST_VECTORS}"
+    )
+
+
+def test_only_so_many_frames_are_even_considered():
+    """Considering one costs a spoof score: cheap, not free.
+
+    A stretch is up to 150 frames and a spoof score is 30 ms on one
+    core, so a run where the model refuses everything would spend four
+    and a half seconds saying no. Ten frames looked at is a third of a
+    second on numpy and twenty milliseconds under the add-on.
+    """
+    module = _load_worker()
+    faces = _walking_up(24)
+    engine, _seen = _reading([[1.0, 0.0]] * len(faces))
+    anchor = len(faces) - 1
+
+    class Counting:
+        def __init__(self):
+            self.asked: list[int] = []
+
+        def score(self, frame, face):
+            at = int(frame[0, 0, 0])
+            self.asked.append(at)
+            return 1.0 if at == anchor else 0.0
+
+    alive = Counting()
+
+    module._one_identity(engine, _stretch(faces), alive, module.MOST_VECTORS)
+
+    # One for the anchor's own vouch, then the frames considered.
+    assert len(alive.asked) <= module.MOST_VECTORS * module.LOOKED_AT + 1, (
+        f"{len(alive.asked)} frames were weighed of {len(faces)}"
+    )
+
+
+def test_a_slow_engine_refused_everywhere_reads_nothing_more():
+    """Two is the pair the swap check had already paid for, and on the
+    slow engine not one recognition past it may be bought.
+    """
+    module = _load_worker()
+    faces = _walking_up()
+    vectors = [[0.0, 1.0]] * len(faces)
+    vectors[len(faces) - 1] = [1.0, 0.0]
+    vectors[len(faces) - 2] = [0.2, 0.9797958971132712]
+    engine, seen = _reading(vectors)
+
+    module._one_identity(engine, _stretch(faces), _LIVE)
+
+    assert len(seen) == 2
+
+
 def test_a_first_frame_nothing_vouched_for_is_read_once_and_no_more():
     """A photograph held up at the door is a warning worth sending, and
     the reply says exactly what it always said: one read, unvouched.

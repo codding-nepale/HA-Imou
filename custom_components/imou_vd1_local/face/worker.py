@@ -657,6 +657,15 @@ HOLE_FRAMES = 3
 #: in the band of doubt about as often as it lands above it.
 MOST_VECTORS = 5
 
+#: How many frames may be *considered* for each read that may be paid
+#: for. Considering one costs a spoof score -- 30 ms on one core against
+#: the 427 a recognition costs, a fifteenth -- so this is the cheap
+#: budget beside the dear one, and it is what stops a run where
+#: everything is refused from walking its whole stretch. At five reads
+#: that is ten frames looked at, a third of a second on numpy and twenty
+#: milliseconds under the add-on.
+LOOKED_AT = 2
+
 #: How well a read must agree with the one the box describes to be
 #: scored at all. **Not** the bar that decides two frames hold the same
 #: person -- that is ``BESIDE_ITSELF``, measured at 0.15, and it stays
@@ -897,7 +906,16 @@ def _reads(engine, namer, liveness, stretch, best, read, most, vouched):
         range(len(faces)),
         key=lambda at: -max(faces[at].box[2], faces[at].box[3]),
     )
-    for at in biggest:
+    # **The budget counts what is spent, not what is kept.** A run where
+    # frame after frame is refused -- by the spoof model, or for not
+    # being the face in the box -- would otherwise walk the whole
+    # stretch: 150 frames at 427 ms a read is a minute of one core for
+    # an answer nobody is waiting for any more. Two reads are already in
+    # hand, so ``most`` allows that many more; and a candidate costs a
+    # spoof score to consider at all, so only so many are considered.
+    # The first of ``biggest`` is the anchor itself and is skipped.
+    taken = 0
+    for at in biggest[: most * LOOKED_AT]:
         if len(out) >= most:
             break
         if at == best:
@@ -910,7 +928,10 @@ def _reads(engine, namer, liveness, stretch, best, read, most, vouched):
                 continue
             vector = read.get(at)
             if vector is None:
+                if taken >= max(0, most - 2):
+                    break
                 vector = namer.vector(frames[at], faces[at])
+                taken += 1
             if engine.similarity(read[best], vector) < SAME_READ:
                 continue
             out.append([float(one) for one in vector])
