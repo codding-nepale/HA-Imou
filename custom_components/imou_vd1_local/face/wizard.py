@@ -522,9 +522,9 @@ async def measure_bars(
     # Through `_import`, like every other heavy thing here: these pull in
     # numpy and ffmpeg's wrappers, and an import is a file read that the
     # event loop may not do.
-    calibrate, _client, _replay, recorder_ = [
+    calibrate, _client, _replay, retention = [
         await _import(hass, name)
-        for name in (".calibrate", ".client", ".replay", "..recorder")
+        for name in (".calibrate", ".client", ".replay", "..retention")
     ]
     runtime = runtime_of(hass, entry)
     faces: _Faces = shared(hass)
@@ -534,7 +534,14 @@ async def measure_bars(
     enrolled = await _enrolled_vectors(hass)
 
     root = recorder.root()
-    found = await hass.async_add_executor_job(recorder_.clips, root)
+    # **`retention` and not `recorder`.** Listing what is on the disk
+    # belongs to the module that decides what stays there, and asking
+    # the recorder for it raised `AttributeError` on every real door
+    # since this was written -- which no test could see, because the
+    # test built a module of its own and put a `clips` on it. The two
+    # sides agreed with each other and neither agreed with the
+    # integration.
+    found = await hass.async_add_executor_job(retention.clips, root)
     same: list[float] = []
     others: list[float] = []
     read = 0

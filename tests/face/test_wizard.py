@@ -568,10 +568,14 @@ def recorded(hass, tmp_path, monkeypatch, door):
 
     made.recorder = SimpleNamespace(root=lambda: root, store=_Store())
 
-    fake_recorder = types.ModuleType("fake_recorder")
-    fake_recorder.clips = lambda where: [
-        SimpleNamespace(name="2026-12-27/a.mp4"),
-    ]
+    # **A real clip on a real disk, listed by the real module.** This
+    # fixture used to build a module of its own with a `clips` on it --
+    # a function the integration does not have anywhere. The test and
+    # the code agreed with each other, and on every real door the
+    # calibration raised `AttributeError` before it read a thing.
+    day = root / "2026-12-27"
+    day.mkdir()
+    (day / "12-04-11.mp4").write_bytes(b"")
     fake_replay = types.ModuleType("fake_replay")
     fake_replay.ReplayError = type("ReplayError", (Exception,), {})
 
@@ -591,8 +595,10 @@ def recorded(hass, tmp_path, monkeypatch, door):
     real_import = wizard._import
 
     async def _import(hass_, name):
-        if name == "..recorder":
-            return fake_recorder
+        if name == "..retention":
+            from custom_components.imou_vd1_local import retention
+
+            return retention
         if name == ".replay":
             return fake_replay
         if name == "..people":
