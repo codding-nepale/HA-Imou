@@ -2972,3 +2972,104 @@ def test_how_much_two_boxes_share():
     # Touching along an edge is not sharing.
     assert panel_module._shared([0, 0, 10, 10], [10, 0, 10, 10]) == 0.0
     assert 0.0 < panel_module._shared([0, 0, 10, 10], [5, 0, 10, 10]) < 1.0
+
+
+async def test_the_hold_runs_from_the_last_real_match(hass):
+    """Not from the last look. A name restamped every time the face is
+    still there would never reach the hold at all, and the engine would
+    never have to recognise that face again.
+
+    Raised by a security reading of this very function.
+    """
+    from custom_components.imou_vd1_local.face import asking
+
+    answers = [["maman"]] + [[None]] * 8
+
+    async def naming_each(hass_, entry, runtime, vectors):
+        return answers.pop(0)
+
+    clock = [1000.0]
+    with (
+        patch.object(asking, "naming_each", naming_each),
+        patch.object(panel_module.time, "monotonic", lambda: clock[0]),
+    ):
+        naming = panel_module._naming_for(hass, SimpleNamespace(entry_id="E"))
+        said = []
+        for _ in range(9):
+            # The face never leaves, and is never recognised again.
+            rows = await naming([(10.0, 10.0, 40.0, 40.0, 0.9, 0.9)], [[0.1]])
+            said.append(rows[0][6])
+            clock[0] += panel_module.FACE_NAME_HOLD / 2
+
+    assert said[0] == "maman" and said[1] == "maman"
+    assert said[-1] is None, "the name was held for ever by being restamped"
+
+
+async def test_a_photograph_does_not_hand_its_name_to_a_live_face(hass):
+    """A photograph of somebody who lives here looks like them, so it is
+    named -- and must not lend that name to whoever steps in front of it.
+    """
+    from custom_components.imou_vd1_local.const import FACE_LIVE_ENOUGH
+    from custom_components.imou_vd1_local.face import asking
+
+    answers = [["maman"], [None]]
+
+    async def naming_each(hass_, entry, runtime, vectors):
+        return answers.pop(0)
+
+    with patch.object(asking, "naming_each", naming_each):
+        naming = panel_module._naming_for(hass, SimpleNamespace(entry_id="E"))
+        spoof = await naming(
+            [(10.0, 10.0, 40.0, 40.0, 0.9, FACE_LIVE_ENOUGH - 0.1)], [[0.1]]
+        )
+        after = await naming([(12.0, 10.0, 40.0, 40.0, 0.9, 0.95)], [[0.1]])
+
+    # The photograph is still named on the drawing -- whose photograph it
+    # is, is the thing worth reading -- but it leaves nothing behind.
+    assert spoof[0][6] == "maman"
+    assert after[0][6] is None
+
+
+async def test_one_remembered_name_goes_to_one_face(hass):
+    """Two people on the landing, one of them remembered: they must not
+    both be drawn as that one.
+    """
+    from custom_components.imou_vd1_local.face import asking
+
+    answers = [["maman"], [None, None]]
+
+    async def naming_each(hass_, entry, runtime, vectors):
+        return answers.pop(0)
+
+    with patch.object(asking, "naming_each", naming_each):
+        naming = panel_module._naming_for(hass, SimpleNamespace(entry_id="E"))
+        await naming([(10.0, 10.0, 40.0, 40.0, 0.9, 0.9)], [[0.1]])
+        both = await naming(
+            [
+                (12.0, 10.0, 40.0, 40.0, 0.9, 0.9),
+                (14.0, 10.0, 40.0, 40.0, 0.9, 0.9),
+            ],
+            [[0.1], [0.2]],
+        )
+
+    assert [row[6] for row in both].count("maman") == 1
+
+
+async def test_a_name_the_engine_gave_is_not_lent_to_the_face_beside_it(hass):
+    """It was given to a face, not to a place."""
+    from custom_components.imou_vd1_local.face import asking
+
+    async def naming_each(hass_, entry, runtime, vectors):
+        return ["maman", None]
+
+    with patch.object(asking, "naming_each", naming_each):
+        naming = panel_module._naming_for(hass, SimpleNamespace(entry_id="E"))
+        rows = await naming(
+            [
+                (10.0, 10.0, 40.0, 40.0, 0.9, 0.9),
+                (12.0, 10.0, 40.0, 40.0, 0.9, 0.9),
+            ],
+            [[0.1], [0.2]],
+        )
+
+    assert [row[6] for row in rows] == ["maman", None]

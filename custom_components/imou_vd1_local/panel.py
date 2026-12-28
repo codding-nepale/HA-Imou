@@ -1322,12 +1322,13 @@ def _naming_for(hass: HomeAssistant, entry):
     else standing exactly where the last person stood, within that, is
     not a thing an arrival does.
     """
-    # (box, name, when). Per view, so two pages watching two doors cannot
-    # lend each other a name.
+    # (box, name, when it was *earned*). Per view, so two pages watching
+    # two doors cannot lend each other a name.
     remembered: list[tuple[list[float], str, float]] = []
 
     async def naming(rows, vectors):
         from .face import asking
+        from .const import FACE_LIVE_ENOUGH
 
         if not rows:
             return rows
@@ -1335,33 +1336,57 @@ def _naming_for(hass: HomeAssistant, entry):
             hass, entry, asking.runtime_of(hass, entry), vectors
         )
         now = time.monotonic()
-        remembered[:] = [
-            one for one in remembered if now - one[2] <= FACE_NAME_HOLD
+        # **Against what was remembered before this look**, so that a name
+        # given to one face cannot be lent to the face beside it in the
+        # same frame.
+        before = [one for one in remembered if now - one[2] <= FACE_NAME_HOLD]
+        found: list[str | None] = [
+            names[at] if at < len(names) else None for at in range(len(rows))
         ]
-        out = []
-        for at, row in enumerate(rows):
-            name = names[at] if at < len(names) else None
-            if name is None:
-                name = _carried(remembered, row[:4])
-            if name is not None:
-                remembered.append((list(row[:4]), name, now))
-            out.append((*row, name))
-        return out
+        earned: dict[int, float] = {}
+        _carry(rows, found, earned, before)
+        remembered[:] = before + [
+            # Carried with the time it was *earned*, never with now: a name
+            # restamped at every look would never reach the hold, and the
+            # engine would never have to recognise that face again.
+            (list(row[:4]), found[at], earned.get(at, now))
+            for at, row in enumerate(rows)
+            # And only a face the spoof model vouched for may lend its name
+            # onwards. A photograph of somebody who lives here looks like
+            # them, so it is named -- and must not hand that name to the
+            # live face that steps in front of it.
+            if found[at] is not None and row[5] >= FACE_LIVE_ENOUGH
+        ]
+        return [(*row, found[at]) for at, row in enumerate(rows)]
 
     return naming
 
 
-def _carried(remembered, box) -> str | None:
-    """The name of the face this box is still showing, if there is one.
+def _carry(rows, found, earned, before) -> None:
+    """Hands each remembered name to at most one face, best overlap first.
 
-    The most recent first: a face that has been named twice as it walked
-    is the same face, and the nearer memory is the better description of
-    where it is now.
+    One person is one box: a name the engine gave outright in this look
+    stays where it was given, a remembered name is claimed once, and a
+    face takes at most one name. Without that, two people on the landing
+    with one of them remembered would both be drawn as that one.
     """
-    for was, name, _when in reversed(remembered):
-        if _shared(box, was) > FACE_NAME_OVERLAP:
-            return name
-    return None
+    taken = {name for name in found if name is not None}
+    claimed: set[int] = set()
+    wants = []
+    for at, row in enumerate(rows):
+        if found[at] is not None:
+            continue
+        for which, (was, name, when) in enumerate(before):
+            share = _shared(row[:4], was)
+            if share > FACE_NAME_OVERLAP:
+                wants.append((share, at, which, name, when))
+    for _share, at, which, name, when in sorted(wants, key=lambda one: -one[0]):
+        if found[at] is not None or which in claimed or name in taken:
+            continue
+        found[at] = name
+        earned[at] = when
+        claimed.add(which)
+        taken.add(name)
 
 
 def _shared(one, other) -> float:
