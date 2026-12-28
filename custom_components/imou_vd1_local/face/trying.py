@@ -148,7 +148,7 @@ async def on_clip(
         "frames": len(frames),
         "spread": replay.spread(times),
         "caveat": CAVEAT,
-        "picture": await _drawn(hass, frames, sighting, verdict, name),
+        "picture": await _drawn(hass, frames, times, sighting, verdict, name),
         # Offered, not kept: nothing is enrolled until somebody picks a
         # person for it.
         "sighting": await _held(hass, entry, replay, path, sighting, outcome),
@@ -252,14 +252,28 @@ async def _window(
     # Held to the door's own bar the sweep picks 11.9 s instead, a face
     # of 94 px scoring 0.84, and the window it opens there carries eleven
     # frames of her through to the judging.
+    #
+    # **And a sweep that believed nothing still opens a window.** Holding
+    # the choice to the door's bar made a second way to lose the clip: at
+    # 1.6 frames a second the sweep can miss every moment the visitor
+    # cleared 0.7, and falling back to the spread then throws the clip
+    # away -- those 48 frames are 0.625 s apart against a widest_step of
+    # 0.2, so the judge refuses them before a measure is taken. Measured
+    # on this door's own recordings, 28 December 2026: three clips of
+    # five came back "nobody" with exactly 48 frames, which is the
+    # spread. So the bar chooses among the believed, and where nothing
+    # was believed the **surest** box is taken instead of the biggest --
+    # which is the half of this that keeps a doorframe out of the window.
     bar = float((detect or {}).get("threshold") or FACE_THRESHOLD_FLOOR)
-    worth = [
-        at
-        for at in range(min(len(rows), len(times)))
-        if rows[at].score >= bar and rows[at].face_px
+    seen = [
+        at for at in range(min(len(rows), len(times))) if rows[at].face_px
     ]
-    biggest = max(worth, key=lambda at: rows[at].face_px, default=None)
-    if biggest is None:
+    worth = [at for at in seen if rows[at].score >= bar]
+    if worth:
+        biggest = max(worth, key=lambda at: rows[at].face_px)
+    elif seen:
+        biggest = max(seen, key=lambda at: (rows[at].score, rows[at].face_px))
+    else:
         return spread, times
     start = max(0.0, times[biggest] - FACE_LOOK_SECONDS)
     return await replay.window_of(
@@ -267,14 +281,34 @@ async def _window(
     )
 
 
+def _frame_at(frames: list, times: list[float], when: float | None) -> int:
+    """Which of the weighed frames the described box was found in.
+
+    ``Sighting`` says it plainly: the box, the landmarks and ``at`` all
+    describe **the frame that showed the face largest**, which is rarely
+    the last one of a run. Drawing that box on any other frame paints a
+    rectangle where nobody is -- over a doorframe, over the corridor,
+    over the wall -- and the owner reads it as the machine seeing things.
+
+    ``-1`` where the instant is unknown: there is nothing better to do
+    than the newest frame, and a run that carried no instant carried no
+    box either.
+    """
+    both = min(len(frames), len(times))
+    if when is None or not both:
+        return -1
+    return min(range(both), key=lambda at: abs(times[at] - when))
+
+
 async def _drawn(
     hass: HomeAssistant,
     frames: list,
+    times: list[float],
     sighting: Any,
     verdict: Any,
     name: str | None,
 ) -> str | None:
-    """The last weighed frame with what was found drawn on it, base64.
+    """The frame the face was found in, with what was found drawn on it.
 
     The same drawing the debug camera makes, from the same module. A
     picture is the least important thing here, so whatever goes wrong
@@ -299,9 +333,15 @@ async def _drawn(
             for box, marks in zip(sighting.boxes, sighting.landmarks)
         ]
         # One for one: the boxes are in the pixels of these very frames,
-        # and this draws on one of them.
+        # and this draws on **the one they were found in** -- so an age
+        # of zero is the truth rather than a claim.
         drawn = overlay.draw(
-            np.asarray(frames[-1]), found, verdict, name, 1.0, age=0.0
+            np.asarray(frames[_frame_at(frames, times, sighting.at)]),
+            found,
+            verdict,
+            name,
+            1.0,
+            age=0.0,
         )
         out = io.BytesIO()
         Image.fromarray(drawn[:, :, ::-1].copy()).save(out, "JPEG", quality=85)

@@ -483,10 +483,22 @@ async def test_a_big_box_nobody_believed_does_not_take_the_window(hass, clip):
     )
 
 
-async def test_a_sweep_that_believed_nothing_is_judged_over_the_spread(hass, clip):
-    """Every box under the door's own bar is no moment to centre on, and
-    the answer was going to be "nobody" either way.
+async def test_a_sweep_that_believed_nothing_opens_on_its_surest_box(hass, clip):
+    """Nothing over the door's bar is not nothing at all.
+
+    The sweep reads 1.6 frames a second, so a far or dim arrival can
+    clear 0.7 at no moment it happens to look at. Falling back to the
+    spread then throws the clip away -- those frames are 0.625 s apart
+    against a widest_step of 0.2 and the judge refuses them before a
+    measure is taken. Measured on one door's own recordings on 28
+    December 2026: three clips of five came back "nobody" over exactly
+    48 frames, which is the spread.
+
+    So the window still opens, on the **surest** box rather than the
+    biggest -- which is what keeps a doorframe out of it.
     """
+    from custom_components.imou_vd1_local.const import FACE_LOOK_SECONDS
+
     clip.spacing = 2.5
 
     class Unsure:
@@ -496,14 +508,98 @@ async def test_a_sweep_that_believed_nothing_is_judged_over_the_spread(hass, cli
 
         async def score(self, frames, sizes=()):
             clip.swept.append((len(frames), tuple(sizes)))
-            return {320: [
-                SimpleNamespace(score=0.11, face_px=300.0, eyes_px=0.0)
-                for _ in range(frames if isinstance(frames, int) else len(frames))
-            ]}
+            rows = []
+            for at in range(frames if isinstance(frames, int) else len(frames)):
+                if at == 5:
+                    # Surer than the rest, smaller than all of them, and
+                    # still under the floor a door that named no bar uses
+                    # -- otherwise this never reaches the fallback at all.
+                    rows.append(SimpleNamespace(score=0.22, face_px=60.0, eyes_px=6.0))
+                else:
+                    rows.append(SimpleNamespace(score=0.11, face_px=300.0, eyes_px=0.0))
+            return {320: rows}
 
     asking.shared(hass).worker = Unsure()
 
     await trying.on_clip(hass, clip.entry, CLIP, seconds=30.0)
 
-    assert clip.windows == []
-    assert clip.asked == [(clip.frames, "daylight", None)]
+    [(_path, start, _seconds, _most)] = clip.windows
+    assert start == round(5 * clip.spacing - FACE_LOOK_SECONDS, 3), (
+        "a sweep that believed nothing threw the clip away"
+    )
+
+
+async def test_the_picture_is_drawn_on_the_frame_the_face_was_found_in(
+    hass, monkeypatch
+):
+    """A box about one frame, painted on another, is a rectangle over a
+    wall.
+
+    ``Sighting`` describes the frame that showed the face **largest**,
+    and says when that was. Drawing it on the last frame of the window
+    put it wherever the visitor was not -- over the corridor, the
+    doorframe, the door -- and on a run that fell back to the spread the
+    two frames were half a minute apart.
+    """
+    drew: dict = {}
+
+    class Overlay:
+        @staticmethod
+        def draw(frame, found, verdict, name, scale, age):
+            drew["frame"] = int(frame[0][0][0])
+            drew["age"] = age
+            return frame
+
+    fake = {
+        ".overlay": Overlay,
+        "..vision.detect": SimpleNamespace(Face=SimpleNamespace),
+    }
+    real_import = asking._import
+
+    async def fake_import(hass_, name):
+        return fake[name] if name in fake else await real_import(hass_, name)
+
+    monkeypatch.setattr(asking, "_import", fake_import)
+
+    frames = [np.full((4, 4, 3), at, np.uint8) for at in range(6)]
+    times = [at * 0.5 for at in range(6)]
+
+    got = await trying._drawn(
+        hass, frames, times, seen(at=1.0), verdict_of(), "Maman"
+    )
+
+    assert got, "no picture was made at all"
+    assert drew["frame"] == 2, "the box was drawn on a frame it did not come from"
+    assert drew["age"] == 0.0
+
+
+async def test_a_run_that_says_when_nothing_was_seen_draws_the_newest_frame(
+    hass, monkeypatch
+):
+    """``at`` is ``None`` only where there was no frame to point at."""
+    drew: dict = {}
+
+    class Overlay:
+        @staticmethod
+        def draw(frame, found, verdict, name, scale, age):
+            drew["frame"] = int(frame[0][0][0])
+            return frame
+
+    fake = {
+        ".overlay": Overlay,
+        "..vision.detect": SimpleNamespace(Face=SimpleNamespace),
+    }
+    real_import = asking._import
+
+    async def fake_import(hass_, name):
+        return fake[name] if name in fake else await real_import(hass_, name)
+
+    monkeypatch.setattr(asking, "_import", fake_import)
+
+    frames = [np.full((4, 4, 3), at, np.uint8) for at in range(6)]
+
+    await trying._drawn(
+        hass, frames, [at * 0.5 for at in range(6)], seen(at=None), verdict_of(), None
+    )
+
+    assert drew["frame"] == 5
