@@ -15,6 +15,7 @@ hangs up.
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 from pathlib import Path
@@ -300,6 +301,22 @@ def _expects(onnx: Path) -> str:
     except Exception:  # noqa: BLE001
         return "numpy"
     return "onnxruntime" if onnx.is_file() else "numpy"
+
+
+def _most_vectors(models) -> int:
+    """How many frames a name may be read off, which is a question of cost.
+
+    SFace is **427 ms a face** on one core under numpy and about a
+    fifteenth of that under the add-on. Five reads are a tenth of a
+    second there and two seconds here, on a run already at 1.2 times real
+    time -- so the fast engine pays for the handful, and the slow one
+    pays for the pair ``_one_identity`` was going to compute anyway.
+
+    An engine nobody could name is the slow one: guessing the other way
+    would make a doorbell two seconds later on exactly the machines that
+    can least afford it.
+    """
+    return MOST_VECTORS if _engine_of(models) == "onnxruntime" else 2
 
 
 def _engine_of(models) -> str | None:
@@ -628,6 +645,29 @@ BESIDE_ITSELF = 0.15
 #: swapped without ever appearing to move.
 HOLE_FRAMES = 3
 
+#: How many frames a name may be read off and averaged into one, where
+#: the engine is fast enough to pay for them.
+#:
+#: **Why more than one at all.** Measured at a real door on 28 December
+#: 2026: somebody enrolled from a sharp 1037 px photograph scored
+#: **0.4116** off the single frame that showed the face largest --
+#: between a doubt of 0.36 and a certainty of 0.51, so the answer was
+#: nobody. That same door's calibration had measured the same person at
+#: 0.432 to 0.718 over seventy comparisons. One frame is not a bad
+#: measurement; it is one sample of a quantity that moves, and it lands
+#: in the band of doubt about as often as it lands above it.
+MOST_VECTORS = 5
+
+#: How well two reads of a face must agree to be averaged into one
+#: identity. **Not** the bar that decides they are the same person --
+#: that is ``BESIDE_ITSELF``, measured at 0.15, and it stays where it is.
+#:
+#: This is the published same-person cosine for this very model, 0.363,
+#: the figure the naming calibration is anchored on. A read below it is
+#: not refused: it is simply not mixed in, because a blurred or
+#: half-turned frame averaged with a good one makes the good one worse.
+SAME_READ = 0.363
+
 
 def _seen(engine, models, take, judged, liveness) -> dict:
     """What the engine saw, for the debug camera to draw and for naming.
@@ -671,7 +711,7 @@ def _seen(engine, models, take, judged, liveness) -> dict:
     vector, vouched = None, False
     if judged:
         try:
-            named = _one_identity(engine, stretch, liveness)
+            named = _one_identity(engine, stretch, liveness, _most_vectors(models))
             if named is not None:
                 vector, vouched = named
         except Exception as error:  # noqa: BLE001
@@ -700,7 +740,7 @@ def _seen(engine, models, take, judged, liveness) -> dict:
     }
 
 
-def _one_identity(engine, stretch, liveness):
+def _one_identity(engine, stretch, liveness, most: int = 2):
     """One identity for the whole run, or none at all.
 
     **Identity has to be bound to the frames liveness was measured over.**
@@ -762,12 +802,87 @@ def _one_identity(engine, stretch, liveness):
     if beside is None:
         return None
     namer = engine.open_namer()
-    vector = namer.vector(stretch.frames[best], faces[best])
-    if engine.similarity(
-        vector, namer.vector(stretch.frames[beside], faces[beside])
-    ) < BESIDE_ITSELF:
+    read = {
+        best: namer.vector(stretch.frames[best], faces[best]),
+        beside: namer.vector(stretch.frames[beside], faces[beside]),
+    }
+    if engine.similarity(read[best], read[beside]) < BESIDE_ITSELF:
         return None
-    return [float(one) for one in vector], vouched
+    whole = _averaged(engine, namer, stretch, best, read, most)
+    return [float(one) for one in whole], vouched
+
+
+def _averaged(engine, namer, stretch, best, read, most):
+    """One identity read off several frames of the run rather than one.
+
+    **The frame that showed the face largest is still the anchor**: it is
+    the one the spoof model vouched for, the one the box and the
+    landmarks describe, and the one every other read is weighed against.
+    What changes is that it no longer decides alone.
+
+    **Why it should not decide alone.** A cosine off one frame is one
+    sample of something that moves with the turn of a head and the
+    distance down a corridor. Measured at a real door: 0.4116 off the
+    single largest frame, where the same person over the same door's
+    calibration measured 0.432 to 0.718. Averaging unit vectors is the
+    ordinary way to read a face from a run, and it cuts the scatter
+    rather than the signal.
+
+    **Why this is not a way in.** Every frame averaged here is from the
+    track ``_one_identity`` has already proved unbroken in space and in
+    time, in a stretch it has already proved uncrowded. On top of that
+    each read must agree with the vouched frame at ``SAME_READ`` -- the
+    published same-person figure for this model -- so a face that is not
+    plainly the same face is dropped rather than mixed in. A swap cannot
+    dilute a template it could not enter.
+
+    **What it costs is reads, and reads are the dear thing**: SFace is
+    427 ms a face on one core and about a fifteenth of that under the
+    add-on, so ``most`` is how many the caller is willing to pay for.
+    Two is the pair ``_one_identity`` was going to compute anyway, which
+    makes this free on the slow engine.
+
+    The mean of unit vectors is not a unit vector, so it is normalised
+    again: ``similarity`` reads cosines and refuses anything else.
+
+    **In plain Python, with no numpy.** This process caps its BLAS
+    threads before numpy is ever imported, so numpy lives inside
+    ``main`` and nowhere above it -- a rule an architecture test holds
+    this file to. A mean of at most five vectors of 128 floats is six
+    hundred multiply-adds: nothing worth breaking the rule for.
+    """
+    faces, frames = stretch.faces, stretch.frames
+    biggest = sorted(
+        range(len(faces)),
+        key=lambda at: -max(faces[at].box[2], faces[at].box[3]),
+    )
+    for at in biggest:
+        if len(read) >= most:
+            break
+        if at in read:
+            continue
+        try:
+            read[at] = namer.vector(frames[at], faces[at])
+        except Exception as error:  # noqa: BLE001
+            # One frame that could not be read is not a run that cannot
+            # be named: the anchor is already in hand.
+            print(f"face worker: a frame gave no vector: {error}", file=sys.stderr)
+    alike = [
+        one
+        for at, one in read.items()
+        if at == best or engine.similarity(read[best], one) >= SAME_READ
+    ]
+    # **No guard on a mean that cancels out, because it cannot.** Every
+    # vector here is within ``SAME_READ`` of the anchor, so the mean's
+    # own projection on the anchor is at least (1 + 0.363 x (n-1)) / n,
+    # which is positive for every n. A vector that was not a unit vector
+    # would have been refused by ``similarity`` several lines above, and
+    # a refusal there is no name at all rather than a name read off one
+    # frame -- which is the right answer for a model that broke.
+    rows = [[float(one) for one in vector] for vector in alike]
+    mean = [sum(row[at] for row in rows) / len(rows) for at in range(len(rows[0]))]
+    size = math.sqrt(sum(one * one for one in mean))
+    return [one / size for one in mean]
 
 
 def _beside(engine, stretch, best: int):

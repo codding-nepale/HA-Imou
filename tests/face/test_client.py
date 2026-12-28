@@ -1438,6 +1438,150 @@ def test_the_vector_is_taken_where_the_face_is_largest():
     assert [one[0] for one in seen] == [len(faces) - 1, len(faces) - 2]
 
 
+def _reading(vectors):
+    """An SFace answering a different vector per frame, and a real cosine.
+
+    ``_stretch`` paints frame ``n`` the colour ``n``, so a namer can say
+    which frame it was handed and give that frame's own vector back.
+    """
+    seen: list[int] = []
+
+    class Namer:
+        def vector(self, frame, face):
+            at = int(frame[0, 0, 0])
+            seen.append(at)
+            return np.asarray(vectors[at], dtype=np.float32)
+
+    def similarity(a, b):
+        one, other = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+        return float(
+            np.dot(one, other)
+            / (np.linalg.norm(one) * np.linalg.norm(other))
+        )
+
+    return (
+        SimpleNamespace(
+            open_namer=lambda: Namer(),
+            similarity=similarity,
+            same_picture=lambda one, other: bool(np.array_equal(one, other)),
+        ),
+        seen,
+    )
+
+
+def test_a_name_is_read_off_several_frames_where_the_engine_is_fast():
+    """One frame is one sample of something that moves.
+
+    Measured at a real door: 0.4116 off the single largest frame, where
+    the same person over the same door's own calibration measured 0.432
+    to 0.718. The largest faces are read first, which is where a
+    recogniser has its best chance.
+    """
+    module = _load_worker()
+    faces = _walking_up()
+    engine, seen = _reading([[1.0, 0.0]] * len(faces))
+
+    module._one_identity(engine, _stretch(faces), _LIVE, module.MOST_VECTORS)
+
+    assert sorted(seen) == [4, 5, 6, 7, 8]
+
+
+def test_a_slow_engine_pays_only_for_the_pair_it_was_going_to_read():
+    """SFace is 427 ms a face on one core: five reads are two seconds on
+    a run already at 1.2 times real time.
+    """
+    module = _load_worker()
+    faces = _walking_up()
+    engine, seen = _reading([[1.0, 0.0]] * len(faces))
+
+    module._one_identity(engine, _stretch(faces), _LIVE)
+
+    assert seen == [8, 7]
+
+
+def test_how_many_frames_a_name_is_read_off_is_the_engine_s_to_afford():
+    """Five reads are a tenth of a second under the add-on and two
+    seconds on numpy. An engine nobody could name is the slow one.
+    """
+    module = _load_worker()
+
+    def models(backend):
+        return (None, None, SimpleNamespace(backend=backend))
+
+    assert module._most_vectors(models("onnxruntime")) == module.MOST_VECTORS
+    assert module._most_vectors(models("numpy")) == 2
+    assert module._most_vectors(()) == 2
+
+
+def test_a_read_that_is_not_plainly_the_same_face_is_not_averaged_in():
+    """A half-turned or blurred frame averaged with a good one makes the
+    good one worse. It is dropped from the mean, not from the run.
+    """
+    module = _load_worker()
+    faces = _walking_up()
+    vectors = [[1.0, 0.0]] * len(faces)
+    # Read at right angles to the anchor: a cosine of 0, under 0.363.
+    vectors[6] = [0.0, 1.0]
+    engine, seen = _reading(vectors)
+
+    vector, _vouched = module._one_identity(
+        engine, _stretch(faces), _LIVE, module.MOST_VECTORS
+    )
+
+    assert 6 in seen, "the frame was never even read"
+    assert vector == pytest.approx([1.0, 0.0], abs=1e-6), (
+        "a read nothing vouched for was averaged into the name"
+    )
+
+
+def test_an_averaged_identity_is_still_a_unit_vector():
+    """``similarity`` reads cosines and refuses anything else: the mean
+    of unit vectors is not one until it is normalised again.
+    """
+    module = _load_worker()
+    faces = _walking_up()
+    vectors = [[1.0, 0.0]] * len(faces)
+    vectors[7] = [0.6, 0.8]
+    engine, _seen = _reading(vectors)
+
+    vector, _vouched = module._one_identity(
+        engine, _stretch(faces), _LIVE, module.MOST_VECTORS
+    )
+
+    assert float(np.linalg.norm(np.asarray(vector))) == pytest.approx(1.0, abs=1e-6)
+    assert vector != pytest.approx([1.0, 0.0], abs=1e-6), (
+        "the run was read off one frame after all"
+    )
+
+
+def test_a_frame_that_gives_no_vector_does_not_cost_the_name():
+    """The anchor is already in hand, and one unreadable frame is not a
+    run that cannot be named.
+    """
+    module = _load_worker()
+    faces = _walking_up()
+    engine, _seen = _reading([[1.0, 0.0]] * len(faces))
+    namer = engine.open_namer()
+    asked: list[int] = []
+
+    class Picky:
+        def vector(self, frame, face):
+            at = int(frame[0, 0, 0])
+            asked.append(at)
+            if at == 6:
+                raise RuntimeError("that crop lies outside the frame")
+            return namer.vector(frame, face)
+
+    engine.open_namer = lambda: Picky()
+
+    vector, _vouched = module._one_identity(
+        engine, _stretch(faces), _LIVE, module.MOST_VECTORS
+    )
+
+    assert 6 in asked
+    assert vector == pytest.approx([1.0, 0.0], abs=1e-6)
+
+
 def test_a_face_put_in_anothers_place_gives_no_identity():
     """The attack this binding exists for.
 

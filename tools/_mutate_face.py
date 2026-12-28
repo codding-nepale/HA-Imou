@@ -578,7 +578,7 @@ MUTATIONS += [
      "def _clip_exists(root: Path, name: str) -> bool:\n    path = root / name\n"
      "    return path.is_file()", T_PANEL, "new"),
     ("name: a doubt lowers an answer and never raises one", NAMING,
-     '    if not vouched and liveness == "live":\n'
+     '    if named is not None and not vouched and liveness == "live":\n'
      '        liveness = "undetermined"',
      "    pass", T_FACE, "new"),
     ("reply: whether the named frame was vouched for", WORKER,
@@ -618,9 +618,9 @@ MUTATIONS += [
      "                type(value) is not int or value not in FACE_SCORE_SIZES",
      "                value not in FACE_SCORE_SIZES", T_PANEL, "new"),
     ("name: the frame it is read from looks live by itself", WORKER,
-     "        if liveness.score(stretch.frames[best], faces[best]) "
-     "< LIVE_ENOUGH:\n            return None",
-     "        liveness.score(stretch.frames[best], faces[best])",
+     "        vouched = liveness.score(stretch.frames[best], faces[best])"
+     " >= LIVE_ENOUGH",
+     "        vouched = True",
      T_FACE, "new"),
     ("name: a model that throws withholds the name", WORKER,
      '        print(f"face worker: the named frame was not scored:'
@@ -1139,6 +1139,19 @@ MUTATIONS += [
     ("say: a name is not carried to another box", PANEL,
      "            if share > FACE_NAME_OVERLAP:",
      "            if True:", T_PANEL_PY, "new"),
+    ("name: a read that is not the same face is not averaged in", WORKER,
+     "        if at == best or engine.similarity(read[best], one) >= SAME_READ",
+     "        if True", "tests/face/test_client.py", "new"),
+    ("name: an averaged identity is normalised again", WORKER,
+     "    return [one / size for one in mean]", "    return mean",
+     "tests/face/test_client.py", "new"),
+    ("name: a slow engine is not asked for five reads", WORKER,
+     '    return MOST_VECTORS if _engine_of(models) == "onnxruntime" else 2',
+     "    return MOST_VECTORS", "tests/face/test_client.py", "new"),
+    ("name: the frames are read largest face first", WORKER,
+     "        key=lambda at: -max(faces[at].box[2], faces[at].box[3]),\n    )\n    for at in biggest:",
+     "        key=lambda at: at,\n    )\n    for at in biggest:",
+     "tests/face/test_client.py", "new"),
     ("look: the window follows a face the door would believe", TRYING,
      "    worth = [at for at in seen if rows[at].score >= bar]",
      "    worth = list(seen)", T_TRYING, "new"),
