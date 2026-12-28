@@ -430,11 +430,22 @@ def seen_from_header(data: Any) -> dict:
     vouched = data.get("vouched", False)
     if not isinstance(vouched, bool):
         raise ProtocolError(f"not a vouch: {vouched!r:.80}")
+    # How many of the reads the liveness layer judged. They come first.
+    # Absent is every read judged, which is what a reply meant before
+    # any read came from outside the judged frames -- and the safe
+    # reading either way, since an unjudged read may never be what
+    # carries a name to certainty.
+    seen_judged = data.get("judged")
+    if seen_judged is None:
+        seen_judged = len(reads)
+    elif type(seen_judged) is not int or not 0 <= seen_judged <= len(reads):
+        raise ProtocolError(f"not a count of judged reads: {seen_judged!r:.80}")
     return {
         "boxes": boxes,
         "landmarks": kept_marks,
         "vector": vector,
         "vectors": reads,
+        "judged": seen_judged,
         "vouched": vouched,
         "at": None if when is None else float(when),
         "spacings": [float(one) for one in spacings],

@@ -70,6 +70,7 @@ def closest_of(
     enrolled: Mapping[str, Sequence[np.ndarray]],
     certain: float,
     doubt: float,
+    judged: int | None = None,
 ) -> tuple[Named | None, float]:
     """The same question, asked of every read of a face, middle answer kept.
 
@@ -100,6 +101,20 @@ def closest_of(
     reason to read a run several times is that one read is noisy, and
     insisting the first one be *good* would give the noise back its vote.
 
+    **A read the liveness layer never judged may lower a score or agree
+    with it, and may never be what carries it to certainty.** ``judged``
+    says how many of ``reads`` were taken from the frames a living
+    person was weighed over; they come first. The score reported is the
+    median of all of them, so an odd read still pulls an answer down.
+    Certainty is asked of the judged ones alone.
+
+    The attack that buys: somebody who resembles a resident a little --
+    over the doubt bar, which is all it takes -- holding that resident's
+    photograph up while the exposure is still settling, and being named
+    with certainty for it. No cap on the unjudged reads would do, because
+    a median is a *value*: one of them can be the middle one however few
+    there are.
+
     Each person is still scored at their **best** photograph.
     """
     best: Named | None = None
@@ -122,10 +137,12 @@ def closest_of(
             if score > best_score:
                 best_score = score
                 first = scores[0]
+                weighed = scores if judged is None else scores[: max(1, judged)]
                 best = Named(
                     person_id=person_id,
                     similarity=score,
-                    certain=score >= certain,
+                    certain=score >= certain
+                    and float(median(weighed)) >= certain,
                 )
     if best is None or best.similarity < doubt or first < doubt:
         return None, best_score if best_score > -1.0 else 0.0

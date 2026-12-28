@@ -348,6 +348,10 @@ async def who(
             {person["id"]: store.vectors(person["id"]) for person in store.people()},
             certain,
             doubt,
+            # How many of them the liveness layer judged. None of them
+            # named is every one of them judged, which is what a worker
+            # that never read outside the judged frames means.
+            getattr(sighting, "judged", None) or len(reads),
         )
     except Exception:  # noqa: BLE001
         _LOGGER.debug("VD1: nobody could be compared against", exc_info=True)

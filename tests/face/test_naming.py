@@ -84,6 +84,46 @@ def test_a_first_read_that_is_merely_unlucky_still_names():
     assert named is not None and named.certain
 
 
+def test_a_read_nothing_judged_never_carries_a_name_to_certainty():
+    """The attack: somebody who resembles a resident a little, holding
+    that resident's photograph up while the exposure is still settling.
+
+    The judged reads say "maybe". The unjudged ones say "certainly".
+    The answer is maybe.
+    """
+    judged = [like(0.60), like(0.58)]
+    unjudged = [like(0.95), like(0.96), like(0.97)]
+
+    named, best = naming.closest_of(
+        judged + unjudged, {"maman": [HERE]}, CERTAIN, DOUBT, judged=2
+    )
+
+    assert named is not None and not named.certain, (
+        "a frame nobody judged carried a name to certainty"
+    )
+    assert best == pytest.approx(0.95, abs=1e-5), "the score itself is still said"
+
+
+def test_a_read_nothing_judged_may_still_lower_an_answer():
+    """Agreeing and lowering are both allowed; only carrying is not."""
+    judged = [like(0.90), like(0.92)]
+    unjudged = [like(0.20), like(0.22), like(0.21)]
+
+    named, _best = naming.closest_of(
+        judged + unjudged, {"maman": [HERE]}, CERTAIN, DOUBT, judged=2
+    )
+
+    assert named is None, "an unjudged read could not pull the answer down"
+
+
+def test_every_read_judged_is_answered_as_it_always_was():
+    judged = [like(0.90), like(0.92), like(0.88)]
+
+    named, _best = naming.closest_of(judged, {"maman": [HERE]}, CERTAIN, DOUBT)
+
+    assert named is not None and named.certain
+
+
 def test_one_read_is_answered_exactly_as_it_always_was():
     """A worker one version back sends a single read, and nothing about
     the two bars it is weighed against has changed.

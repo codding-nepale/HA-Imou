@@ -1465,7 +1465,7 @@ def test_the_vector_is_taken_where_the_face_is_largest():
     engine, seen = _engine()
     faces = _walking_up()
 
-    reads, _vouched = module._one_identity(engine, _stretch(faces), _LIVE)
+    reads, _vouched, _judged = module._one_identity(engine, _stretch(faces), _LIVE)
 
     assert [one[0] for one in seen] == [len(faces) - 1, len(faces) - 2]
     assert len(reads) == 2, "the read the swap check already paid for was wasted"
@@ -1528,7 +1528,7 @@ def test_a_name_is_read_off_several_frames_where_the_engine_is_fast():
     faces = _walking_up()
     engine, seen = _reading([[1.0, 0.0]] * len(faces))
 
-    reads, _vouched = module._one_identity(
+    reads, _vouched, _judged = module._one_identity(
         engine, _stretch(faces), _LIVE, module.MOST_VECTORS
     )
 
@@ -1548,7 +1548,7 @@ def test_a_slow_engine_pays_only_for_the_pair_it_was_going_to_read():
     faces = _walking_up()
     engine, seen = _reading([[1.0, 0.0]] * len(faces))
 
-    reads, _vouched = module._one_identity(engine, _stretch(faces), _LIVE)
+    reads, _vouched, _judged = module._one_identity(engine, _stretch(faces), _LIVE)
 
     assert seen == [8, 7]
     assert len(reads) == 2
@@ -1678,6 +1678,56 @@ def test_a_hole_is_allowed_at_the_stricter_of_the_two_steps():
     assert min(seen) >= 6, "a hole was stepped over at the looser step"
 
 
+def test_a_clock_missing_on_either_side_keeps_the_settled_part():
+    """A step is missing when the frames repeat or go backwards.
+
+    Reading the longer run on the shorter run's step would be trusting
+    a clock that had already said it could not be trusted.
+    """
+    module = _load_worker()
+    faces = _walking_up(12)
+    whole = _stretch(faces, step=None)
+    settled = _stretch(faces[6:], step=0.1)
+    settled.frames = whole.frames[6:]
+    settled.times = whole.times[6:]
+    engine, seen = _reading([[1.0, 0.0]] * len(faces))
+
+    module._seen(
+        engine,
+        (None, None, SimpleNamespace(backend="onnxruntime")),
+        _taken(settled, whole=whole),
+        True,
+        _LIVE,
+    )
+
+    assert min(seen) >= 6, "a clock that said nothing was read across anyway"
+
+
+def test_a_gap_that_is_not_forward_keeps_the_settled_part():
+    """A gap of nothing is the same picture sent twice and a gap below
+    nothing is a clock that went backwards. Neither is a face the
+    detector followed from one frame to the next, and both used to read
+    as the most continuous a track can look.
+    """
+    module = _load_worker()
+    faces = _walking_up(12)
+    late = [0.45 + at * 0.1 for at in range(6)]
+    whole = _stretch(faces, times=[at * 0.1 for at in range(6)] + late, step=0.1)
+    settled = _stretch(faces[6:], times=late, step=0.1)
+    settled.frames = whole.frames[6:]
+    engine, seen = _reading([[1.0, 0.0]] * len(faces))
+
+    module._seen(
+        engine,
+        (None, None, SimpleNamespace(backend="onnxruntime")),
+        _taken(settled, whole=whole),
+        True,
+        _LIVE,
+    )
+
+    assert min(seen) >= 6, "a clock that went backwards read as no gap at all"
+
+
 def test_a_run_the_longer_look_would_break_keeps_the_settled_part():
     """Nobody crowding it, and the track unbroken: the same bindings,
     asked of more frames. Where the longer run breaks, the shorter one
@@ -1729,12 +1779,14 @@ def test_every_frame_a_name_is_read_from_is_vouched_for_by_itself():
     faces = _walking_up()
     engine, seen = _reading([[1.0, 0.0]] * len(faces))
 
-    reads, vouched = module._one_identity(
-        engine, _stretch(faces), _Weighing(6, 5), module.MOST_VECTORS
+    # Two frames the reads really reach for: the run is cut into five
+    # parts and each offers its best look, so these are two of the five.
+    reads, vouched, _judged = module._one_identity(
+        engine, _stretch(faces), _Weighing(0, 2), module.MOST_VECTORS
     )
 
     assert vouched is True
-    assert 6 not in seen and 5 not in seen, (
+    assert 0 not in seen and 2 not in seen, (
         "a frame the spoof model refused was read for a name"
     )
     assert len(reads) == 5, "the run gave up instead of looking further down it"
@@ -1753,7 +1805,7 @@ def test_a_read_that_is_not_the_face_in_the_box_is_not_scored():
     vectors[2] = [0.0, 1.0]
     engine, seen = _reading(vectors)
 
-    reads, _vouched = module._one_identity(
+    reads, _vouched, _judged = module._one_identity(
         engine, _stretch(faces), _LIVE, module.MOST_VECTORS
     )
 
@@ -1782,7 +1834,7 @@ def test_a_run_where_every_read_is_refused_still_costs_only_its_budget():
     vectors[len(faces) - 2] = [0.2, 0.9797958971132712]
     engine, seen = _reading(vectors)
 
-    reads, _vouched = module._one_identity(
+    reads, _vouched, _judged = module._one_identity(
         engine, _stretch(faces), _LIVE, module.MOST_VECTORS
     )
 
@@ -1849,7 +1901,7 @@ def test_a_first_frame_nothing_vouched_for_is_read_once_and_no_more():
     faces = _walking_up()
     engine, _seen = _reading([[1.0, 0.0]] * len(faces))
 
-    reads, vouched = module._one_identity(
+    reads, vouched, _judged = module._one_identity(
         engine, _stretch(faces), _Weighing(len(faces) - 1), module.MOST_VECTORS
     )
 
@@ -1877,7 +1929,7 @@ def test_a_frame_that_gives_no_read_does_not_cost_the_name():
 
     engine.open_namer = lambda: Picky()
 
-    reads, _vouched = module._one_identity(
+    reads, _vouched, _judged = module._one_identity(
         engine, _stretch(faces), _LIVE, module.MOST_VECTORS
     )
 
@@ -2023,13 +2075,13 @@ def test_the_frame_a_name_is_read_from_must_look_live_by_itself():
     faces = _walking_up()
     alive = _Alive(module.LIVE_ENOUGH - 0.01)
 
-    vector, vouched = module._one_identity(_engine()[0], _stretch(faces), alive)
+    vector, vouched, _judged = module._one_identity(_engine()[0], _stretch(faces), alive)
     # The name still travels -- it is the one warning an attack gives --
     # but nothing vouches for the frame it came off.
     assert vector is not None and vouched is False
     assert alive.asked == [len(faces) - 1]  # the frame it named from
 
-    vector, vouched = module._one_identity(
+    vector, vouched, _judged = module._one_identity(
         _engine()[0], _stretch(faces), _Alive(module.LIVE_ENOUGH)
     )
     assert vector is not None and vouched is True

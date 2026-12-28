@@ -197,6 +197,12 @@ class Sighting:
     #: is to ask that question several times and take the middle answer,
     #: never to fuse them into something the bars never saw.
     vectors: tuple[tuple[float, ...], ...] = ()
+    #: How many of ``vectors`` the liveness layer judged. They come
+    #: first. A read taken outside the judged frames may agree with a
+    #: name or lower it; it may never be what carries one to certainty,
+    #: because the frames it came from are the ones nothing vouched a
+    #: living person over.
+    judged: int = 0
     #: Whether the one frame ``vector`` was read off passed the spoof
     #: model on its own account. A vector without it is still worth
     #: comparing -- "a picture of maman is at your door" is the warning
@@ -634,6 +640,7 @@ class Worker:
                     ),
                     vector=None if seen["vector"] is None else tuple(seen["vector"]),
                     vectors=tuple(tuple(one) for one in seen["vectors"]),
+                    judged=seen["judged"],
                     vouched=seen["vouched"],
                     at=seen["at"],
                     spacings=tuple(seen["spacings"]),

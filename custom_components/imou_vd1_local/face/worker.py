@@ -786,13 +786,18 @@ def _widest_track(engine, whole, settled):
     """
     if whole is settled or len(whole.faces) <= len(settled.faces):
         return settled
-    # **At the shorter run's own step.** A hole is allowed in frames,
-    # not in seconds, so a longer run whose frames are further apart
-    # would quietly allow a longer hole -- the very gap a face can be
-    # exchanged in. The stricter of the two steps governs both.
-    step = min(
-        one for one in (whole.step, settled.step) if one
-    ) if (whole.step or settled.step) else None
+    # **Both clocks, or neither.** A step is missing when the frames
+    # repeat or go backwards, and reading the longer run on the shorter
+    # run's step would have been trusting a clock that had already said
+    # it could not be trusted. Closed rather than open, the same way
+    # `_unbroken` is.
+    if not whole.step or not settled.step:
+        return settled
+    # **At the stricter step.** A hole is allowed in frames, not in
+    # seconds, so a longer run whose frames are further apart would
+    # quietly allow a longer hole -- the very gap a face can be
+    # exchanged in.
+    step = min(whole.step, settled.step)
     if whole.crowded or not _unbroken(whole.faces, whole.times, step):
         return settled
     return whole
@@ -844,14 +849,14 @@ def _seen(engine, models, take, judged, liveness) -> dict:
     face = stretch.faces[at]
     boxes = [[float(one) for one in face.box]]
     marks = [[[float(x), float(y)] for x, y in face.landmarks]]
-    reads, vouched = [], False
+    reads, vouched, judged_reads = [], False, 0
     if judged:
         try:
             named = _one_identity(
                 engine, stretch, liveness, _most_vectors(models), wider
             )
             if named is not None:
-                reads, vouched = named
+                reads, vouched, judged_reads = named
         except Exception as error:  # noqa: BLE001
             # Not having a name is an answer; refusing the whole run over
             # it would throw away the liveness nobody else can give.
@@ -870,6 +875,10 @@ def _seen(engine, models, take, judged, liveness) -> dict:
         # were measured frame by frame, so this is the only shape that
         # may be put to them.
         "vectors": reads,
+        # How many of those reads the liveness layer judged. They come
+        # first; the rest were read outside the judged frames and may
+        # lower a score or agree with it, never carry it to certainty.
+        "judged": judged_reads,
         # Whether the single frame that vector was read off passed the
         # spoof model on its own account. Sent rather than acted on here:
         # a name nothing vouches for is still the warning that a
@@ -974,8 +983,11 @@ def _one_identity(engine, stretch, liveness, most: int = 2, wider=None):
                 where = _same_moment(wider, stretch.times[which])
                 moved[at if where is None else where] = vector
             read = moved
-    reads = _reads(engine, namer, liveness, looking, anchor, read, most, vouched)
-    return reads, vouched
+    reads, judged = _reads(
+        engine, namer, liveness, looking, anchor, read, most, vouched,
+        inside=frozenset(stretch.times),
+    )
+    return reads, vouched, judged
 
 
 def _same_moment(stretch, when) -> int | None:
@@ -991,7 +1003,9 @@ def _same_moment(stretch, when) -> int | None:
     return None
 
 
-def _reads(engine, namer, liveness, stretch, best, read, most, vouched):
+def _reads(
+    engine, namer, liveness, stretch, best, read, most, vouched, inside=None
+):
     """The run read several times over, not once.
 
     **The frame that showed the face largest is still the first answer**:
@@ -1049,8 +1063,11 @@ def _reads(engine, namer, liveness, stretch, best, read, most, vouched):
     a spoof score and no recognition at all.
     """
     out = [[float(one) for one in read[best]]]
+    # **Which of the reads the liveness layer actually judged.** The
+    # first always is: the anchor is chosen there. See the return.
+    judged = [True]
     if not vouched:
-        return out
+        return out, 1
     faces, frames = stretch.faces, stretch.frames
     # **The budget counts what is spent, not what is kept.** A run where
     # frame after frame is refused -- by the spoof model, or for not
@@ -1085,11 +1102,28 @@ def _reads(engine, namer, liveness, stretch, best, read, most, vouched):
             if engine.similarity(read[best], vector) < SAME_READ:
                 continue
             out.append([float(one) for one in vector])
+            judged.append(inside is None or stretch.times[at] in inside)
         except Exception as error:  # noqa: BLE001
             # One frame that could not be read is not a run that cannot
             # be named: the first read is already in hand.
             print(f"face worker: a frame gave no read: {error}", file=sys.stderr)
-    return out
+    # **The judged reads first, and how many of them there are.**
+    #
+    # A frame the liveness layer never judged may corroborate a name or
+    # lower it, and may never be what carries it to certainty. No cap
+    # would do: a median is a *value*, and one unjudged read can be the
+    # middle one however few of them there are. So the two kinds travel
+    # apart and the far side scores the judged ones on their own for
+    # anything it is going to act on.
+    #
+    # The attack that makes this worth the trouble: somebody who
+    # resembles a resident a little -- over the doubt bar, which is all
+    # it takes -- holding that resident's photograph up while the
+    # exposure is still settling, and being named with certainty for it.
+    kept = [one for one, was in zip(out, judged, strict=True) if was]
+    return kept + [
+        one for one, was in zip(out, judged, strict=True) if not was
+    ], len(kept)
 
 
 def _beside(engine, stretch, best: int):
@@ -1153,7 +1187,13 @@ def _unbroken(faces, times, step) -> bool:
     longest = step * HOLE_FRAMES
     for at in range(1, len(faces)):
         before, after = faces[at - 1], faces[at]
-        if times[at] - times[at - 1] > longest:
+        # **Not merely "no longer than".** A gap of nothing is the same
+        # picture sent twice and a gap below nothing is a clock that
+        # went backwards, and neither is a face the detector followed
+        # from one frame to the next. Both used to read as no gap at
+        # all, which is the most continuous a track can look.
+        gap = times[at] - times[at - 1]
+        if not 0.0 < gap <= longest:
             return False
         size = max(before.box[2], before.box[3], after.box[2], after.box[3], 1)
         across = (
