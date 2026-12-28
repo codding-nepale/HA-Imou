@@ -1279,12 +1279,13 @@ def _said_of():
     """
 
     def said(row):
+        from .const import FACE_BOX_LIVE, FACE_BOX_NAME, FACE_BOX_SCORE
         from .const import FACE_LIVE_ENOUGH
         from .face import overlay
         from .vision.verdict import LIVE, SPOOF, UNDETERMINED
 
-        score, live = row[4], row[5]
-        name = row[6] if len(row) > 6 else None
+        score, live = row[FACE_BOX_SCORE], row[FACE_BOX_LIVE]
+        name = row[FACE_BOX_NAME] if len(row) > FACE_BOX_NAME else None
         if live < 0.0:
             shade = overlay.COLOURS[UNDETERMINED]
             lines = [(name or "UNKNOWN", shade)]
@@ -1328,7 +1329,7 @@ def _naming_for(hass: HomeAssistant, entry):
 
     async def naming(rows, vectors):
         from .face import asking
-        from .const import FACE_LIVE_ENOUGH
+        from .const import FACE_BOX_LIVE, FACE_LIVE_ENOUGH
 
         if not rows:
             return rows
@@ -1355,7 +1356,7 @@ def _naming_for(hass: HomeAssistant, entry):
             # onwards. A photograph of somebody who lives here looks like
             # them, so it is named -- and must not hand that name to the
             # live face that steps in front of it.
-            if found[at] is not None and row[5] >= FACE_LIVE_ENOUGH
+            if found[at] is not None and row[FACE_BOX_LIVE] >= FACE_LIVE_ENOUGH
         ]
         return [(*row, found[at]) for at, row in enumerate(rows)]
 

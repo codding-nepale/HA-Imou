@@ -710,6 +710,24 @@ FACE_LIVE_ENOUGH = 0.70
 #: a bound on a mistake rather than on the work.
 FACE_MOST_WATCHED = 4
 
+#: Where each thing sits in a drawn face's row.
+#:
+#: The first four are the box. Then the detector's own confidence, how
+#: live the face looked by itself, which way it was turned in degrees --
+#: all three as the worker sends them -- and last the name this side put
+#: to it, which the worker is never told.
+#:
+#: **Written down because a column was once added in the middle of
+#: them.** The turn went in at six, where the name was being read from,
+#: and every box in the live view would have carried an angle where a
+#: name belongs. Nothing failed: the tests on either side each built
+#: their own rows. A number two files have to agree on belongs in one
+#: place, and this is it.
+FACE_BOX_SCORE = 4
+FACE_BOX_LIVE = 5
+FACE_BOX_TURN = 6
+FACE_BOX_NAME = 7
+
 #: How long a name stays on a face the engine has stopped recognising,
 #: and how much two boxes must share for it to be the same face.
 #:

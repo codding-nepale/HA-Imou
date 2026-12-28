@@ -2728,9 +2728,17 @@ async def test_where_to_watch_the_door_itself_needs_no_clip_name(
 # a time, read off the lines the drawing is actually given.
 
 
-def _lines(live: float, name=None, score: float = 0.91):
+def _lines(live: float, name=None, score: float = 0.91, turn: float = -31.5):
+    """One face as the drawing really receives it.
+
+    Box, the detector's confidence, how live it looked, **which way it
+    was turned**, and the name this side put to it. The turn is not zero
+    on purpose: it sits between the liveness and the name, and a drawing
+    that read its columns by counting would write an angle where a name
+    belongs.
+    """
     said = panel_module._said_of()
-    return said((10.0, 20.0, 30.0, 40.0, score, live, name))
+    return said((10.0, 20.0, 30.0, 40.0, score, live, turn, name))
 
 
 def _shade(which):
@@ -2753,6 +2761,21 @@ def test_a_face_that_is_known_is_drawn_with_the_name():
     lines = _lines(0.95, "Rebecca")
 
     assert lines[0] == ("Rebecca", _shade(LIVE))
+
+
+def test_the_angle_a_face_is_turned_by_is_never_written_as_its_name():
+    """The column that was added between the two.
+
+    The worker learned to send which way a face is turned, and it went
+    into the row at six -- where the name was being read from. Every box
+    in the live view would have carried "-31.5" where a name belongs,
+    and nothing would have failed: the tests on either side each built
+    their own rows.
+    """
+    from custom_components.imou_vd1_local.vision.verdict import LIVE
+
+    assert _lines(0.95, "Rebecca", turn=-44.0)[0] == ("Rebecca", _shade(LIVE))
+    assert _lines(0.95, None, turn=-44.0)[0] == ("UNKNOWN", _shade(LIVE))
 
 
 def test_a_face_the_spoof_model_refuses_is_red_and_says_fake():
