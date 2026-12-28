@@ -124,7 +124,9 @@ def clip(hass, monkeypatch, tmp_path):
             [start + at / 12.6 for at in range(made.dense)],
         )
 
-    async def frames_of(path, most, seconds):
+    # The real one carries a width; a stand-in that drops it is a
+    # stand-in that cannot fail the day a caller passes one.
+    async def frames_of(path, most, seconds, width=640):
         if made.decode_fails is not None:
             raise made.decode_fails
         return (

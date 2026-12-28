@@ -258,6 +258,26 @@ async def arrive(hass, entity: str, state: str) -> None:
 # -- what sets off a recording, and what does not ------------------------------
 
 
+def test_what_a_verdict_puts_on_the_bus_is_what_a_verdict_has():
+    """The field names are written out, so nothing is published by
+    accident. This is what keeps them from drifting the other way.
+
+    A name that `Verdict` no longer has would put `AttributeError` --
+    or worse, silence -- on the bus of whoever automated against it.
+    Adding a field to `Verdict` is *not* a failure here: publishing it
+    stays a decision.
+    """
+    import dataclasses
+
+    from custom_components.imou_vd1_local.trigger import SAID
+    from custom_components.imou_vd1_local.vision.verdict import Verdict
+
+    has = {one.name for one in dataclasses.fields(Verdict)}
+    assert SAID, "a verdict that says nothing is not a verdict"
+    assert len(set(SAID)) == len(SAID), "a field published twice"
+    assert set(SAID) <= has, f"published, and no verdict has it: {set(SAID) - has}"
+
+
 async def test_nothing_is_recorded_while_disabled(hass, made, entry):
     recorder, store = made.recorder, made.store
     await chosen(store, entry, enabled=False)

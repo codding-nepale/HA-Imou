@@ -86,6 +86,21 @@ ARRIVAL_MESSAGE = (
 )
 
 
+
+#: What a verdict puts on the bus, by name.
+#:
+#: **Written out rather than taken from the dataclass**, because this is
+#: a contract with whatever somebody automated against it: a field added
+#: to `Verdict` tomorrow must be a decision to publish it and not a
+#: consequence of declaring it. A test holds this list to the dataclass's
+#: own fields, so a rename breaks here loudly instead of publishing
+#: `None` for ever -- which is the shape of a bug this repository has
+#: already been bitten by once, in a module loaded by name.
+SAID = (
+    "name", "score", "why", "signals", "words",
+    "conditions", "frames", "seconds",
+)
+
 class VD1Trigger:
     """Records on the entity and state one config entry has chosen."""
 
@@ -236,13 +251,7 @@ class VD1Trigger:
             return
         said = {
             "entry_id": self._entry_id,
-            **{
-                field: getattr(verdict, field)
-                for field in (
-                    "name", "score", "why", "signals", "words",
-                    "conditions", "frames", "seconds",
-                )
-            },
+            **{field: getattr(verdict, field) for field in SAID},
         }
         # This integration's own entities, in process: they are handed the
         # whole run, including who it was.
