@@ -721,6 +721,76 @@ def _worth_reading(engine, face) -> float:
     return wide * math.cos(math.radians(engine.turn_of(face.landmarks)))
 
 
+def _spread(engine, stretch, most, best) -> list[int]:
+    """Which frames to read next, best look of each part of the run first.
+
+    **Not simply the best looks.** Ordered by how good a look each frame
+    is, the first handful are consecutive -- they are one moment of the
+    run, seen five times. A median over five views of one instant
+    measures the detector's noise; a median over five moments of a walk
+    up a corridor measures the person. Which is what the bars were
+    measured on: this door's own calibration read the same visitor
+    between 0.432 and 0.718 across whole clips, and a run judged from
+    one instant at the end of the approach gave 0.422.
+
+    So the run is cut into as many parts as there are reads to pay for,
+    and each offers its own best look. Then, after them, the rest of the
+    run by how good a look it is -- because a part whose best frame the
+    spoof model will not vouch for should cost that part and not the
+    whole budget.
+
+    The anchor is left out of both: it is already the first read.
+    """
+    count = len(stretch.faces)
+    worth = {at: _worth_reading(engine, stretch.faces[at]) for at in range(count)}
+    out: list[int] = []
+    for part in range(max(1, most)):
+        start = part * count // max(1, most)
+        end = max(start + 1, (part + 1) * count // max(1, most))
+        if start >= count:
+            break
+        pick = max(range(start, min(end, count)), key=lambda at: worth[at])
+        if pick != best and pick not in out:
+            out.append(pick)
+    chosen = set(out) | {best}
+    return out + [
+        at
+        for at in sorted(range(count), key=lambda one: -worth[one])
+        if at not in chosen
+    ]
+
+
+def _widest_track(engine, whole, settled):
+    """The longest run of frames one name may be read across.
+
+    **Liveness and identity do not want the same frames.** The settling
+    gate is the pulse's: an exposure still moving fabricates the very
+    colour a pulse is read from, and `take` is emphatic that no
+    correction may run in front of that layer. SFace reads shape, not
+    colour, and the gate costs it dearly.
+
+    Measured at one real door on 28 December 2026: a window of 84
+    frames, **31** left after the gate -- and those 31 are the last two
+    seconds of an approach, which is the moment somebody is already
+    turning to the lock. The widest sample this door ever took of that
+    same person ran 0.432 to 0.718; the two-second one gave 0.422,
+    under a certainty of 0.51. The frames that would have carried her
+    were in the window all along and nothing was allowed to look at
+    them.
+
+    **The wider stretch is taken only while it is still one face.** The
+    bindings that make a name mean anything -- nobody crowding it, the
+    track unbroken in space and unbroken in time -- are the same ones,
+    asked of more frames rather than fewer. Where the longer run breaks,
+    the settled part stands, which is exactly what this did before.
+    """
+    if whole is settled or len(whole.faces) <= len(settled.faces):
+        return settled
+    if whole.crowded or not _unbroken(whole.faces, whole.times, whole.step):
+        return settled
+    return whole
+
+
 def _seen(engine, models, take, judged, liveness) -> dict:
     """What the engine saw, for the debug camera to draw and for naming.
 
@@ -743,12 +813,17 @@ def _seen(engine, models, take, judged, liveness) -> dict:
     # spacings and the vector all come from here, and at every frame --
     # which is what this does unless the clock is quick enough to spare
     # it -- this is the whole stretch.
-    stretch = take.settled_part.detected
-    if not stretch.frames:
+    settled = take.settled_part.detected
+    if not settled.frames:
         return {
             "boxes": [], "landmarks": [], "vector": None, "vectors": [],
             "at": None, "spacings": [], "vouched": False,
         }
+    # **A name may be read wider than a pulse may.** See `_widest_track`.
+    # The eye spacings stay where they were: they are the run's own, and
+    # a distance measured over another set of frames is another
+    # measurement from the one this door was calibrated on.
+    stretch = _widest_track(engine, take.detected, settled)
     # The frame showing the face largest, and **the same one** the vector
     # is taken from: a box drawn over one frame while the name came off
     # another is two answers about two pictures, and whoever looks at it
@@ -798,7 +873,7 @@ def _seen(engine, models, take, judged, liveness) -> dict:
         # landmarks are already computed -- and the whole run is sent
         # because the one number a distance is worth reading from is a
         # median over several.
-        "spacings": [round(_apart(one.landmarks), 1) for one in stretch.faces],
+        "spacings": [round(_apart(one.landmarks), 1) for one in settled.faces],
     }
 
 
@@ -933,9 +1008,6 @@ def _reads(engine, namer, liveness, stretch, best, read, most, vouched):
     if not vouched:
         return out
     faces, frames = stretch.faces, stretch.frames
-    biggest = sorted(
-        range(len(faces)), key=lambda at: -_worth_reading(engine, faces[at])
-    )
     # **The budget counts what is spent, not what is kept.** A run where
     # frame after frame is refused -- by the spoof model, or for not
     # being the face in the box -- would otherwise walk the whole
@@ -943,9 +1015,13 @@ def _reads(engine, namer, liveness, stretch, best, read, most, vouched):
     # an answer nobody is waiting for any more. Two reads are already in
     # hand, so ``most`` allows that many more; and a candidate costs a
     # spoof score to consider at all, so only so many are considered.
-    # The first of ``biggest`` is the anchor itself and is skipped.
     taken = 0
-    for at in biggest[: most * LOOKED_AT]:
+    # The read the swap check already paid for comes first: it costs a
+    # spoof score and no recognition, which is what makes a second read
+    # free on an engine that can afford no more.
+    free = [at for at in read if at != best]
+    later = [at for at in _spread(engine, stretch, most, best) if at not in read]
+    for at in free + later[: most * LOOKED_AT]:
         if len(out) >= most:
             break
         if at == best:

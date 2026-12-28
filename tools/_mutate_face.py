@@ -1153,6 +1153,18 @@ MUTATIONS += [
     ("name: every read travels, not just the first", WORKER,
      '        "vectors": reads,', '        "vectors": reads[:1],',
      "tests/face/test_client.py tests/face/test_look.py", "new"),
+    ("look: a name is read across the whole run, not the settled part", WORKER,
+     "    stretch = _widest_track(engine, take.detected, settled)",
+     "    stretch = settled", "tests/face/test_client.py", "new"),
+    ("look: a longer look that breaks keeps the settled part", WORKER,
+     "    if whole.crowded or not _unbroken(whole.faces, whole.times, whole.step):\n"
+     "        return settled",
+     "    pass", "tests/face/test_client.py", "new"),
+    ("look: the reads are spread over the run", WORKER,
+     "    later = [at for at in _spread(engine, stretch, most, best) if at not in read]",
+     "    later = sorted(range(len(faces)),"
+     " key=lambda at: -_worth_reading(engine, faces[at]))",
+     "tests/face/test_client.py", "new"),
     ("turn: a name is read off the squarest face, not the widest", WORKER,
      "    return wide * math.cos(math.radians(engine.turn_of(face.landmarks)))",
      "    return wide", "tests/face/test_client.py", "new"),

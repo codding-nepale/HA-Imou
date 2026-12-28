@@ -974,7 +974,11 @@ def test_the_single_frame_score_is_the_median_over_a_few_kept_frames():
     assert given["scored"] == [8, 10, 13, 15, 18]
     assert given["single"] == sorted(given["scored"])[2] / 100
     # And once more afterwards, on the frame a name would have come off.
-    assert scored == [*given["scored"], 8]
+    # Frame 0, because a name may be read across the whole run now and
+    # every stand-in face here is the same size: the first of equals
+    # wins. The point of the line is that the named frame is weighed on
+    # its own account after the run, whichever frame it turns out to be.
+    assert scored == [*given["scored"], 0]
     assert given["light"] == "infrared"
     assert given["bars"] == BARS
     assert given["run"].times == tuple(times)
@@ -1420,15 +1424,20 @@ def _engine(seen=None, agree=1.0):
     )
 
 
-def _taken(stretch):
+def _taken(stretch, whole=None):
     """A take whose settled part is ``stretch``, all of it detected.
 
     Which is what a run looks like whenever the detector was asked about
     every frame -- the ordinary case, and the only one these tests are
-    about.
+    about. ``whole`` is the run before the settling gate took the front
+    off it, for the tests that are about that gate; without it the two
+    are the same run and nothing widens.
     """
     stretch.detected = stretch
-    return SimpleNamespace(settled_part=stretch)
+    if whole is None:
+        return SimpleNamespace(settled_part=stretch, detected=stretch)
+    whole.detected = whole
+    return SimpleNamespace(settled_part=stretch, detected=whole)
 
 
 def _walking_up(count=9):
@@ -1524,7 +1533,10 @@ def test_a_name_is_read_off_several_frames_where_the_engine_is_fast():
         engine, _stretch(faces), _LIVE, module.MOST_VECTORS
     )
 
-    assert sorted(seen) == [4, 5, 6, 7, 8]
+    # One from each fifth of the run, not five views of one instant:
+    # a median over five moments of a walk measures the person, where a
+    # median over one moment measures the detector's noise.
+    assert sorted(seen) == [0, 2, 4, 7, 8]
     assert len(reads) == 5
 
 
@@ -1564,6 +1576,66 @@ def test_the_reply_carries_every_read_and_keeps_the_first_apart():
 
     assert len(said["vectors"]) == module.MOST_VECTORS
     assert said["vector"] == said["vectors"][0]
+
+
+def test_a_name_is_read_across_the_whole_run_and_not_the_settled_part():
+    """The settling gate belongs to the pulse, not to the name.
+
+    Measured at one real door: a window of 84 frames, 31 left after the
+    gate -- and those 31 are the last two seconds of an approach, which
+    is the moment somebody is already turning to the lock. The frames
+    that would have carried her were in the window all along.
+    """
+    module = _load_worker()
+    faces = _walking_up(12)
+    whole = _stretch(faces)
+    settled = _stretch(faces[6:])
+    # `_stretch` paints frame n the colour n, so the settled part has to
+    # keep the colours of the frames it really is.
+    settled.frames = whole.frames[6:]
+    settled.times = whole.times[6:]
+    engine, seen = _reading([[1.0, 0.0]] * len(faces))
+
+    said = module._seen(
+        engine,
+        (None, None, SimpleNamespace(backend="onnxruntime")),
+        _taken(settled, whole=whole),
+        True,
+        _LIVE,
+    )
+
+    assert min(seen) < 6, "the name was read off the settled part alone"
+    assert len(said["vectors"]) == module.MOST_VECTORS
+    # And the eye spacings stay where they were: a distance measured
+    # over another set of frames is another measurement.
+    assert len(said["spacings"]) == len(settled.faces)
+
+
+def test_a_run_the_longer_look_would_break_keeps_the_settled_part():
+    """Nobody crowding it, and the track unbroken: the same bindings,
+    asked of more frames. Where the longer run breaks, the shorter one
+    stands, which is exactly what this did before.
+    """
+    module = _load_worker()
+    faces = _walking_up(12)
+    # One frame of the unsettled front where the face is somewhere else
+    # entirely -- a track that is not one face.
+    faces[2] = _face(500, 400, 60)
+    whole = _stretch(faces)
+    settled = _stretch(faces[6:])
+    settled.frames = whole.frames[6:]
+    settled.times = whole.times[6:]
+    engine, seen = _reading([[1.0, 0.0]] * len(faces))
+
+    module._seen(
+        engine,
+        (None, None, SimpleNamespace(backend="onnxruntime")),
+        _taken(settled, whole=whole),
+        True,
+        _LIVE,
+    )
+
+    assert min(seen) >= 6, "a broken track was read across anyway"
 
 
 def test_how_many_frames_a_name_is_read_off_is_the_engine_s_to_afford():
@@ -1610,15 +1682,15 @@ def test_a_read_that_is_not_the_face_in_the_box_is_not_scored():
     faces = _walking_up()
     vectors = [[1.0, 0.0]] * len(faces)
     # At right angles to the first read: a cosine of 0, under 0.363.
-    vectors[6] = [0.0, 1.0]
-    vectors[5] = [0.0, 1.0]
+    vectors[0] = [0.0, 1.0]
+    vectors[2] = [0.0, 1.0]
     engine, seen = _reading(vectors)
 
     reads, _vouched = module._one_identity(
         engine, _stretch(faces), _LIVE, module.MOST_VECTORS
     )
 
-    assert 6 in seen and 5 in seen, "the frames were never even read"
+    assert 0 in seen and 2 in seen, "the frames were never even read"
     assert all(one == pytest.approx([1.0, 0.0], abs=1e-6) for one in reads), (
         "a read of another face was sent to be scored"
     )
@@ -1679,8 +1751,9 @@ def test_only_so_many_frames_are_even_considered():
 
     module._one_identity(engine, _stretch(faces), alive, module.MOST_VECTORS)
 
-    # One for the anchor's own vouch, then the frames considered.
-    assert len(alive.asked) <= module.MOST_VECTORS * module.LOOKED_AT + 1, (
+    # The anchor's own vouch, the read the swap check already paid for,
+    # and then the frames considered.
+    assert len(alive.asked) <= module.MOST_VECTORS * module.LOOKED_AT + 2, (
         f"{len(alive.asked)} frames were weighed of {len(faces)}"
     )
 
@@ -1731,7 +1804,7 @@ def test_a_frame_that_gives_no_read_does_not_cost_the_name():
         def vector(self, frame, face):
             at = int(frame[0, 0, 0])
             asked.append(at)
-            if at == 6:
+            if at == 2:
                 raise RuntimeError("that crop lies outside the frame")
             return namer.vector(frame, face)
 
@@ -1741,7 +1814,7 @@ def test_a_frame_that_gives_no_read_does_not_cost_the_name():
         engine, _stretch(faces), _LIVE, module.MOST_VECTORS
     )
 
-    assert 6 in asked, "the frame was never even tried"
+    assert 2 in asked, "the frame was never even tried"
     assert len(reads) == module.MOST_VECTORS, (
         "one unreadable frame cost the run a read it could have had"
     )
@@ -2091,16 +2164,17 @@ def test_only_frames_the_detector_read_are_described():
         )
         for at, one in enumerate(stretch.faces)
     ]
+    read = SimpleNamespace(
+        frames=[stretch.frames[at] for at in (0, 2)],
+        faces=[carried[at] for at in (0, 2)],
+        times=[stretch.times[at] for at in (0, 2)],
+        crowded=0,
+        step=0.2,
+    )
+    # The settling gate took nothing off this run, so the two stretches
+    # are the same one and nothing widens.
     take = SimpleNamespace(
-        settled_part=SimpleNamespace(
-            detected=SimpleNamespace(
-                frames=[stretch.frames[at] for at in (0, 2)],
-                faces=[carried[at] for at in (0, 2)],
-                times=[stretch.times[at] for at in (0, 2)],
-                crowded=0,
-                step=0.2,
-            )
-        )
+        settled_part=SimpleNamespace(detected=read), detected=read
     )
 
     seen = module._seen(_engine()[0], (), take, judged=False, liveness=_LIVE)
